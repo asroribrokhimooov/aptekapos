@@ -8,7 +8,7 @@ from app import notify, ops, store
 from app.audit import record
 from app.db import now
 from app.deps import Me, Session, UserDep
-from app.models import CashMovement, Sale, SaleReturn, Shift
+from app.models import CashMovement, Sale, SaleLine, SaleReturn, SaleReturnLine, Shift
 from app.schemas import In, iso
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"], dependencies=[UserDep])
@@ -22,6 +22,72 @@ class OpenIn(In):
 class CloseIn(In):
     counted_cash: int = Field(ge=0)
     note: str = ""
+
+
+async def shift_products(session, shift_id: int) -> list[dict]:
+    """Smenada sotilgan tovarlar: tovar va birlik bo'yicha miqdor, summa, qaytarilgani ayirilgan holda."""
+    rows: dict[tuple[int, str], dict] = {}
+    sold = await session.execute(
+        select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total, SaleLine.cost)
+        .join(Sale)
+        .where(Sale.shift_id == shift_id)
+    )
+    for pid, name, unit, qty, total, cost in sold.all():
+        r = rows.setdefault(
+            (pid, unit),
+            {
+                "productId": pid,
+                "name": name,
+                "unit": unit,
+                "qty": 0,
+                "total": 0,
+                "cost": 0,
+                "returnedQty": 0,
+                "returned": 0,
+                "receipts": 0,
+            },
+        )
+        r["qty"] += qty
+        r["total"] += total
+        r["cost"] += cost
+        r["receipts"] += 1
+    rets = await session.execute(
+        select(
+            SaleLine.product_id,
+            SaleLine.name,
+            SaleLine.unit_name,
+            SaleReturnLine.qty,
+            SaleReturnLine.total,
+            SaleReturnLine.cost,
+        )
+        .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+        .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+        .where(SaleReturn.shift_id == shift_id)
+    )
+    for pid, name, unit, qty, total, cost in rets.all():
+        r = rows.setdefault(
+            (pid, unit),
+            {
+                "productId": pid,
+                "name": name,
+                "unit": unit,
+                "qty": 0,
+                "total": 0,
+                "cost": 0,
+                "returnedQty": 0,
+                "returned": 0,
+                "receipts": 0,
+            },
+        )
+        r["returnedQty"] += qty
+        r["returned"] += total
+        r["cost"] -= cost
+    out = []
+    for r in rows.values():
+        net = r["total"] - r["returned"]
+        out.append({**r, "netQty": r["qty"] - r["returnedQty"], "net": net, "profit": net - r["cost"]})
+    out.sort(key=lambda x: (-x["net"], x["name"]))
+    return out
 
 
 async def report(session, shift: Shift) -> dict:
@@ -88,6 +154,7 @@ async def report(session, shift: Shift) -> dict:
             for k, v in cash_by_kind.items()
         ],
         "expectedCash": expected,
+        "products": await shift_products(session, shift.id),
     }
 
 
@@ -134,6 +201,16 @@ async def open_shift(data: OpenIn, session: Session, me: Me, request: Request):
     )
     await session.commit()
     s = await session.get(Shift, s.id, populate_existing=True)
+    if (await store.get(session, "notify"))["onShiftOpen"]:
+        notify.send(
+            f"<b>🟢 Smena #{s.number} ochildi</b>\nKassir: {me.full_name or me.username}\n"
+            f"Kassadagi pul: {notify.money(s.opening_cash)}"
+            + (
+                f"\nOldingi smena sanalgan: {notify.money(last.counted_cash)}"
+                if last and last.counted_cash is not None
+                else ""
+            )
+        )
     return {**shift_out(s), "report": await report(session, s)}
 
 
@@ -171,7 +248,13 @@ async def close_shift(data: CloseIn, session: Session, me: Me, request: Request)
     ]
     if diff:
         lines.append(f"{'⚠️ Kamomad' if diff < 0 else 'Ortiqcha'}: {notify.money(abs(diff))}")
-    if cfg["onShiftDiff"] or not diff:
+    top = [p for p in rep["products"] if p["netQty"] > 0][:10]
+    if top:
+        lines += ["", "<b>Sotilgan tovarlar:</b>"]
+        lines += [f"• {p['name']} — {p['netQty']} {p['unit']} ({notify.money(p['net'])})" for p in top]
+        if len(rep["products"]) > 10:
+            lines.append(f"… yana {len(rep['products']) - 10} xil tovar")
+    if cfg["onShiftClose"] or (diff and cfg["onShiftDiff"]):
         notify.send("\n".join(lines))
     return {**shift_out(s), "report": rep}
 

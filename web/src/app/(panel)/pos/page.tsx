@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Barcode, Clock3, CreditCard, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
-import { api, ApiError, type Customer, type Product, type Sale, type Shift } from "@/lib/api";
+import { api, ApiError, type Customer, type Paged, type Product, type Sale, type Shift } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import { useDebounced } from "@/lib/use-data";
+import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
 import { Badge, Button, Confirm, ErrorNote, Field, Input, Modal, MoneyInput, Segmented, Textarea, useToast } from "@/components/ui";
 import { CustomerPicker, useApproval } from "@/components/pickers";
@@ -630,8 +630,23 @@ function OpenShift({ onOpened }: { onOpened: (s: Shift) => void }) {
   const [cash, setCash] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const last = useData(() => api.get<Paged<Shift>>("/api/shifts", { size: 1 }).catch(() => ({ total: 0, items: [] as Shift[] })), []);
+  const prev = last.data?.items[0];
   return (
     <div className="mx-auto mt-10 max-w-md">
+      {prev && prev.status === "closed" && (
+        <a href={`/shifts?id=${prev.id}`} className="neu-press mb-4 flex items-center justify-between gap-3 rounded-[22px] px-5 py-4 text-[14px]">
+          <span>
+            <span className="block font-medium">
+              Oldingi smena #{prev.number} · {prev.cashier}
+            </span>
+            <span className="block text-[12px] text-muted">
+              {formatDate(prev.closedAt)} {formatTime(prev.closedAt)} yopilgan · savdo {formatNumber(prev.salesNet)} · sanalgan {formatNumber(prev.countedCash)}
+            </span>
+          </span>
+          <span className="shrink-0 text-[13px] text-brass">Hisobot →</span>
+        </a>
+      )}
       <div className="neu rounded-[28px] p-7">
         <span className="neu-inset grid size-14 place-items-center rounded-full text-muted">
           <Lock className="size-6" />
@@ -652,8 +667,15 @@ function OpenShift({ onOpened }: { onOpened: (s: Shift) => void }) {
             }
           }}
         >
-          <Field label="Kassadagi naqd pul (soʻm)">
-            <MoneyInput autoFocus value={cash} onValue={setCash} placeholder="0" />
+          <Field label="Kassadagi naqd pul (soʻm)" hint={prev?.countedCash ? `Oldingi smena yopilganda sanalgan: ${formatNumber(prev.countedCash)}` : undefined}>
+            <div className="flex gap-2">
+              <MoneyInput autoFocus value={cash} onValue={setCash} placeholder="0" />
+              {prev?.countedCash ? (
+                <Button type="button" variant="soft" onClick={() => setCash(prev.countedCash ?? 0)}>
+                  Shuncha
+                </Button>
+              ) : null}
+            </div>
           </Field>
           <ErrorNote message={error} />
           <Button type="submit" busy={busy} className="h-12">

@@ -275,7 +275,10 @@ export type ShiftReport = {
   grossProfit: number;
   cashMoves: { kind: string; label: string; amount: number }[];
   expectedCash: number;
+  products?: ShiftProduct[];
 };
+
+export type ShiftProduct = { productId: number; name: string; unit: string; qty: number; total: number; returnedQty: number; returned: number; netQty: number; net: number; cost: number; profit: number; receipts: number };
 
 export type Shift = {
   id: number;
@@ -299,7 +302,24 @@ export type Settings = {
   pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; returnDays: number };
   stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
   customers: { defaultCreditLimit: number; overdueDays: number };
-  notify: { dailyReport: boolean; dailyReportTime: string; bigReturn: number; onVoid: boolean; onShiftDiff: boolean; onLowStock: boolean };
+  notify: {
+    dailyReport: boolean;
+    dailyReportTime: string;
+    morningReport: boolean;
+    morningReportTime: string;
+    weeklyReport: boolean;
+    weeklyReportDay: number;
+    weeklyReportTime: string;
+    monthlyReport: boolean;
+    monthlyReportTime: string;
+    attachExcel: boolean;
+    onShiftOpen: boolean;
+    onShiftClose: boolean;
+    bigReturn: number;
+    onVoid: boolean;
+    onShiftDiff: boolean;
+    onLowStock: boolean;
+  };
   fiscal: { mode: "off" | "manual" | "api"; deviceModel: string; apiUrl: string; apiKey: string };
 };
 

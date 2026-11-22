@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { DatabaseBackup, Save } from "lucide-react";
 import { api, auth, download, type Settings, type User } from "@/lib/api";
 import { roleLabel, useSession } from "@/lib/session";
-import { Button, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Textarea, Toggle, useToast } from "@/components/ui";
+import { Button, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
@@ -299,18 +299,51 @@ function StockCustomers({ stock, customers, onSaved }: { stock: Settings["stock"
   );
 }
 
+const WEEKDAYS = ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba", "Yakshanba"];
+
 function Notify({ value, onSaved }: { value: Settings["notify"]; onSaved: () => void }) {
   const { f, set, footer } = useGroup("notify", value, onSaved);
+  const time = (key: "dailyReportTime" | "morningReportTime" | "weeklyReportTime" | "monthlyReportTime", on: boolean) => (
+    <Input type="time" value={f[key]} onChange={(e) => set(key, e.target.value)} className="h-10 w-32" disabled={!on} aria-label="Vaqt" />
+  );
   return (
-    <Card title="Telegram bildirishnomalar">
-      <p className="mb-4 text-[13px] text-muted">Xabarlar «Xodimlar» boʻlimida Telegram ID kiritilgan va bildirishnoma yoqilgan ega/menejerlarga boradi.</p>
+    <Card title="Telegram bot va hisobotlar">
+      <p className="mb-4 text-[13px] text-muted">Bot hisobotlarni shu vaqtlarda oʻzi yuboradi. Xabarlar ega va «Xodimlar» boʻlimida Telegram ID kiritilgan, bildirishnomasi yoqilgan menejerlarga boradi.</p>
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <Toggle checked={f.dailyReport} onChange={(v) => set("dailyReport", v)} label="Kunlik hisobot" />
-          <Input type="time" value={f.dailyReportTime} onChange={(e) => set("dailyReportTime", e.target.value)} className="h-10 w-32" disabled={!f.dailyReport} aria-label="Vaqt" />
+        <p className="text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Jadval boʻyicha</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle checked={f.morningReport} onChange={(v) => set("morningReport", v)} label="Ertalabgi xabar" hint="Kechagi natija, muddati yaqin va kam qolgan dorilar, eski qarzlar" />
+          {time("morningReportTime", f.morningReport)}
         </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle checked={f.dailyReport} onChange={(v) => set("dailyReport", v)} label="Kunlik hisobot" hint="Bugungi savdo, foyda, toʻlov turlari, top tovarlar" />
+          {time("dailyReportTime", f.dailyReport)}
+        </div>
+        <div className="pl-1">
+          <Toggle checked={f.attachExcel} onChange={(v) => set("attachExcel", v)} label="Kunlik hisobotga Excel fayl qoʻshish" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle checked={f.weeklyReport} onChange={(v) => set("weeklyReport", v)} label="Haftalik hisobot" hint="Oxirgi 7 kun, oldingi hafta bilan solishtirish, talab va buyurtma" />
+          <span className="flex gap-2">
+            <Select value={String(f.weeklyReportDay)} onChange={(e) => set("weeklyReportDay", Number(e.target.value))} className="h-10 w-40" disabled={!f.weeklyReport} aria-label="Hafta kuni">
+              {WEEKDAYS.map((d, i) => (
+                <option key={d} value={i}>
+                  {d}
+                </option>
+              ))}
+            </Select>
+            {time("weeklyReportTime", f.weeklyReport)}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle checked={f.monthlyReport} onChange={(v) => set("monthlyReport", v)} label="Oylik hisobot" hint="Har oyning 1-kuni: oʻtgan oy natijasi va Excel" />
+          {time("monthlyReportTime", f.monthlyReport)}
+        </div>
+        <p className="mt-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Darhol</p>
+        <Toggle checked={f.onShiftOpen} onChange={(v) => set("onShiftOpen", v)} label="Smena ochilganda" />
+        <Toggle checked={f.onShiftClose} onChange={(v) => set("onShiftClose", v)} label="Smena yopilganda" hint="Savdo, toʻlov turlari, kassadagi pul va sotilgan tovarlar roʻyxati" />
+        <Toggle checked={f.onShiftDiff} onChange={(v) => set("onShiftDiff", v)} label="Smena kamomad yoki ortiqcha bilan yopilganda" hint="«Smena yopilganda» oʻchiq boʻlsa ham yuboriladi" />
         <Toggle checked={f.onVoid} onChange={(v) => set("onVoid", v)} label="Chek bekor qilinganda" />
-        <Toggle checked={f.onShiftDiff} onChange={(v) => set("onShiftDiff", v)} label="Smena kamomad/ortiqcha bilan yopilganda" />
         <Toggle checked={f.onLowStock} onChange={(v) => set("onLowStock", v)} label="Kam qolgan tovarlar (kunlik hisobot bilan)" />
         <Field label="Katta qaytarish chegarasi, soʻm" hint="Shundan katta qaytarishda xabar">
           <MoneyInput value={f.bigReturn} onValue={(v) => set("bigReturn", v)} />

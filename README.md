@@ -37,6 +37,29 @@ Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD` (standart `admi
 
 `DEMO_DATA=true` bo'lsa, sinov uchun 8 ta namunaviy tovar qo'shiladi. Haqiqiy ishda `false` qiling va bazani (`backend/aptekapos.db`) o'chirib qayta ishga tushiring.
 
+### Telegram bot
+
+1. @BotFather'da bot yarating va tokenni `bot/.env` va `backend/.env` dagi `BOT_TOKEN=` ga yozing (ikkalasida bir xil `SERVICE_TOKEN` bo'lishi kerak).
+2. `ADMIN_IDS` ga egasining Telegram ID sini yozing (botga `/id` yozsangiz aytadi). Menejer va buxgalterlar «Xodimlar» bo'limida Telegram ID orqali qo'shiladi.
+3. `Ishga-tushirish.bat` token bor bo'lsa botni ham o'zi ishga tushiradi.
+
+Bot o'zi yuboradi (vaqtlari: Sozlamalar → Telegram bot va hisobotlar):
+- **ertalab** — kechagi natija, muddati 30 kundan kam dorilar, kam qolganlar, muddati o'tgan nasiya, hisobda farq bo'lsa ogohlantirish;
+- **kechqurun** — kunlik hisobot va bugungi savdo Excel fayli;
+- **haftalik** (tanlangan kuni) — oxirgi 7 kun, oldingi hafta bilan solishtirish, talab va buyurtma ro'yxati;
+- **oylik** (1-sanada) — o'tgan oy yakuni va kunlar bo'yicha Excel;
+- **darhol** — smena ochilganda/yopilganda (sotilgan tovarlar bilan), kamomad, chek bekor qilinishi, katta qaytarish.
+
+Buyruqlar: `/bugun /kecha /hafta /oy /smena /smenalar /kassa /top /talab /buyurtma /muddat /kam /qarzlar /excel /qoldiq nomi`. Dori nomini oddiy yozsangiz ham qoldig'ini aytadi.
+
+### Smenalar va chop etish
+
+Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumiy hisobot, **sotilgan tovarlar** (sotildi, qaytdi, sof miqdor, summa, foyda) va **cheklar** ro'yxati. Chek printeriga (fiskal emas) chiqarish:
+- **X/Z-hisobot** — umumiy natija;
+- **To'liq hisobot** — umumiy natija + tovarlar ro'yxati;
+- **Tovarlar ro'yxati** — faqat sotilgan tovarlar;
+- **Chek** — bitta chekning nusxasi; **Barcha cheklar** — smenadagi hamma cheklar ketma-ket.
+
 ### Kassa kompyuterida (har kuni)
 
 `Ishga-tushirish.bat` ni ikki marta bosing: server va panel fonda ishga tushadi, keyin kassa alohida oynada ochiladi. Faqat kassa oynasini qayta ochish uchun `Kassa.bat` yetarli.

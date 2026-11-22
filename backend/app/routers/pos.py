@@ -414,6 +414,7 @@ async def sales(
     shift_id: int | None = Query(None, alias="shiftId"),
     customer_id: int | None = Query(None, alias="customerId"),
     payment: str | None = None,  # cash|card|transfer|credit
+    lines: bool = False,  # qatorlar bilan (smenadagi barcha cheklarni chop etish uchun)
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=500),
     format: str = "json",
@@ -442,11 +443,12 @@ async def sales(
     }.get(payment or "")
     if col is not None:
         stmt = stmt.where(col > 0)
+    sub = stmt.subquery()
     agg = (
         await session.execute(
             select(
-                func.count(), func.coalesce(func.sum(Sale.total), 0), func.coalesce(func.sum(Sale.returned_total), 0)
-            ).select_from(stmt.subquery())
+                func.count(), func.coalesce(func.sum(sub.c.total), 0), func.coalesce(func.sum(sub.c.returned_total), 0)
+            )
         )
     ).one()
     users = await _user_names(session)
@@ -507,7 +509,7 @@ async def sales(
     items = []
     for s in rows:
         o = sale_out(s, users)
-        o["linesCount"] = len(o.pop("lines"))
+        o["linesCount"] = len(o["lines"] if lines else o.pop("lines"))
         items.append(o)
     return {"total": agg[0], "sum": agg[1], "returned": agg[2], "items": items}
 

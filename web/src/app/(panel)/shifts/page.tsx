@@ -1,23 +1,35 @@
 "use client";
 
-import { useState } from "react";
-import { Printer } from "lucide-react";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ChevronDown, ListOrdered, Printer, ReceiptText, ScrollText } from "lucide-react";
 import { api, type Paged, type Sale, type Shift } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, formatTime } from "@/lib/utils";
-import { Badge, Button, Card, Empty, ErrorNote, Loading, Modal, PageHeader, Pager, Table, Td, Th } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorNote, Loading, Modal, PageHeader, Pager, Segmented, Table, Td, Th } from "@/components/ui";
 import { ShiftSummary } from "@/components/sale-tools";
-import { PrintArea, ShiftReceipt, paymentSummary } from "@/components/receipt";
+import { PrintArea, ReceiptsBatch, SaleReceipt, ShiftReceipt, paymentSummary } from "@/components/receipt";
 
 export default function ShiftsPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <Shifts />
+    </Suspense>
+  );
+}
+
+function Shifts() {
+  const router = useRouter();
+  const params = useSearchParams();
   const [page, setPage] = useState(1);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const openId = Number(params.get("id")) || null;
+  const setOpenId = (id: number | null) => router.replace(id ? `/shifts?id=${id}` : "/shifts", { scroll: false });
   const list = useData(() => api.get<Paged<Shift>>("/api/shifts", { page, size: 30 }), [page]);
 
   return (
     <>
-      <PageHeader title="Smenalar" description="Kassir smenalari, X va Z hisobotlar, kassadagi kamomad va ortiqcha" />
+      <PageHeader title="Smenalar" description="Har bir smena alohida saqlanadi: unda nima sotilgani, cheklar, kassadagi pul. Hisobot va cheklarni qayta chop etish mumkin" />
       <Card>
         <ErrorNote message={list.error} />
         {list.loading && !list.data ? (
@@ -60,27 +72,53 @@ export default function ShiftsPage() {
           </>
         )}
       </Card>
-      {openId && <ShiftDetail id={openId} onClose={() => setOpenId(null)} />}
+      {openId && <ShiftDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
     </>
   );
 }
 
+type PrintJob = { kind: "summary" | "full" | "products" } | { kind: "sale"; sale: Sale } | { kind: "all" } | null;
+
 function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
-  const { settings } = useSession();
+  const { settings, can } = useSession();
+  const finance = can("reports");
   const shift = useData(() => api.get<Shift>(`/api/shifts/${id}`), [id]);
-  const sales = useData(() => api.get<Paged<Sale>>("/api/sales", { shiftId: id, size: 500 }), [id]);
+  const sales = useData(() => api.get<Paged<Sale>>("/api/sales", { shiftId: id, size: 500, lines: true }), [id]);
+  const [tab, setTab] = useState<"products" | "receipts">("products");
+  const [job, setJob] = useState<PrintJob>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const s = shift.data;
+  const products = (s?.report?.products ?? []).filter((p) => p.netQty || p.returnedQty);
+  const width = settings?.pos.receiptWidth ?? 80;
+
+  const print = (next: PrintJob) => {
+    setJob(next);
+    window.setTimeout(() => window.print(), 200);
+  };
+
   return (
     <Modal
       open
       onClose={onClose}
       wide="xl"
-      title={s ? `Smena #${s.number} · ${s.cashier}` : "Smena"}
+      title={s ? `Smena #${s.number} · ${s.cashier ?? ""}` : "Smena"}
       footer={
         s && (
-          <Button variant="soft" onClick={() => window.print()}>
-            <Printer /> {s.status === "closed" ? "Z-hisobot" : "X-hisobot"}
-          </Button>
+          <>
+            <span className="mr-auto self-center text-[12px] text-muted">Chop etish (fiskal emas):</span>
+            <Button variant="soft" onClick={() => print({ kind: "summary" })}>
+              <Printer /> {s.status === "closed" ? "Z-hisobot" : "X-hisobot"}
+            </Button>
+            <Button variant="soft" onClick={() => print({ kind: "full" })}>
+              <ScrollText /> Toʻliq hisobot
+            </Button>
+            <Button variant="soft" onClick={() => print({ kind: "products" })} disabled={!products.length}>
+              <ListOrdered /> Tovarlar roʻyxati
+            </Button>
+            <Button onClick={() => print({ kind: "all" })} disabled={!sales.data?.items.length}>
+              <ReceiptText /> Barcha cheklar ({sales.data?.items.length ?? 0})
+            </Button>
+          </>
         )
       }
     >
@@ -90,42 +128,120 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
       ) : (
         <>
           <p className="mb-4 text-[14px] text-muted">
-            {formatDateTime(s.openedAt)} — {s.closedAt ? formatDateTime(s.closedAt) : "hozirgacha"}
+            {formatDateTime(s.openedAt)} — {s.closedAt ? formatDateTime(s.closedAt) : "hozirgacha (ochiq)"}
             {s.note && ` · ${s.note}`}
           </p>
           <ShiftSummary shift={s} />
-          <p className="mt-5 mb-2 text-[13px] font-medium text-muted">Cheklar ({sales.data?.total ?? 0})</p>
-          {sales.data?.items.length ? (
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Chek</Th>
-                  <Th>Vaqt</Th>
-                  <Th>Mijoz</Th>
-                  <Th>Toʻlov</Th>
-                  <Th right>Summa</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {sales.data.items.map((x) => (
-                  <tr key={x.id}>
-                    <Td className="text-price">{x.number}</Td>
-                    <Td className="text-muted">{formatTime(x.createdAt)}</Td>
-                    <Td>{x.customer ?? "—"}</Td>
-                    <Td className="text-[13px]">{paymentSummary(x)}</Td>
-                    <Td right>
-                      {formatPrice(x.total)}
-                      {x.returnedTotal > 0 && <span className="block text-[12px] text-sale">−{formatNumber(x.returnedTotal)}</span>}
-                    </Td>
+          <Segmented
+            className="mt-5 mb-3"
+            label="Boʻlim"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "products", label: `Sotilgan tovarlar (${products.length})` },
+              { value: "receipts", label: `Cheklar (${sales.data?.total ?? 0})` },
+            ]}
+          />
+          {tab === "products" ? (
+            products.length ? (
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Tovar</Th>
+                    <Th right>Sotildi</Th>
+                    <Th right>Qaytdi</Th>
+                    <Th right>Sof miqdor</Th>
+                    <Th right>Summa</Th>
+                    {finance && <Th right>Foyda</Th>}
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {products.map((p) => (
+                    <tr key={`${p.productId}-${p.unit}`}>
+                      <Td className="font-medium">{p.name}</Td>
+                      <Td right>
+                        {formatNumber(p.qty)} {p.unit}
+                      </Td>
+                      <Td right className={p.returnedQty ? "text-sale" : "text-muted"}>
+                        {p.returnedQty ? `${formatNumber(p.returnedQty)} ${p.unit}` : "—"}
+                      </Td>
+                      <Td right className="font-medium">
+                        {formatNumber(p.netQty)} {p.unit}
+                      </Td>
+                      <Td right>{formatNumber(p.net)}</Td>
+                      {finance && <Td right className={p.profit < 0 ? "text-sale" : "text-muted"}>{formatNumber(p.profit)}</Td>}
+                    </tr>
+                  ))}
+                  <tr>
+                    <Td className="font-semibold">Jami</Td>
+                    <Td />
+                    <Td />
+                    <Td />
+                    <Td right className="font-semibold">
+                      {formatNumber(products.reduce((a, p) => a + p.net, 0))}
+                    </Td>
+                    {finance && <Td right className="font-semibold">{formatNumber(products.reduce((a, p) => a + p.profit, 0))}</Td>}
+                  </tr>
+                </tbody>
+              </Table>
+            ) : (
+              <Empty>Bu smenada tovar sotilmagan</Empty>
+            )
+          ) : sales.loading && !sales.data ? (
+            <Loading />
+          ) : sales.data?.items.length ? (
+            <ul className="flex flex-col gap-1.5">
+              {sales.data.items.map((x) => (
+                <li key={x.id} className="neu-inset rounded-2xl">
+                  <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+                    <button type="button" onClick={() => setOpen(open === x.id ? null : x.id)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left" aria-expanded={open === x.id}>
+                      <ChevronDown className={cn("size-4 shrink-0 text-muted transition-transform", open === x.id && "rotate-180")} />
+                      <span className="text-price font-medium">№ {x.number}</span>
+                      <span className="text-[13px] text-muted">{formatTime(x.createdAt)}</span>
+                      <span className="min-w-0 truncate text-[13px]">
+                        {x.customer ? `${x.customer} · ` : ""}
+                        {paymentSummary(x)}
+                      </span>
+                      {x.status !== "completed" && <Badge tone="bad">{x.status === "void" ? "bekor" : "qaytarilgan"}</Badge>}
+                    </button>
+                    <span className="text-price text-[15px] font-medium">
+                      {formatPrice(x.total)}
+                      {x.returnedTotal > 0 && <span className="ml-1 text-[12px] text-sale">−{formatNumber(x.returnedTotal)}</span>}
+                    </span>
+                    <Button variant="ghost" onClick={() => print({ kind: "sale", sale: x })} aria-label={`${x.number} chekni chop etish`}>
+                      <Printer /> Chek
+                    </Button>
+                  </div>
+                  {open === x.id && (
+                    <div className="border-t border-line px-4 py-3 text-[13px]">
+                      {x.lines.map((l) => (
+                        <div key={l.id} className="flex justify-between gap-3 py-0.5">
+                          <span>
+                            {l.name}{" "}
+                            <span className="text-muted">
+                              · {l.qty} {l.unitName} × {formatNumber(l.price)}
+                            </span>
+                          </span>
+                          <span className="text-price">{formatNumber(l.total)}</span>
+                        </div>
+                      ))}
+                      {x.discount > 0 && <p className="mt-1 text-muted">Chegirma: −{formatNumber(x.discount)}</p>}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
           ) : (
             <Empty>Chek yoʻq</Empty>
           )}
-          <PrintArea width={settings?.pos.receiptWidth ?? 80}>
-            <ShiftReceipt shift={s} settings={settings} />
+          <PrintArea width={width}>
+            {!job || job.kind === "summary" || job.kind === "full" || job.kind === "products" ? (
+              <ShiftReceipt shift={s} settings={settings} mode={job && job.kind !== "summary" ? job.kind : "summary"} />
+            ) : job.kind === "sale" ? (
+              <SaleReceipt sale={job.sale} settings={settings} copy />
+            ) : (
+              <ReceiptsBatch sales={[...(sales.data?.items ?? [])].reverse()} settings={settings} />
+            )}
           </PrintArea>
         </>
       )}

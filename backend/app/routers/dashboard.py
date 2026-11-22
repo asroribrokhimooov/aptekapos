@@ -280,3 +280,136 @@ async def service_debts(session: Session):
             for c in rows
         ],
     }
+
+
+@service.get("/period")
+async def service_period(session: Session, date_from: date = Query(alias="from"), date_to: date = Query(alias="to")):
+    """Ixtiyoriy davr natijasi va undan oldingi xuddi shunday davr bilan solishtirish (haftalik/oylik hisobot)."""
+    if date_from > date_to:
+        raise HTTPException(422, "Sana noto'g'ri")
+    start, end = _bounds(date_from)[0], _bounds(date_to)[1]
+    length = end - start
+    return {
+        "from": iso(date_from),
+        "to": iso(date_to),
+        "days": length.days,
+        "summary": await day_summary(session, start, end),
+        "previous": await day_summary(session, start - length, start),
+        "top": await top_products(session, start, end, limit=10),
+        "balances": await balances(session),
+    }
+
+
+@service.get("/shifts")
+async def service_shifts(session: Session, limit: int = Query(8, ge=1, le=30)):
+    from app.models import Shift
+
+    rows = list(await session.scalars(select(Shift).order_by(Shift.id.desc()).limit(limit)))
+    totals = dict(
+        (
+            await session.execute(
+                select(Sale.shift_id, func.sum(Sale.total - Sale.returned_total))
+                .where(Sale.shift_id.in_([s.id for s in rows]))
+                .group_by(Sale.shift_id)
+            )
+        ).all()
+    )
+    counts = dict(
+        (
+            await session.execute(
+                select(Sale.shift_id, func.count())
+                .where(Sale.shift_id.in_([s.id for s in rows]))
+                .group_by(Sale.shift_id)
+            )
+        ).all()
+    )
+    return [
+        {**shift_out(s), "salesNet": int(totals.get(s.id) or 0), "salesCount": int(counts.get(s.id) or 0)} for s in rows
+    ]
+
+
+@service.get("/shifts/{sid}")
+async def service_shift(sid: int, session: Session):
+    from app.models import Shift
+
+    s = await session.get(Shift, sid)
+    if not s:
+        raise HTTPException(404, "Smena topilmadi")
+    return {**shift_out(s), "report": await report(session, s)}
+
+
+@service.get("/analytics")
+async def service_analytics(session: Session, days: int = Query(30, ge=7, le=365)):
+    from app.routers.reports import products_analytics
+
+    t = today()
+    data = await products_analytics(session, t - timedelta(days=days - 1), t, "json")
+    items = data["items"]
+    keep = (
+        "product",
+        "unit",
+        "unitQty",
+        "prevUnitQty",
+        "growth",
+        "trend",
+        "revenue",
+        "profit",
+        "stockUnit",
+        "daysLeft",
+        "reorder",
+        "avgDaily",
+    )
+
+    def slim(rows):
+        return [{k: r[k] for k in keep} for r in rows]
+
+    sold = [i for i in items if i["qty"] > 0]
+    return {
+        "from": data["from"],
+        "to": data["to"],
+        "summary": data["summary"],
+        "topQty": slim(sorted(sold, key=lambda i: -i["unitQty"])[:10]),
+        "topProfit": slim(sorted(sold, key=lambda i: -i["profit"])[:5]),
+        "growing": slim(
+            sorted((i for i in items if i["trend"] in ("up", "new")), key=lambda i: -(i["growth"] or 1e9))[:8]
+        ),
+        "falling": slim(
+            sorted((i for i in items if i["trend"] in ("down", "stopped")), key=lambda i: i["growth"] or 0)[:8]
+        ),
+        "reorder": slim(sorted((i for i in items if i["reorder"] > 0), key=lambda i: i["daysLeft"] or 0)[:15]),
+    }
+
+
+@service.get("/integrity")
+async def service_integrity(session: Session):
+    from app import integrity
+
+    return await integrity.check(session)
+
+
+XLSX_KINDS = ("products", "days", "analytics", "stock", "debts", "cashbook")
+
+
+@service.get("/xlsx")
+async def service_xlsx(
+    session: Session,
+    kind: str = "products",
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+):
+    """Bot uchun Excel fayllar: kun/davr savdosi, tovar analitikasi, ombor qiymati, qarzlar, kassa kitobi."""
+    from app.routers import reports
+
+    if kind not in XLSX_KINDS:
+        raise HTTPException(422, "Hisobot turi noto'g'ri")
+    if kind == "products":
+        return await reports.sales_report(session, date_from, date_to, "product", "xlsx")
+    if kind == "days":
+        return await reports.sales_report(session, date_from, date_to, "day", "xlsx")
+    if kind == "analytics":
+        return await reports.products_analytics(session, date_from, date_to, "xlsx")
+    if kind == "stock":
+        return await reports.batches_value(session, "xlsx")
+    if kind == "debts":
+        return await reports.debts(session, "xlsx")
+    return await reports.cashbook(session, date_from, date_to, "cash", "xlsx")

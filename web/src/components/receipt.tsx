@@ -28,10 +28,11 @@ const Row = ({ left, right, bold }: { left: React.ReactNode; right: React.ReactN
 
 const Line = () => <div style={{ borderTop: "1px dashed #000", margin: "4px 0" }} />;
 
-export function SaleReceipt({ sale, settings }: { sale: Sale; settings: Settings | null }) {
+export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Settings | null; copy?: boolean }) {
   const ph = settings?.pharmacy;
   return (
     <div>
+      {copy && <div style={{ textAlign: "center", fontWeight: 700 }}>NUSXA</div>}
       <div style={{ textAlign: "center", fontWeight: 700, fontSize: "1.15em" }}>{ph?.name || "Veterinariya aptekasi"}</div>
       {ph?.legalName && <div style={{ textAlign: "center" }}>{ph.legalName}</div>}
       {ph?.address && <div style={{ textAlign: "center" }}>{ph.address}</div>}
@@ -69,6 +70,12 @@ export function SaleReceipt({ sale, settings }: { sale: Sale; settings: Settings
           <Row left="Fiskal chek" right={sale.fiscal.number} />
         </>
       )}
+      {!sale.fiscal.number && (
+        <>
+          <Line />
+          <div style={{ textAlign: "center" }}>Fiskal chek emas</div>
+        </>
+      )}
       <Line />
       {ph?.receiptHeader && <div style={{ textAlign: "center" }}>{ph.receiptHeader}</div>}
       {ph?.receiptFooter && <div style={{ textAlign: "center", marginTop: 2 }}>{ph.receiptFooter}</div>}
@@ -77,8 +84,36 @@ export function SaleReceipt({ sale, settings }: { sale: Sale; settings: Settings
   );
 }
 
-export function ShiftReceipt({ shift, settings }: { shift: Shift; settings: Settings | null }) {
+/** Smena hisoboti. mode: summary — umumiy (X/Z); full — umumiy + sotilgan tovarlar; products — faqat tovarlar ro'yxati. */
+export function ShiftReceipt({ shift, settings, mode = "summary" }: { shift: Shift; settings: Settings | null; mode?: "summary" | "full" | "products" }) {
   const r = shift.report;
+  const products = (r?.products ?? []).filter((p) => p.netQty || p.returnedQty);
+  const productList = (
+    <>
+      <div style={{ fontWeight: 700, marginTop: 2 }}>SOTILGAN TOVARLAR</div>
+      {products.length === 0 && <div>Tovar sotilmagan</div>}
+      {products.map((p) => (
+        <div key={`${p.productId}-${p.unit}`} style={{ marginBottom: 2 }}>
+          <div>{p.name}</div>
+          <Row left={`  ${p.netQty} ${p.unit}${p.returnedQty ? ` (qaytdi ${p.returnedQty})` : ""}`} right={formatNumber(p.net)} />
+        </div>
+      ))}
+      <Line />
+      <Row left={`Jami: ${products.length} xil tovar`} right={formatNumber(products.reduce((a, p) => a + p.net, 0))} bold />
+    </>
+  );
+  if (mode === "products") {
+    return (
+      <div>
+        <div style={{ textAlign: "center", fontWeight: 700 }}>{settings?.pharmacy.name}</div>
+        <div style={{ textAlign: "center", fontWeight: 700 }}>SMENA № {shift.number}: TOVARLAR</div>
+        <Row left={formatDateTime(shift.openedAt)} right={shift.closedAt ? formatDateTime(shift.closedAt) : "ochiq"} />
+        <Line />
+        {productList}
+        <div style={{ height: 12 }} />
+      </div>
+    );
+  }
   return (
     <div>
       <div style={{ textAlign: "center", fontWeight: 700 }}>{settings?.pharmacy.name}</div>
@@ -106,9 +141,29 @@ export function ShiftReceipt({ shift, settings }: { shift: Shift; settings: Sett
           <Row left="Kassada bo'lishi kerak" right={formatNumber(shift.expectedCash ?? r.expectedCash)} bold />
           {shift.countedCash !== null && <Row left="Sanaldi" right={formatNumber(shift.countedCash)} />}
           {shift.difference ? <Row left={shift.difference < 0 ? "Kamomad" : "Ortiqcha"} right={formatNumber(Math.abs(shift.difference))} bold /> : null}
+          {mode === "full" && (
+            <>
+              <Line />
+              {productList}
+            </>
+          )}
         </>
       )}
       <div style={{ height: 12 }} />
+    </div>
+  );
+}
+
+/** Bir nechta chek ketma-ket (bitta lentada), orasida kesish chizig'i. */
+export function ReceiptsBatch({ sales, settings }: { sales: Sale[]; settings: Settings | null }) {
+  return (
+    <div>
+      {sales.map((s, i) => (
+        <div key={s.id}>
+          <SaleReceipt sale={s} settings={settings} copy />
+          {i < sales.length - 1 && <div style={{ textAlign: "center", margin: "6px 0 10px" }}>- - - - - ✂ - - - - -</div>}
+        </div>
+      ))}
     </div>
   );
 }
