@@ -1,28 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Plus, Settings2 } from "lucide-react";
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Building2, Coins, HandCoins, Landmark, Minus, PiggyBank, Plus, Receipt, Settings2, Truck, UserRound, Users, type LucideIcon } from "lucide-react";
 import { api, type Customer, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, monthStart, isoDate } from "@/lib/utils";
-import { Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Stat, Table, Td, Th, Toggle, useToast, type Range } from "@/components/ui";
+import { Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Select, Stat, Table, Td, Th, Toggle, useToast, type Range } from "@/components/ui";
 import { CustomerPicker } from "@/components/pickers";
 
 type Op = { id: number; createdAt: string; account: "cash" | "bank"; method: string; methodLabel: string; amount: number; kind: string; kindLabel: string; category: string | null; party: string | null; taxType: string | null; taxLabel: string | null; note: string; user: string | null; shiftId: number | null };
 type Cat = { id: number; name: string; account: string; isActive: boolean };
-type Employee = { id: number; fullName: string; isActive: boolean };
+type Employee = { id: number; fullName: string; isActive: boolean; balance?: number };
+type Balances = { cash: number; bank: number; drawer: number | null };
+type Kind = { value: string; label: string; hint: string; icon: LucideIcon; out: boolean };
 
-const KINDS = [
-  { value: "expense", label: "Xarajat", out: true },
-  { value: "customer_payment", label: "Mijoz qarzini toʻladi", out: false },
-  { value: "supplier_payment", label: "Yetkazib beruvchiga toʻlov", out: true },
-  { value: "salary", label: "Ish haqi toʻlovi", out: true },
-  { value: "tax", label: "Soliq toʻlovi", out: true },
-  { value: "encashment", label: "Inkassatsiya (kassadan bankka)", out: true },
-  { value: "withdrawal", label: "Egasi oldi", out: true },
-  { value: "deposit", label: "Kassaga pul qoʻshildi", out: false },
-  { value: "other_income", label: "Boshqa daromad", out: false },
+const KINDS: Kind[] = [
+  { value: "expense", label: "Xarajat", hint: "Ijara, svet, transport, xoʻjalik…", icon: Receipt, out: true },
+  { value: "supplier_payment", label: "Yetkazib beruvchiga", hint: "Tovar qarzini toʻlash", icon: Truck, out: true },
+  { value: "salary", label: "Ish haqi", hint: "Xodimga oylik yoki avans", icon: UserRound, out: true },
+  { value: "tax", label: "Soliq", hint: "Soliq toʻlovi", icon: Landmark, out: true },
+  { value: "encashment", label: "Bankka topshirish", hint: "Kassadagi naqdni bankka", icon: Building2, out: true },
+  { value: "withdrawal", label: "Egasi oldi", hint: "Shaxsiy ehtiyojga olindi", icon: HandCoins, out: true },
+  { value: "customer_payment", label: "Mijoz qarzini toʻladi", hint: "Nasiya qaytdi", icon: Users, out: false },
+  { value: "deposit", label: "Pul qoʻshish", hint: "Boshlangʻich qoldiq yoki egasi qoʻshdi", icon: PiggyBank, out: false },
+  { value: "other_income", label: "Boshqa daromad", hint: "Sotuvdan tashqari kirim", icon: Coins, out: false },
 ];
 const CASHIER_KINDS = ["expense", "customer_payment", "deposit"];
 const TAXES = [
@@ -42,23 +44,29 @@ export default function CashPage() {
   const cashier = me?.role === "cashier";
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
   const [account, setAccount] = useState("");
+  const [direction, setDirection] = useState("");
   const [kind, setKind] = useState("");
   const [page, setPage] = useState(1);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<"in" | "out" | null>(null);
   const [cats, setCats] = useState(false);
-  const balances = useData(() => api.get<{ cash: number; bank: number; drawer: number | null }>("/api/cash/balances"), []);
-  const params = { from: range.from, to: range.to, account, kind };
-  const ops = useData(() => api.get<{ total: number; income: number; expense: number; items: Op[] }>("/api/cash/operations", { ...params, page, size: 100 }), [range.from, range.to, account, kind, page]);
+  const balances = useData(() => api.get<Balances>("/api/cash/balances"), []);
+  const params = { from: range.from, to: range.to, account, kind, direction };
+  const ops = useData(
+    () => api.get<{ total: number; income: number; expense: number; opening: number | null; closing: number | null; items: Op[] }>("/api/cash/operations", { ...params, page, size: 100 }),
+    [range.from, range.to, account, kind, direction, page],
+  );
   const reload = () => {
     balances.reload();
     ops.reload();
   };
+  const b = balances.data;
+  const d = ops.data;
 
   return (
     <>
       <PageHeader
         title="Pul va xarajatlar"
-        description="Kassa va bank qoldigʻi, barcha kirim-chiqimlar"
+        description="Kassa va bankdagi pul, har bir kirim va chiqim. Kassada yoʻq pulni chiqarib boʻlmaydi"
         actions={
           <>
             {!cashier && <ExportButton path="/api/cash/operations" params={params} />}
@@ -67,28 +75,72 @@ export default function CashPage() {
                 <Settings2 /> Xarajat turlari
               </Button>
             )}
-            <Button onClick={() => setCreating(true)}>
-              <Plus /> Operatsiya
-            </Button>
           </>
         }
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
-        {!cashier && <Stat label="Kassa (naqd)" value={formatPrice(balances.data?.cash)} />}
-        {!cashier && <Stat label="Bank / karta hisobi" value={formatPrice(balances.data?.bank)} />}
-        <Stat label="Hozir kassada (smena)" value={balances.data?.drawer !== null && balances.data?.drawer !== undefined ? formatPrice(balances.data.drawer) : "smena yopiq"} />
-        <Stat label="Davr kirimi" value={formatPrice(ops.data?.income)} tone="ok" />
-        <Stat label="Davr chiqimi" value={formatPrice(ops.data?.expense)} tone="bad" />
+
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        <button type="button" onClick={() => setCreating("in")} className="neu-press flex cursor-pointer items-center gap-4 rounded-[24px] p-5 text-left">
+          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-ok text-surface">
+            <Plus className="size-6" />
+          </span>
+          <span>
+            <span className="block text-[17px] font-semibold">Pul kirdi</span>
+            <span className="text-[13px] text-muted">Mijoz qarzi, pul qoʻshish, boshqa daromad</span>
+          </span>
+        </button>
+        <button type="button" onClick={() => setCreating("out")} className="neu-press flex cursor-pointer items-center gap-4 rounded-[24px] p-5 text-left">
+          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-sale text-surface">
+            <Minus className="size-6" />
+          </span>
+          <span>
+            <span className="block text-[17px] font-semibold">Pul chiqdi</span>
+            <span className="text-[13px] text-muted">Xarajat, yetkazib beruvchi, ish haqi, soliq</span>
+          </span>
+        </button>
       </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {!cashier && <Stat label="Kassada (naqd)" value={formatPrice(b?.cash)} tone={b && b.cash < 0 ? "bad" : undefined} />}
+        {!cashier && <Stat label="Bankda (karta, oʻtkazma)" value={formatPrice(b?.bank)} tone={b && b.bank < 0 ? "bad" : undefined} />}
+        {!cashier && <Stat label="Jami pul" value={formatPrice(b ? b.cash + b.bank : undefined)} />}
+        <Stat label="Hozir kassa qutisida (smena)" value={b?.drawer !== null && b?.drawer !== undefined ? formatPrice(b.drawer) : "smena yopiq"} />
+      </div>
+
+      {!cashier && d && d.opening !== null && (
+        <Card className="mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-[14px]">
+            <Flow label="Davr boshida" value={d.opening} />
+            <span className="text-muted">+</span>
+            <Flow label="Kirim" value={d.income} tone="ok" />
+            <span className="text-muted">−</span>
+            <Flow label="Chiqim" value={d.expense} tone="bad" />
+            <span className="text-muted">=</span>
+            <Flow label="Davr oxirida" value={d.closing ?? 0} strong />
+          </div>
+          <p className="mt-3 text-[12px] text-muted">{account === "cash" ? "Faqat kassa (naqd)" : account === "bank" ? "Faqat bank" : "Kassa va bank birga"}. Hisob avtomatik: har bir sotuv, qaytarish, kirim va toʻlov shu yerga tushadi.</p>
+        </Card>
+      )}
+
       <Card>
         <div className="mb-4 flex flex-wrap items-center gap-3">
           {!cashier && <DateRange value={range} onChange={(r) => (setRange(r), setPage(1))} />}
+          <Segmented
+            label="Yoʻnalish"
+            value={direction}
+            onChange={(v) => (setDirection(v), setPage(1))}
+            options={[
+              { value: "", label: "Hammasi" },
+              { value: "in", label: "Kirim" },
+              { value: "out", label: "Chiqim" },
+            ]}
+          />
           <Segmented
             label="Hisob"
             value={account}
             onChange={(v) => (setAccount(v), setPage(1))}
             options={[
-              { value: "", label: "Hammasi" },
+              { value: "", label: "Kassa + bank" },
               { value: "cash", label: "Kassa" },
               { value: "bank", label: "Bank" },
             ]}
@@ -97,7 +149,7 @@ export default function CashPage() {
             <option value="">Barcha turlar</option>
             <option value="sale">Sotuv</option>
             <option value="refund">Qaytarish</option>
-            <option value="purchase">Kirim (xarid) toʻlovi</option>
+            <option value="purchase">Tovar xaridi (naqd)</option>
             {KINDS.map((k) => (
               <option key={k.value} value={k.value}>
                 {k.label}
@@ -105,10 +157,15 @@ export default function CashPage() {
             ))}
           </select>
         </div>
+        {d && (direction || kind || cashier) && (
+          <p className="mb-3 text-[13px] text-muted">
+            Tanlangan: kirim <b className="text-ok">{formatNumber(d.income)}</b> · chiqim <b className="text-sale">{formatNumber(d.expense)}</b> · {formatNumber(d.total)} ta operatsiya
+          </p>
+        )}
         <ErrorNote message={ops.error} />
-        {ops.loading && !ops.data ? (
+        {ops.loading && !d ? (
           <Loading />
-        ) : !ops.data?.items.length ? (
+        ) : !d?.items.length ? (
           <Empty>Operatsiya yoʻq</Empty>
         ) : (
           <>
@@ -116,20 +173,21 @@ export default function CashPage() {
               <thead>
                 <tr>
                   <Th>Vaqt</Th>
-                  <Th>Turi</Th>
+                  <Th>Nima</Th>
                   <Th>Tafsilot</Th>
-                  <Th>Hisob</Th>
-                  <Th right>Summa</Th>
-                  <Th>Xodim</Th>
+                  <Th>Qayerdan</Th>
+                  <Th right>Kirim</Th>
+                  <Th right>Chiqim</Th>
+                  <Th>Kim</Th>
                 </tr>
               </thead>
               <tbody>
-                {ops.data.items.map((o) => (
+                {d.items.map((o) => (
                   <tr key={o.id}>
                     <Td className="whitespace-nowrap text-muted">{formatDateTime(o.createdAt)}</Td>
                     <Td>
                       <span className="flex items-center gap-1.5">
-                        {o.amount > 0 ? <ArrowDownLeft className="size-4 text-ok" /> : <ArrowUpRight className="size-4 text-sale" />}
+                        {o.amount > 0 ? <ArrowDownLeft className="size-4 shrink-0 text-ok" /> : <ArrowUpRight className="size-4 shrink-0 text-sale" />}
                         {o.kindLabel}
                       </span>
                     </Td>
@@ -140,25 +198,29 @@ export default function CashPage() {
                     <Td className="text-[13px] text-muted">
                       {o.account === "cash" ? "Kassa" : "Bank"} · {o.methodLabel}
                     </Td>
-                    <Td right className={o.amount > 0 ? "text-ok" : "text-sale"}>
-                      {o.amount > 0 ? "+" : "−"}
-                      {formatNumber(Math.abs(o.amount))}
+                    <Td right className="text-ok">
+                      {o.amount > 0 ? formatNumber(o.amount) : ""}
+                    </Td>
+                    <Td right className="text-sale">
+                      {o.amount < 0 ? formatNumber(-o.amount) : ""}
                     </Td>
                     <Td className="text-[13px] text-muted">{o.user ?? "—"}</Td>
                   </tr>
                 ))}
               </tbody>
             </Table>
-            <Pager page={page} size={100} total={ops.data.total} onPage={setPage} />
+            <Pager page={page} size={100} total={d.total} onPage={setPage} />
           </>
         )}
       </Card>
       {creating && (
         <OperationModal
+          direction={creating}
           cashier={cashier}
-          onClose={() => setCreating(false)}
+          balances={b ?? null}
+          onClose={() => setCreating(null)}
           onDone={() => {
-            setCreating(false);
+            setCreating(null);
             reload();
           }}
         />
@@ -168,9 +230,19 @@ export default function CashPage() {
   );
 }
 
-function OperationModal({ cashier, onClose, onDone }: { cashier: boolean; onClose: () => void; onDone: () => void }) {
+function Flow({ label, value, tone, strong }: { label: string; value: number; tone?: "ok" | "bad"; strong?: boolean }) {
+  return (
+    <span>
+      <span className="block text-[12px] text-muted">{label}</span>
+      <span className={cn("text-price text-[17px]", strong && "text-[20px] font-semibold", tone === "ok" && "text-ok", tone === "bad" && "text-sale")}>{formatNumber(value)} soʻm</span>
+    </span>
+  );
+}
+
+function OperationModal({ direction, cashier, balances, onClose, onDone }: { direction: "in" | "out"; cashier: boolean; balances: Balances | null; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [kind, setKind] = useState("expense");
+  const kinds = KINDS.filter((k) => k.out === (direction === "out") && (!cashier || CASHIER_KINDS.includes(k.value)));
+  const [kind, setKind] = useState<string | null>(kinds.length === 1 ? kinds[0].value : null);
   const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState("cash");
   const [categoryId, setCategoryId] = useState<number | null>(null);
@@ -182,168 +254,205 @@ function OperationModal({ cashier, onClose, onDone }: { cashier: boolean; onClos
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const cats = useData(() => api.get<Cat[]>("/api/cash/categories"), []);
-  const suppliers = useData(() => (kind === "supplier_payment" ? api.get<Supplier[]>("/api/suppliers", { debt: true }) : Promise.resolve([] as Supplier[])), [kind]);
+  const cats = useData(() => (kind === "expense" ? api.get<Cat[]>("/api/cash/categories") : Promise.resolve([] as Cat[])), [kind]);
+  const suppliers = useData(() => (kind === "supplier_payment" ? api.get<Supplier[]>("/api/suppliers") : Promise.resolve([] as Supplier[])), [kind]);
   const employees = useData(() => (kind === "salary" ? api.get<Employee[]>("/api/payroll/employees") : Promise.resolve([] as Employee[])), [kind]);
-  const kinds = KINDS.filter((k) => !cashier || CASHIER_KINDS.includes(k.value));
   const supplier = suppliers.data?.find((s) => s.id === supplierId);
+  const current = KINDS.find((k) => k.value === kind);
+  const realMethod = kind === "encashment" ? "cash" : method;
+  const isCash = realMethod === "cash";
+  const available = balances ? (isCash ? balances.cash : balances.bank) : null;
+  const short = direction === "out" && available !== null && amount > Math.max(0, available);
+  const after = available === null ? null : available + (direction === "out" ? -amount : amount);
 
   const valid =
+    kind &&
     amount > 0 &&
+    !short &&
     (kind !== "expense" || categoryId) &&
     (kind !== "customer_payment" || customer) &&
     (kind !== "supplier_payment" || supplierId) &&
-    (kind !== "salary" || employeeId);
+    (kind !== "salary" || employeeId) &&
+    (kind !== "customer_payment" || !customer || amount <= customer.debt);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/api/cash/operations", {
+        kind,
+        amount,
+        method: realMethod,
+        categoryId: kind === "expense" ? categoryId : null,
+        customerId: kind === "customer_payment" ? customer?.id : null,
+        supplierId: kind === "supplier_payment" ? supplierId : null,
+        employeeId: kind === "salary" ? employeeId : null,
+        taxType: kind === "tax" ? taxType : null,
+        note,
+      });
+      toast(`${current?.label}: ${formatNumber(amount)} soʻm saqlandi`);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
 
   return (
     <Modal
       open
       onClose={onClose}
-      title="Yangi operatsiya"
+      title={
+        <span className="flex items-center gap-2">
+          {kind && kinds.length > 1 && (
+            <button type="button" onClick={() => setKind(null)} aria-label="Orqaga" className="neu-press grid size-9 cursor-pointer place-items-center rounded-full">
+              <ArrowLeft className="size-4" />
+            </button>
+          )}
+          {direction === "in" ? "Pul kirdi" : "Pul chiqdi"}
+          {current ? `: ${current.label}` : ""}
+        </span>
+      }
       footer={
-        <>
-          <Button variant="soft" onClick={onClose}>
-            Bekor
-          </Button>
-          <Button
-            busy={busy}
-            disabled={!valid}
-            onClick={async () => {
-              setBusy(true);
-              setError(null);
-              try {
-                await api.post("/api/cash/operations", {
-                  kind,
-                  amount,
-                  method: kind === "encashment" ? "cash" : method,
-                  categoryId: kind === "expense" ? categoryId : null,
-                  customerId: kind === "customer_payment" ? customer?.id : null,
-                  supplierId: kind === "supplier_payment" ? supplierId : null,
-                  employeeId: kind === "salary" ? employeeId : null,
-                  taxType: kind === "tax" ? taxType : null,
-                  note,
-                });
-                toast("Saqlandi");
-                onDone();
-              } catch (e) {
-                setError((e as Error).message);
-                setBusy(false);
-              }
-            }}
-          >
-            Saqlash
-          </Button>
-        </>
+        kind && (
+          <>
+            <Button variant="soft" onClick={onClose}>
+              Bekor
+            </Button>
+            <Button busy={busy} disabled={!valid} onClick={save} variant={direction === "out" ? "danger" : "ok"}>
+              {direction === "out" ? "Chiqimni saqlash" : "Kirimni saqlash"}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="flex flex-col gap-3">
-        <Field label="Operatsiya turi">
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
-            {kinds.map((k) => (
-              <option key={k.value} value={k.value}>
-                {k.out ? "↗ " : "↙ "}
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {kind === "expense" && (
-          <Field label="Xarajat turi">
-            <select value={categoryId ?? ""} onChange={(e) => setCategoryId(Number(e.target.value) || null)} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
-              <option value="">Tanlang</option>
-              {cats.data
-                ?.filter((c) => c.isActive)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-            </select>
-          </Field>
-        )}
-        {kind === "customer_payment" && (
-          <Field label="Mijoz">
-            <button type="button" onClick={() => setPicker(true)} className="neu-press flex h-12 w-full cursor-pointer items-center rounded-2xl px-4 text-left text-[14px]">
-              {customer ? (
-                <span>
-                  {customer.name} · qarz <span className="text-brass">{formatPrice(customer.debt)}</span>
-                </span>
-              ) : (
-                <span className="text-muted">Mijozni tanlang</span>
-              )}
+      {!kind ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {kinds.map((k) => (
+            <button key={k.value} type="button" onClick={() => setKind(k.value)} className="neu-press flex cursor-pointer items-center gap-3 rounded-2xl p-4 text-left">
+              <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", direction === "out" ? "bg-sale/10 text-sale" : "bg-ok/10 text-ok")}>
+                <k.icon className="size-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-medium">{k.label}</span>
+                <span className="block text-[12px] text-muted">{k.hint}</span>
+              </span>
             </button>
-          </Field>
-        )}
-        {kind === "supplier_payment" && (
-          <Field label="Yetkazib beruvchi" hint={supplier ? `Qarzimiz: ${formatPrice(supplier.debt)}` : undefined}>
-            <select
-              value={supplierId ?? ""}
-              onChange={(e) => {
-                const id = Number(e.target.value) || null;
-                setSupplierId(id);
-                const s = suppliers.data?.find((x) => x.id === id);
-                if (s && s.debt > 0) setAmount(s.debt);
-              }}
-              className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]"
-            >
-              <option value="">Tanlang</option>
-              {suppliers.data?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} — {formatNumber(s.debt)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {kind === "salary" && (
-          <Field label="Xodim" hint="Hisoblangan ish haqi qarzidan kamayadi">
-            <select value={employeeId ?? ""} onChange={(e) => setEmployeeId(Number(e.target.value) || null)} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
-              <option value="">Tanlang</option>
-              {employees.data
-                ?.filter((x) => x.isActive)
-                .map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.fullName}
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {kind === "expense" && (
+            <Field label="Nima uchun">
+              <div className="flex flex-wrap gap-1.5">
+                {cats.data
+                  ?.filter((c) => c.isActive)
+                  .map((c) => (
+                    <button key={c.id} type="button" onClick={() => setCategoryId(c.id)} className={cn("h-9 cursor-pointer rounded-full px-3.5 text-[13px] font-medium", categoryId === c.id ? "bg-brass text-surface" : "neu-press text-muted")}>
+                      {c.name}
+                    </button>
+                  ))}
+              </div>
+            </Field>
+          )}
+          {kind === "customer_payment" && (
+            <Field label="Mijoz">
+              <button type="button" onClick={() => setPicker(true)} className="neu-press flex h-12 w-full cursor-pointer items-center rounded-2xl px-4 text-left text-[14px]">
+                {customer ? (
+                  <span>
+                    {customer.name} · qarzi <span className="text-brass">{formatPrice(customer.debt)}</span>
+                  </span>
+                ) : (
+                  <span className="text-muted">Mijozni tanlang</span>
+                )}
+              </button>
+            </Field>
+          )}
+          {kind === "supplier_payment" && (
+            <Field label="Yetkazib beruvchi" hint={supplier ? (supplier.debt > 0 ? `Bizning qarzimiz: ${formatPrice(supplier.debt)}` : "Qarzimiz yoʻq: toʻlov oldindan toʻlov boʻlib yoziladi") : undefined}>
+              <Select
+                value={supplierId ?? ""}
+                onChange={(e) => {
+                  const id = Number(e.target.value) || null;
+                  setSupplierId(id);
+                  const s = suppliers.data?.find((x) => x.id === id);
+                  if (s && s.debt > 0) setAmount(s.debt);
+                }}
+              >
+                <option value="">Tanlang</option>
+                {suppliers.data?.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.debt > 0 ? ` (qarz ${formatNumber(s.debt)})` : ""}
                   </option>
                 ))}
-            </select>
+              </Select>
+            </Field>
+          )}
+          {kind === "salary" && (
+            <Field label="Xodim" hint="Hisoblangan ish haqidan ayiriladi; ortigʻi avans boʻladi">
+              <Select value={employeeId ?? ""} onChange={(e) => setEmployeeId(Number(e.target.value) || null)}>
+                <option value="">Tanlang</option>
+                {employees.data
+                  ?.filter((x) => x.isActive)
+                  .map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.fullName}
+                      {x.balance ? ` (hisoblangan ${formatNumber(x.balance)})` : ""}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+          )}
+          {kind === "tax" && (
+            <Field label="Soliq turi">
+              <Select value={taxType} onChange={(e) => setTaxType(e.target.value)}>
+                {TAXES.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {kind !== "encashment" ? (
+            <Field label={direction === "out" ? "Pul qayerdan chiqdi" : "Pul qayerga tushdi"}>
+              <Segmented
+                label="Usul"
+                value={method}
+                onChange={setMethod}
+                options={[
+                  { value: "cash", label: "Naqd (kassa)" },
+                  { value: "card", label: "Karta" },
+                  { value: "transfer", label: "Click / Payme" },
+                  ...(cashier ? [] : [{ value: "bank", label: "Bank hisob raqami" }]),
+                ]}
+              />
+            </Field>
+          ) : (
+            <p className="text-[13px] text-muted">Naqd pul kassadan olinib bank hisobiga topshiriladi. Jami pul oʻzgarmaydi.</p>
+          )}
+          <Field label="Summa (soʻm)">
+            <MoneyInput autoFocus value={amount} onValue={setAmount} className="text-[20px] font-semibold" />
           </Field>
-        )}
-        {kind === "tax" && (
-          <Field label="Soliq turi">
-            <select value={taxType} onChange={(e) => setTaxType(e.target.value)} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
-              {TAXES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+          {available !== null && !cashier && (
+            <div className={cn("rounded-2xl px-4 py-3 text-[13px]", short ? "bg-sale/10 text-sale" : "bg-raised shadow-soft-sm")}>
+              {isCash ? "Kassada" : "Bankda"} hozir: <b>{formatNumber(available)} soʻm</b>
+              {amount > 0 && after !== null && (
+                <>
+                  {" "}
+                  → operatsiyadan keyin: <b>{formatNumber(after)} soʻm</b>
+                </>
+              )}
+              {short && <span className="mt-1 block">Pul yetarli emas. Pul haqiqatda bor boʻlsa, avval «Pul kirdi → Pul qoʻshish» bilan qoldiqni kiriting.</span>}
+            </div>
+          )}
+          <Field label="Izoh">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ixtiyoriy" />
           </Field>
-        )}
-        <Field label="Summa">
-          <MoneyInput autoFocus value={amount} onValue={setAmount} />
-        </Field>
-        {kind !== "encashment" && (
-          <Field label="Usul">
-            <Segmented
-              label="Usul"
-              value={method}
-              onChange={setMethod}
-              options={[
-                { value: "cash", label: "Naqd (kassa)" },
-                { value: "card", label: "Karta" },
-                { value: "transfer", label: "Oʻtkazma" },
-                ...(cashier ? [] : [{ value: "bank", label: "Bank" }]),
-              ]}
-            />
-          </Field>
-        )}
-        {kind === "encashment" && <p className="text-[13px] text-muted">Naqd pul kassadan olinib bank hisobiga topshiriladi.</p>}
-        <Field label="Izoh">
-          <Input value={note} onChange={(e) => setNote(e.target.value)} />
-        </Field>
-        <ErrorNote message={error} />
-      </div>
+          <ErrorNote message={error} />
+        </div>
+      )}
       <CustomerPicker
         open={picker}
         onClose={() => setPicker(false)}

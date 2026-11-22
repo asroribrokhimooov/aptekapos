@@ -114,3 +114,15 @@ async def receive(
     res = await client.post(f"/api/purchases/{res.json()['id']}/post", json={"paidNow": paid_now}, headers=h)
     assert res.status_code == 200, res.text
     return res.json()
+
+
+async def fund(client, h, cash: int = 10_000_000, bank: int = 10_000_000) -> None:
+    """Boshlang'ich pul qoldig'i — tizim yo'q pulni sarflashga yo'l qo'ymaydi."""
+    for method, amount in (("cash", cash), ("bank", bank)):
+        if amount:
+            r = await client.post(
+                "/api/cash/operations",
+                json={"kind": "deposit", "amount": amount, "method": method, "note": "Boshlang'ich qoldiq"},
+                headers=h,
+            )
+            assert r.status_code in (200, 201), r.text

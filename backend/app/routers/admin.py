@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app import store
 from app.audit import ACTION_LABELS, record
@@ -198,7 +198,8 @@ async def audit_list(
     start, end, _, _ = period(date_from, date_to, 30)
     stmt = select(AuditLog).where(AuditLog.created_at >= start, AuditLog.created_at < end)
     if action:
-        stmt = stmt.where(AuditLog.action.startswith(action))
+        prefixes = [a.strip() for a in action.split(",") if a.strip()]
+        stmt = stmt.where(or_(*[AuditLog.action.startswith(a) for a in prefixes]))
     if user_id:
         stmt = stmt.where(AuditLog.user_id == user_id)
     if q:

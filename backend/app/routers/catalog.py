@@ -103,11 +103,76 @@ class ProductIn(In):
     is_active: bool = True
     units: list[UnitIn] = Field(default_factory=list)
     barcodes: list[BarcodeIn] = Field(default_factory=list)
+    receive: "ReceiveIn | None" = None  # yaratishda darhol omborga qo'shish
 
     @field_validator("code")
     @classmethod
     def _empty_code(cls, v):
         return v or None
+
+
+class ReceiveIn(In):
+    """Tez kirim: miqdor va tan narx tanlangan birlikda (ko'rsatilmasa — asosiy sotuv birligi)."""
+
+    unit_id: int | None = None
+    unit_name: str | None = None
+    qty: int = Field(ge=1, le=10_000_000)
+    cost: int = Field(ge=0)
+    sale_price: int | None = Field(default=None, ge=0)
+    expiry: date | None = None
+    batch_no: str = Field(default="", max_length=60)
+    source: str = "opening"  # opening|supplier|cash
+    supplier_id: int | None = None
+    paid: int = Field(default=0, ge=0)
+    method: str = "cash"
+
+
+class AdjustIn(In):
+    qty: int = Field(ge=0, le=100_000_000)  # yangi qoldiq, asosiy birlikda
+    reason: str = Field(min_length=3, max_length=200)
+    unit_cost: float | None = Field(default=None, ge=0)  # partiya yo'q bo'lsa — 1 asosiy birlik tan narxi
+
+
+ProductIn.model_rebuild()
+
+FIELD_LABELS = {
+    "name": "Nomi",
+    "code": "Kod",
+    "category_id": "Kategoriya",
+    "manufacturer": "Ishlab chiqaruvchi",
+    "active_substance": "Ta'sir etuvchi modda",
+    "base_unit": "Asosiy birlik",
+    "ikpu_code": "IKPU",
+    "vat_rate": "QQS %",
+    "marked": "Markirovka",
+    "prescription": "Retsept bilan",
+    "min_stock": "Minimal qoldiq",
+    "is_active": "Faol",
+}
+
+
+def _snapshot(p: Product) -> dict:
+    snap = {f: getattr(p, f) for f in FIELD_LABELS}
+    for u in p.units:
+        snap[f"price:{u.name}"] = u.price
+    snap["barcodes"] = ", ".join(sorted(b.code for b in p.barcodes))
+    return snap
+
+
+def _changes(before: dict, after: dict) -> list[dict]:
+    out = []
+    for key in dict.fromkeys([*before, *after]):
+        a, b = before.get(key), after.get(key)
+        if a == b:
+            continue
+        if key.startswith("price:"):
+            label = f"Sotuv narxi ({key[6:]})"
+        elif key == "barcodes":
+            label = "Shtrix-kodlar"
+        else:
+            label = FIELD_LABELS.get(key, key)
+        out.append({"field": label, "from": a, "to": b})
+    return out
 
 
 def unit_out(u: ProductUnit) -> dict:
@@ -297,18 +362,164 @@ async def product_create(data: ProductIn, session: Session, request: Request):
     await session.flush()
     await session.refresh(p, ["units", "barcodes"])
     await _apply(session, p, data)
-    record(session, request, "product.create", p.name)
+    await session.flush()
+    p = await load_product(session, p.id)
+    details: dict = {"productId": p.id, "prices": {u.name: u.price for u in p.units}}
+    if data.receive:
+        purchase = await _receive(session, p, data.receive, request)
+        details["received"] = {"qty": data.receive.qty, "cost": data.receive.cost, "doc": purchase.number}
+    record(session, request, "product.create", p.name, details)
     await session.commit()
     return await full_out(session, await load_product(session, p.id))
+
+
+def _pick_unit(p: Product, unit_id: int | None, unit_name: str | None) -> ProductUnit:
+    if unit_id:
+        unit = next((u for u in p.units if u.id == unit_id), None)
+    elif unit_name:
+        unit = next((u for u in p.units if u.name.lower() == unit_name.lower()), None)
+    else:
+        unit = next((u for u in p.units if u.is_default), None) or p.units[0]
+    if unit is None:
+        raise HTTPException(422, "Birlik topilmadi")
+    return unit
+
+
+async def _receive(session, p: Product, data: ReceiveIn, request: Request):
+    unit = _pick_unit(p, data.unit_id, data.unit_name)
+    return await ops.quick_receive(
+        session,
+        p,
+        unit,
+        qty=data.qty,
+        cost=data.cost,
+        user=request.state.user,
+        source=data.source,
+        supplier_id=data.supplier_id,
+        paid=data.paid,
+        method=data.method,
+        expiry=data.expiry,
+        batch_no=data.batch_no,
+        sale_price=data.sale_price,
+    )
+
+
+@router.post("/products/{pid}/receive")
+async def product_receive(pid: int, data: ReceiveIn, session: Session, request: Request):
+    """Mavjud tovarga tez kirim: bir oynada miqdor, tan narx, sotuv narxi va muddat."""
+    p = await load_product(session, pid)
+    unit = _pick_unit(p, data.unit_id, data.unit_name)
+    before = (await quantities(session, [pid])).get(pid, {}).get("total", 0)
+    old_price = unit.price
+    purchase = await _receive(session, p, data, request)
+    record(
+        session,
+        request,
+        "stock.receive",
+        p.name,
+        {
+            "productId": p.id,
+            "doc": purchase.number,
+            "qty": data.qty,
+            "unit": unit.name,
+            "cost": data.cost,
+            "total": data.qty * data.cost,
+            "before": before,
+            "after": before + data.qty * unit.factor,
+            "baseUnit": p.base_unit,
+            **(
+                {"price": {"from": old_price, "to": data.sale_price}}
+                if data.sale_price and data.sale_price != old_price
+                else {}
+            ),
+        },
+    )
+    await session.commit()
+    return await full_out(session, await load_product(session, pid))
+
+
+@router.post("/products/{pid}/adjust")
+async def product_adjust(pid: int, data: AdjustIn, session: Session, request: Request):
+    """Qoldiqni qo'lda tuzatish: sabab majburiy, jurnalga «kim, qachon, nechtadan nechtaga» bo'lib yoziladi."""
+    p = await load_product(session, pid)
+    res = await ops.adjust_stock(session, p, data.qty, request.state.user, reason=data.reason, unit_cost=data.unit_cost)
+    record(
+        session,
+        request,
+        "stock.adjust",
+        p.name,
+        {
+            "productId": p.id,
+            "before": res.before,
+            "after": res.after,
+            "baseUnit": p.base_unit,
+            "cost": res.cost,
+            "reason": data.reason,
+        },
+    )
+    await session.commit()
+    return await full_out(session, await load_product(session, pid))
+
+
+@router.get("/products/{pid}/history")
+async def product_history(pid: int, session: Session, limit: int = Query(100, ge=1, le=500)):
+    """Tovar bo'yicha kim, qachon, nimani o'zgartirgani (jurnal) va ombor harakatlari."""
+    from app.audit import ACTION_LABELS
+    from app.models import AuditLog, StockMove, User
+    from app.routers.inventory import MOVE_LABELS
+
+    p = await load_product(session, pid)
+    logs = await session.scalars(
+        select(AuditLog)
+        .where(AuditLog.details["productId"].as_integer() == pid)
+        .order_by(AuditLog.id.desc())
+        .limit(limit)
+    )
+    users = {u.id: u.full_name or u.username for u in await session.scalars(select(User))}
+    moves = await session.scalars(
+        select(StockMove).where(StockMove.product_id == pid).order_by(StockMove.id.desc()).limit(limit)
+    )
+    return {
+        "product": p.name,
+        "baseUnit": p.base_unit,
+        "log": [
+            {
+                "id": r.id,
+                "createdAt": iso(r.created_at),
+                "actor": r.actor,
+                "action": r.action,
+                "label": ACTION_LABELS.get(r.action, r.action),
+                "details": r.details,
+            }
+            for r in logs
+        ],
+        "moves": [
+            {
+                "id": m.id,
+                "createdAt": iso(m.created_at),
+                "kind": m.kind,
+                "label": MOVE_LABELS.get(m.kind, m.kind),
+                "qty": m.qty,
+                "cost": m.cost,
+                "user": users.get(m.user_id or 0, "—"),
+                "refType": m.ref_type,
+                "refId": m.ref_id,
+            }
+            for m in moves
+        ],
+    }
 
 
 @router.put("/products/{pid}")
 async def product_update(pid: int, data: ProductIn, session: Session, request: Request):
     p = await load_product(session, pid)
-    before = {u.name: u.price for u in p.units}
+    before = _snapshot(p)
     await _apply(session, p, data)
-    after = {u.name: u.price for u in p.units}
-    record(session, request, "product.update", p.name, {"prices": after} if before != after else None)
+    await session.flush()
+    p = await load_product(session, pid)
+    changes = _changes(before, _snapshot(p))
+    if changes:
+        record(session, request, "product.update", p.name, {"productId": p.id, "changes": changes})
     await session.commit()
     return await full_out(session, await load_product(session, pid))
 

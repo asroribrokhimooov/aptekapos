@@ -9,6 +9,7 @@ import { useData } from "@/lib/use-data";
 import { formatDate, formatNumber, formatPrice, formatShort, formatTime } from "@/lib/utils";
 import { Delta, LineChart, ShareBars, pct } from "@/components/charts";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, Segmented, Stat, buttonStyles } from "@/components/ui";
+import { IntegrityCard } from "@/components/integrity";
 
 type Summary = {
   count: number;
@@ -72,6 +73,12 @@ export default function DashboardPage() {
           )
         }
       />
+
+      {finance && (
+        <div className="mb-4">
+          <IntegrityCard compact />
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Bugungi savdo" value={formatPrice(t.net)} hint={<Delta value={pct(t.net, y.net)} />} />

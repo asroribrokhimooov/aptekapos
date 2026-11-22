@@ -109,7 +109,7 @@ export function ShareBars({
   value = (r) => formatPrice(r.revenue),
 }: {
   rows: { key: string; name: string; revenue: number; share: number; growth?: number | null; qty?: number }[];
-  value?: (r: { revenue: number; qty?: number }) => string;
+  value?: (r: { key: string; revenue: number; qty?: number }) => string;
 }) {
   const max = Math.max(1, ...rows.map((r) => r.revenue));
   return (

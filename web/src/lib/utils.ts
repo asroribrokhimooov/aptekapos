@@ -32,9 +32,15 @@ const dateTime = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-di
 const dateOnly = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" });
 const timeOnly = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
-export const formatDateTime = (iso: string | null | undefined) => (iso ? dateTime.format(new Date(iso)) : "—");
-export const formatDate = (iso: string | null | undefined) => (iso ? dateOnly.format(new Date(iso.length === 10 ? `${iso}T00:00:00` : iso)) : "—");
-export const formatTime = (iso: string | null | undefined) => (iso ? timeOnly.format(new Date(iso)) : "—");
+/** Noto'g'ri sana kelsa (masalan, guruhlash almashayotganda eski "09:00" kaliti) — xato bermay, matnning o'zini qaytaradi. */
+function safe(fmt: Intl.DateTimeFormat, iso: string | null | undefined, dateOnlyInput = false) {
+  if (!iso) return "—";
+  const d = new Date(dateOnlyInput && iso.length === 10 ? `${iso}T00:00:00` : iso);
+  return Number.isNaN(d.getTime()) ? iso : fmt.format(d);
+}
+export const formatDateTime = (iso: string | null | undefined) => safe(dateTime, iso);
+export const formatDate = (iso: string | null | undefined) => safe(dateOnly, iso, true);
+export const formatTime = (iso: string | null | undefined) => safe(timeOnly, iso);
 
 /** Mahalliy sana YYYY-MM-DD */
 export function isoDate(d: Date = new Date()) {

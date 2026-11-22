@@ -1,5 +1,6 @@
 """Boshqaruv hisobotlari: savdo kesimlari, tovar aylanma vedomosti, kassa kitobi, qarzlar, o'lik tovar, ABC, xarajatlar."""
 
+import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
@@ -16,9 +17,11 @@ from app.models import (
     Customer,
     ExpenseCategory,
     Product,
+    ProductUnit,
     Sale,
     SaleLine,
     SaleReturn,
+    SaleReturnLine,
     StockMove,
     Supplier,
     User,
@@ -597,4 +600,198 @@ async def batches_value(session: Session, format: str = "json"):
         "cost": sum(i["cost"] for i in items),
         "retail": sum(i["retail"] for i in items),
         "expired": expired,
+    }
+
+
+# ---------------------------------------------------------------- Tovar analitikasi (talab)
+
+TREND_LABELS = {
+    "new": "Yangi talab",
+    "up": "O'smoqda",
+    "flat": "Barqaror",
+    "down": "Tushmoqda",
+    "stopped": "To'xtagan",
+    "none": "Sotilmagan",
+}
+
+
+def _trend(qty: int, prev: int) -> tuple[str, float | None]:
+    if prev <= 0:
+        return ("new" if qty > 0 else "none"), None
+    growth = round((qty - prev) / prev * 100, 1)
+    if qty <= 0:
+        return "stopped", -100.0
+    if growth >= 20:
+        return "up", growth
+    if growth <= -20:
+        return "down", growth
+    return "flat", growth
+
+
+def _empty_sold() -> dict:
+    return {"qty": 0, "revenue": 0, "cost": 0, "receipts": set(), "days": defaultdict(int)}
+
+
+async def _sold(session, start: datetime, end: datetime) -> dict[int, dict]:
+    """{product_id: {qty (asosiy birlikda), revenue, cost, receipts, days}} — qaytarishlar ayirilgan."""
+    out: dict[int, dict] = defaultdict(_empty_sold)
+    rows = await session.execute(
+        select(
+            SaleLine.product_id, SaleLine.qty, SaleLine.factor, SaleLine.total, SaleLine.cost, Sale.id, Sale.created_at
+        )
+        .join(Sale)
+        .where(Sale.created_at >= start, Sale.created_at < end)
+    )
+    for pid, qty, factor, total, cost, sid, at in rows.all():
+        r = out[pid]
+        r["qty"] += qty * factor
+        r["revenue"] += total
+        r["cost"] += cost
+        r["receipts"].add(sid)
+        r["days"][at.date()] += qty * factor
+    rets = await session.execute(
+        select(
+            SaleLine.product_id,
+            SaleReturnLine.qty,
+            SaleLine.factor,
+            SaleReturnLine.total,
+            SaleReturnLine.cost,
+            SaleReturn.created_at,
+        )
+        .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+        .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+        .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
+    )
+    for pid, qty, factor, total, cost, at in rets.all():
+        r = out[pid]
+        r["qty"] -= qty * factor
+        r["revenue"] -= total
+        r["cost"] -= cost
+        r["days"][at.date()] -= qty * factor
+    return out
+
+
+@router.get("/products")
+async def products_analytics(
+    session: Session,
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    format: str = "json",
+):
+    """Qaysi tovar ko'p sotilyapti, qaysi biriga talab o'syapti yoki tushyapti, qoldiq necha kunga yetadi.
+
+    Talab o'zgarishi xuddi shu uzunlikdagi oldingi davr bilan solishtiriladi.
+    """
+    start, end, d1, d2 = period(date_from, date_to, 30)
+    days = (d2 - d1).days + 1
+    cur = await _sold(session, start, end)
+    prev = await _sold(session, start - timedelta(days=days), start)
+    stock = await quantities(session)
+    products = {p.id: p for p in await session.scalars(select(Product))}
+    cats = dict((await session.execute(select(Category.id, Category.name))).all())
+    defaults = {
+        pid: (name, factor)
+        for pid, name, factor in (
+            await session.execute(
+                select(ProductUnit.product_id, ProductUnit.name, ProductUnit.factor).where(
+                    ProductUnit.is_default.is_(True)
+                )
+            )
+        ).all()
+    }
+    total_revenue = sum(r["revenue"] for r in cur.values()) or 1
+    series_days = [d1 + timedelta(days=i) for i in range(days)] if days <= 92 else []
+    in_stock = {pid for pid, s in stock.items() if s["total"] > 0}
+    items = []
+    for pid in set(cur) | set(prev) | in_stock:
+        p = products.get(pid)
+        if not p:
+            continue
+        c = cur[pid] if pid in cur else _empty_sold()
+        pq = prev[pid]["qty"] if pid in prev else 0
+        trend, growth = _trend(c["qty"], pq)
+        s = stock.get(pid, {"sellable": 0, "total": 0, "value": 0})
+        avg = max(c["qty"], 0) / days
+        days_left = round(s["sellable"] / avg) if avg > 0 else None
+        unit, factor = defaults.get(pid, (p.base_unit, 1))
+        factor = factor or 1
+        profit = c["revenue"] - c["cost"]
+        reorder = 0
+        if days_left is not None and days_left < 14:
+            reorder = max(0, math.ceil((avg * 30 - s["sellable"]) / factor))
+        items.append(
+            {
+                "productId": pid,
+                "product": p.name,
+                "category": cats.get(p.category_id or 0, "Kategoriyasiz"),
+                "baseUnit": p.base_unit,
+                "unit": unit,
+                "factor": factor,
+                "qty": c["qty"],
+                "unitQty": round(c["qty"] / factor, 1),
+                "prevQty": pq,
+                "prevUnitQty": round(pq / factor, 1),
+                "growth": growth,
+                "trend": trend,
+                "trendLabel": TREND_LABELS[trend],
+                "receipts": len(c["receipts"]),
+                "revenue": c["revenue"],
+                "profit": profit,
+                "margin": round(profit / c["revenue"] * 100, 1) if c["revenue"] > 0 else None,
+                "share": round(c["revenue"] / total_revenue * 100, 2),
+                "avgDaily": round(avg / factor, 2),
+                "stock": s["sellable"],
+                "stockUnit": round(s["sellable"] / factor, 1),
+                "stockValue": s.get("value", 0),
+                "daysLeft": days_left,
+                "reorder": reorder,
+                "series": [round(c["days"].get(d, 0) / factor, 1) for d in series_days] if c["qty"] else [],
+            }
+        )
+    items.sort(key=lambda i: (-i["revenue"], -i["qty"], i["product"]))
+    for rank, i in enumerate(items, 1):
+        i["rank"] = rank
+
+    # Hafta kuni × soat: cheklar soni (qachon xaridor ko'p keladi)
+    heat = [[0] * 24 for _ in range(7)]
+    for at in await session.scalars(select(Sale.created_at).where(Sale.created_at >= start, Sale.created_at < end)):
+        heat[at.weekday()][at.hour] += 1
+
+    summary = {
+        "days": days,
+        "productsSold": sum(1 for i in items if i["qty"] > 0),
+        "revenue": sum(i["revenue"] for i in items),
+        "profit": sum(i["profit"] for i in items),
+        "growing": sum(1 for i in items if i["trend"] in ("up", "new")),
+        "falling": sum(1 for i in items if i["trend"] in ("down", "stopped")),
+        "reorder": sum(1 for i in items if i["reorder"] > 0),
+        "notSelling": sum(1 for i in items if i["qty"] <= 0 and i["stock"] > 0),
+    }
+    if format == "xlsx":
+        head = [
+            "#", "Tovar", "Kategoriya", "Birlik", "Sotildi", "Oldingi davr", "O'zgarish %", "Talab", "Cheklar",
+            "Tushum", "Foyda", "Marja %", "Ulush %", "Kuniga o'rtacha", "Qoldiq", "Necha kunga yetadi",
+            "Buyurtma tavsiyasi",
+        ]  # fmt: skip
+        body = [
+            [
+                i["rank"], i["product"], i["category"], i["unit"], i["unitQty"], i["prevUnitQty"],
+                "" if i["growth"] is None else i["growth"], i["trendLabel"], i["receipts"], i["revenue"],
+                i["profit"], "" if i["margin"] is None else i["margin"], i["share"], i["avgDaily"], i["stockUnit"],
+                "" if i["daysLeft"] is None else i["daysLeft"], i["reorder"] or "",
+            ]
+            for i in items
+        ]  # fmt: skip
+        data = xlsx.workbook(
+            "Tovar analitikasi", head, body, subtitle=f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}, oldingi {days} kun bilan"
+        )
+        return xlsx.response(data, "tovar-analitikasi.xlsx")
+    return {
+        "from": iso(d1),
+        "to": iso(d2),
+        "seriesDays": [iso(d) for d in series_days],
+        "summary": summary,
+        "items": items,
+        "heatmap": heat,
+        "weekdays": WEEKDAYS,
     }

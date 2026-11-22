@@ -199,4 +199,5 @@ async def bootstrap() -> None:
                     }
                 )
             await ops.create_opening_purchase(session, opening, owner, note="Namunaviy boshlang'ich qoldiq")
+            await ops.cash_operation(session, owner, "deposit", 1_000_000, "cash", note="Namunaviy boshlang'ich qoldiq")
             await session.commit()

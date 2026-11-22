@@ -7,6 +7,7 @@ import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, qtyWithPacks } from "@/lib/utils";
 import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
+import { ProductCard, QuickProduct } from "@/components/product-tools";
 
 const ANIMALS = ["qoramol", "qoʻy-echki", "parranda", "it", "mushuk", "ot", "quyon", "baliq", "asalari"];
 
@@ -21,6 +22,8 @@ export default function ProductsPage() {
   const [status, setStatus] = useState("active");
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Product | "new" | null>(null);
+  const [quick, setQuick] = useState(false);
+  const [viewing, setViewing] = useState<Product | null>(null);
   const [cats, setCats] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -29,7 +32,7 @@ export default function ProductsPage() {
 
   const open = async (p: Product) => {
     try {
-      setEditing(await api.get<Product>(`/api/products/${p.id}`));
+      setViewing(await api.get<Product>(`/api/products/${p.id}`));
     } catch (e) {
       toast((e as Error).message, "bad");
     }
@@ -53,7 +56,7 @@ export default function ProductsPage() {
                 <Button variant="soft" onClick={() => setImporting(true)}>
                   <FileUp /> Import
                 </Button>
-                <Button onClick={() => setEditing("new")}>
+                <Button onClick={() => setQuick(true)}>
                   <Plus /> Yangi tovar
                 </Button>
               </>
@@ -106,7 +109,7 @@ export default function ProductsPage() {
         {list.loading && !list.data ? (
           <Loading />
         ) : !list.data?.items.length ? (
-          <Empty>{q ? "Hech narsa topilmadi" : "Tovar yoʻq. «Yangi tovar» yoki Excel import orqali qoʻshing"}</Empty>
+          <Empty>{q ? "Hech narsa topilmadi" : "Tovar yoʻq. «Yangi tovar» tugmasi yoki Excel import orqali qoʻshing"}</Empty>
         ) : (
           <>
             <Table>
@@ -116,8 +119,8 @@ export default function ProductsPage() {
                   <Th>Kategoriya</Th>
                   <Th right>Qoldiq</Th>
                   <Th>Yaqin muddat</Th>
-                  <Th right>Narx</Th>
-                  {can("reports") && <Th right>Oxirgi tannarx</Th>}
+                  <Th right>Sotish narxi</Th>
+                  {can("reports") && <Th right>Tan narxi</Th>}
                 </tr>
               </thead>
               <tbody>
@@ -144,7 +147,12 @@ export default function ProductsPage() {
                         {formatNumber(def?.price)}
                         <span className="block text-[12px] text-muted">/{def?.name}</span>
                       </Td>
-                      {can("reports") && <Td right className="text-muted">{p.lastCost ? formatNumber(p.lastCost) : "—"}</Td>}
+                      {can("reports") && (
+                        <Td right className="text-muted">
+                          {p.lastCost ? formatNumber(Math.round(p.lastCost * (def?.factor ?? 1))) : "—"}
+                          {p.lastCost && def?.price ? <span className="block text-[12px]">+{Math.round(((def.price - p.lastCost * def.factor) / (p.lastCost * def.factor)) * 100)}%</span> : null}
+                        </Td>
+                      )}
                     </tr>
                   );
                 })}
@@ -155,6 +163,30 @@ export default function ProductsPage() {
         )}
       </Card>
 
+      {quick && (
+        <QuickProduct
+          categories={categories.data ?? []}
+          onClose={() => setQuick(false)}
+          onSaved={() => list.reload()}
+          onAdvanced={() => {
+            setQuick(false);
+            setEditing("new");
+          }}
+        />
+      )}
+      {viewing && !editing && (
+        <ProductCard
+          product={viewing}
+          canWrite={write}
+          showCost={can("reports") || write}
+          onClose={() => setViewing(null)}
+          onChanged={(p) => {
+            setViewing(p);
+            list.reload();
+          }}
+          onEdit={() => setEditing(viewing)}
+        />
+      )}
       {editing && (
         <ProductEditor
           product={editing === "new" ? null : editing}
@@ -163,6 +195,7 @@ export default function ProductsPage() {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
+            setViewing(null);
             list.reload();
             categories.reload();
           }}

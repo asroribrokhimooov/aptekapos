@@ -35,6 +35,7 @@ ROLE_RULES: list[tuple[str, set[str] | None, set[str]]] = [
     ("/api/settings", WRITE, OWNER),
     ("/api/cash/categories", WRITE, FINANCE),
     ("/api/audit", None, MANAGE),
+    ("/api/accounting/integrity", None, FINANCE),
     ("/api/accounting", None, {"owner", "accountant"}),
     ("/api/taxes", None, {"owner", "accountant"}),
     ("/api/payroll", None, {"owner", "accountant"}),

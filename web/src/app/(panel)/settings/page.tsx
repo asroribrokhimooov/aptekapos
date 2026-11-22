@@ -252,6 +252,15 @@ function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }
           />
         </Field>
         <Toggle checked={f.autoPrint} onChange={(v) => set("autoPrint", v)} label="Sotuvdan keyin chekni avtomatik chop etish" />
+        <div className="rounded-2xl bg-raised p-4 text-[13px] shadow-soft-sm">
+          <p className="font-medium">Chek printerini ulash</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
+            <li>Printerni (58 yoki 80 mm termoprinter) kompyuterga ulang va drayverini oʻrnating.</li>
+            <li>Windows sozlamalarida uni <b className="text-ink">asosiy (default) printer</b> qilib belgilang.</li>
+            <li>Kassani <b className="text-ink">«Kassa.bat»</b> fayli orqali oching: shunda chek soʻrovsiz, darhol printerdan chiqadi.</li>
+          </ol>
+          <p className="mt-2 text-muted">Fiskal kassa apparati ulangandan keyin fiskal chekni apparatning oʻzi chiqaradi. Bu yerdagi chek esa mijoz nusxasi boʻladi.</p>
+        </div>
         <Toggle checked={f.allowPriceEdit} onChange={(v) => set("allowPriceEdit", v)} label="Kassirga narxni oʻzgartirishga ruxsat" hint="Oʻchiq boʻlsa, faqat ega/menejer oʻzgartiradi; har oʻzgarish jurnalga yoziladi" />
         <Toggle checked={f.markingRequired} onChange={(v) => set("markingRequired", v)} label="Markirovka kodini skanerlash majburiy" hint="Markirovkalangan tovarni kodsiz sotib boʻlmaydi" />
       </div>

@@ -16,6 +16,8 @@ import {
   Lock,
   LogOut,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   PackagePlus,
   Pill,
   Receipt,
@@ -84,6 +86,18 @@ const allItems = groups.flatMap((g) => g.items);
 const MOBILE_MAIN = ["/pos", "/", "/products", "/sales"];
 
 const subscribe = () => () => {};
+const SIDEBAR_KEY = "aptekapos-sidebar";
+
+type SidebarPref = { main: boolean; pos: boolean }; // true — yig'ilgan (faqat ikonkalar)
+
+function readSidebar(): SidebarPref {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIDEBAR_KEY) || "{}");
+    return { main: raw.main === true, pos: raw.pos !== false };
+  } catch {
+    return { main: false, pos: true };
+  }
+}
 
 function useSignedIn() {
   return useSyncExternalStore(subscribe, () => Boolean(auth.get()), () => false);
@@ -111,12 +125,33 @@ function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { me, can, settings } = useSession();
   const [more, setMore] = useState(false);
+  const [sidebar, setSidebar] = useState<SidebarPref>(readSidebar);
 
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
   const visible = (item: NavItem) => !me || can(item.area);
   const current = allItems.filter((i) => active(i.href)).sort((a, b) => b.href.length - a.href.length)[0];
   const blocked = Boolean(me && current && !can(current.area));
   const pos = pathname.startsWith("/pos");
+  const slim = pos ? sidebar.pos : sidebar.main;
+  const toggleSidebar = () =>
+    setSidebar((prev) => {
+      const next = { ...prev, [pos ? "pos" : "main"]: !slim };
+      try {
+        localStorage.setItem(SIDEBAR_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        document.getElementById("sidebar-toggle")?.click();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const logout = () => {
     auth.clear();
@@ -129,18 +164,31 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className={cn("mx-auto flex min-h-dvh", pos ? "max-w-none" : "max-w-[1560px]")}>
-      <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col p-5 lg:flex", pos ? "w-[76px] items-center px-2" : "w-[256px]")}>
-        <Link href="/" className={cn("text-display px-3 text-[21px] tracking-[-0.03em]", pos && "px-0")} title={brand}>
-          {pos ? <span className="neu-inset grid size-11 place-items-center rounded-2xl text-[15px]">AP</span> : brand}
-        </Link>
-        {!pos && <p className="mt-1 px-3 text-[12px] text-muted">Savdo, ombor va buxgalteriya</p>}
+      <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col p-5 transition-[width] duration-200 ease-[var(--ease-calm)] lg:flex", slim ? "w-[76px] items-center px-2" : "w-[256px]")}>
+        <div className={cn("flex items-center gap-2", slim ? "flex-col" : "justify-between")}>
+          <Link href="/" className={cn("text-display min-w-0 truncate px-3 text-[21px] tracking-[-0.03em]", slim && "px-0")} title={brand}>
+            {slim ? <span className="neu-inset grid size-11 place-items-center rounded-2xl text-[15px]">AP</span> : brand}
+          </Link>
+          <button
+            id="sidebar-toggle"
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={slim ? "Menyuni ochish" : "Menyuni yigʻish"}
+            aria-expanded={!slim}
+            title={`${slim ? "Menyuni ochish" : "Menyuni yigʻish"} (Ctrl+B)`}
+            className="neu-press grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:text-ink"
+          >
+            {slim ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
+          </button>
+        </div>
+        {!slim && <p className="mt-1 px-3 text-[12px] text-muted">Savdo, ombor va buxgalteriya</p>}
         <nav className="scrollbar-none -mx-1 mt-6 flex flex-1 flex-col gap-4 overflow-y-auto px-1 pb-4" aria-label="Boʻlimlar">
           {groups.map((g) => {
             const items = g.items.filter(visible);
             if (!items.length) return null;
             return (
               <div key={g.title}>
-                {!pos && <p className="mb-1 px-4 text-[11px] font-medium tracking-[0.06em] text-muted/80 uppercase">{g.title}</p>}
+                {!slim && <p className="mb-1 px-4 text-[11px] font-medium tracking-[0.06em] text-muted/80 uppercase">{g.title}</p>}
                 <div className="flex flex-col gap-0.5">
                   {items.map(({ href, label, icon: Icon }) => (
                     <Link
@@ -150,12 +198,12 @@ function Shell({ children }: { children: React.ReactNode }) {
                       aria-current={active(href) ? "page" : undefined}
                       className={cn(
                         "flex h-10 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-colors hover:text-ink",
-                        pos ? "w-11 justify-center" : "px-4",
+                        slim ? "w-11 justify-center" : "px-4",
                         active(href) && "neu-inset text-ink",
                       )}
                     >
                       <Icon className="size-[18px] shrink-0" />
-                      {!pos && label}
+                      {!slim && label}
                     </Link>
                   ))}
                 </div>
@@ -163,8 +211,8 @@ function Shell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        <div className={cn("flex flex-col gap-0.5 border-t border-line pt-3", pos && "items-center")}>
-          {me && !pos && (
+        <div className={cn("flex flex-col gap-0.5 border-t border-line pt-3", slim && "items-center")}>
+          {me && !slim && (
             <Link href="/settings" className="mb-1 flex items-center gap-3 rounded-2xl px-3 py-2 hover:bg-sunken">
               <Avatar name={me.fullName || me.username} />
               <span className="min-w-0">
@@ -173,9 +221,9 @@ function Shell({ children }: { children: React.ReactNode }) {
               </span>
             </Link>
           )}
-          <ThemeButton compact={pos} />
-          <button type="button" onClick={logout} title="Chiqish" className={cn("flex h-10 cursor-pointer items-center gap-3 rounded-full text-[14px] text-muted hover:text-ink", pos ? "w-11 justify-center" : "px-4")}>
-            <LogOut className="size-[18px]" /> {!pos && "Chiqish"}
+          <ThemeButton compact={slim} />
+          <button type="button" onClick={logout} title="Chiqish" className={cn("flex h-10 cursor-pointer items-center gap-3 rounded-full text-[14px] text-muted hover:text-ink", slim ? "w-11 justify-center" : "px-4")}>
+            <LogOut className="size-[18px]" /> {!slim && "Chiqish"}
           </button>
         </div>
       </aside>

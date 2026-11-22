@@ -25,6 +25,7 @@ MOVE_LABELS = {
     "supplier_return": "Yetkazib beruvchiga qaytarildi",
     "count": "Inventarizatsiya",
     "cancel": "Kirim bekor qilindi",
+    "adjust": "Qoldiq qo'lda tuzatildi",
 }
 
 

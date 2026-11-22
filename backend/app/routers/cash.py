@@ -83,12 +83,17 @@ async def operations(
     account: str | None = None,
     kind: str | None = None,
     category_id: int | None = Query(None, alias="categoryId"),
+    direction: str | None = None,  # in|out
     page: int = Query(1, ge=1),
     size: int = Query(100, ge=1, le=1000),
     format: str = "json",
 ):
     start, end, d1, d2 = period(date_from, date_to, 30)
     stmt = select(CashMovement).where(CashMovement.created_at >= start, CashMovement.created_at < end)
+    if direction == "in":
+        stmt = stmt.where(CashMovement.amount > 0)
+    elif direction == "out":
+        stmt = stmt.where(CashMovement.amount < 0)
     if account:
         stmt = stmt.where(CashMovement.account == account)
     if kind:
@@ -141,7 +146,23 @@ async def operations(
         )
         return xlsx.response(data, f"pul-harakati-{d1}-{d2}.xlsx")
     page_rows = list(reversed(all_rows))[(page - 1) * size : page * size]
-    return {"total": len(all_rows), "income": income, "expense": expense, "items": [out(m) for m in page_rows]}
+    # Davr boshidagi va oxiridagi qoldiq: boshida + kirim − chiqim = oxirida (filtrsiz holatda tekshiriladi)
+    opening_stmt = select(func.coalesce(func.sum(CashMovement.amount), 0)).where(CashMovement.created_at < start)
+    if account:
+        opening_stmt = opening_stmt.where(CashMovement.account == account)
+    opening = (
+        None
+        if (kind or category_id or direction or me.role == "cashier")
+        else int(await session.scalar(opening_stmt) or 0)
+    )
+    return {
+        "total": len(all_rows),
+        "income": income,
+        "expense": expense,
+        "opening": opening,
+        "closing": None if opening is None else opening + income - expense,
+        "items": [out(m) for m in page_rows],
+    }
 
 
 @router.post("/operations", status_code=201)
@@ -155,7 +176,12 @@ async def create_operation(data: OperationIn, session: Session, me: Me, request:
         request,
         "cash.operation",
         KIND_LABELS.get(data.kind),
-        {"amount": data.amount, "method": data.method, "note": data.note},
+        {
+            "amount": data.amount,
+            "method": data.method,
+            "methodLabel": METHOD_LABELS.get(data.method, data.method),
+            "note": data.note,
+        },
     )
     await session.commit()
     return {"ok": True, "groupId": group, "balances": await balances(session)}

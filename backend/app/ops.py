@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import ledger, notify, store
@@ -39,7 +39,7 @@ from app.models import (
     Writeoff,
     WriteoffLine,
 )
-from app.stock import allocate, move
+from app.stock import allocate, change_cost, move
 
 
 def round_price(value: float, step: int) -> int:
@@ -90,6 +90,28 @@ def cash_move(
             **extra,
         )
     )
+
+
+ACCOUNT_NAMES = {"cash": "Kassada (naqd)", "bank": "Bank hisobida (karta/o'tkazma)"}
+
+
+def _sum(v: int) -> str:
+    return f"{v:,}".replace(",", " ")
+
+
+async def ensure_funds(session: AsyncSession, method: str) -> None:
+    """Pul chiqimidan keyin qoldiq manfiy bo'lib qolmasligi shart: yo'q pulni sarflab bo'lmaydi."""
+    account = "cash" if method == "cash" else "bank"
+    await session.flush()
+    balance = await session.scalar(
+        select(func.coalesce(func.sum(CashMovement.amount), 0)).where(CashMovement.account == account)
+    )
+    if balance < 0:
+        raise HTTPException(
+            409,
+            f"{ACCOUNT_NAMES[account]} pul yetarli emas: {_sum(-balance)} so'm yetmayapti. "
+            "Pul haqiqatda bor bo'lsa, avval «Pul qo'shish» orqali qoldiqni kiriting.",
+        )
 
 
 # ================================================================ KIRIM
@@ -189,6 +211,7 @@ async def post_purchase(
             ref_id=p.id,
             note=f"Kirim {p.number}",
         )
+        await ensure_funds(session, pay_method)
     return p
 
 
@@ -237,7 +260,7 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
         )
     net_total = 0
     for b in batches:
-        cost = round(b.qty_in * b.unit_cost)
+        cost = change_cost(b, b.qty_left, 0)
         net_total += cost
         move(session, b, -b.qty_left, -cost, "cancel", "purchase", p.id, user.id)
         b.qty_left = 0
@@ -542,10 +565,11 @@ async def create_return(
             if back <= 0:
                 continue
             batch = await session.get(Batch, lb.batch_id)
+            before = batch.qty_left
             batch.qty_left += back
             lb.returned += back
             base_left -= back
-            c = round(back * lb.unit_cost)
+            c = change_cost(batch, before, batch.qty_left)
             cost += c
             move(session, batch, back, c, "return", "return", ret.id, user.id)
         line.returned_qty += qty
@@ -589,6 +613,7 @@ async def create_return(
             ref_id=ret.id,
             note=f"Qaytarish {ret.number} (chek {sale.number})",
         )
+        await ensure_funds(session, method)
     await ledger.post(
         session,
         "return",
@@ -654,6 +679,7 @@ async def supplier_payment(
         session, method=method, amount=-amount, kind="supplier_payment", shift_id=shift.id if shift and method == "cash" else None,
         user_id=user.id, supplier_id=supplier.id, note=note or supplier.name, ref_type=ref[0] if ref else "", ref_id=ref[1] if ref else None,
     )  # fmt: skip
+    await ensure_funds(session, method)
     await ledger.post(
         session,
         "cash",
@@ -813,6 +839,8 @@ async def cash_operation(
             [(acc, amount, 0), ("9390", 0, amount)],
             user_id=user.id,
         )
+    if kind not in ("customer_payment", "deposit", "other_income"):
+        await ensure_funds(session, method)
     return group
 
 
@@ -865,8 +893,9 @@ async def create_writeoff(
             raise HTTPException(404, "Partiya topilmadi")
         if qty <= 0 or qty > batch.qty_left:
             raise HTTPException(422, f"Partiyada {batch.qty_left} bor, {qty} chiqarib bo'lmaydi")
-        cost = round(qty * batch.unit_cost)
+        before = batch.qty_left
         batch.qty_left -= qty
+        cost = change_cost(batch, before, batch.qty_left)
         move(session, batch, -qty, -cost, "supplier_return" if supplier else "writeoff", "writeoff", w.id, user.id)
         w.lines.append(WriteoffLine(batch_id=batch.id, product_id=batch.product_id, qty=qty, cost=cost))
         total += cost
@@ -907,8 +936,9 @@ async def close_count(session: AsyncSession, count: StockCount, user: User) -> S
         diff = target - batch.qty_left
         if diff == 0:
             continue
-        cost = round(abs(diff) * batch.unit_cost)
+        before = batch.qty_left
         batch.qty_left += diff
+        cost = change_cost(batch, before, batch.qty_left)
         move(session, batch, diff, cost if diff > 0 else -cost, "count", "count", count.id, user.id)
         if diff < 0:
             shortage += cost
@@ -929,3 +959,143 @@ async def close_count(session: AsyncSession, count: StockCount, user: User) -> S
 
 def expiry_days(d: date | None) -> int | None:
     return (d - today()).days if d else None
+
+
+# ================================================================ TEZ KIRIM VA QOLDIQ TUZATISH
+
+RECEIVE_SOURCES = ("opening", "supplier", "cash")
+
+
+async def quick_receive(
+    session: AsyncSession,
+    product: Product,
+    unit: ProductUnit,
+    *,
+    qty: int,
+    cost: int,
+    user: User,
+    source: str = "opening",
+    supplier_id: int | None = None,
+    paid: int = 0,
+    method: str = "cash",
+    expiry: date | None = None,
+    batch_no: str = "",
+    sale_price: int | None = None,
+) -> Purchase:
+    """Bitta tovarni bir bosishda omborga qo'shish (ichida oddiy kirim hujjati yaratiladi va o'tkaziladi).
+
+    source: opening — boshlang'ich qoldiq (dastlab bor tovar), supplier — yetkazib beruvchidan (qarz/to'lov),
+    cash — naqd sotib olindi (pul kassadan chiqadi).
+    """
+    from app.store import next_number
+
+    if source not in RECEIVE_SOURCES:
+        raise HTTPException(422, "Kirim manbai noto'g'ri")
+    if qty <= 0:
+        raise HTTPException(422, "Miqdor 1 dan kam bo'lmasin")
+    if cost < 0:
+        raise HTTPException(422, "Tan narx manfiy bo'lmasin")
+    if source == "supplier" and not supplier_id:
+        raise HTTPException(422, "Yetkazib beruvchini tanlang")
+    p = Purchase(
+        number=await next_number(session, "purchase", "K-"),
+        kind="opening" if source == "opening" else "purchase",
+        supplier_id=supplier_id if source == "supplier" else None,
+        note="Tez kirim",
+        user_id=user.id,
+        lines=[
+            PurchaseLine(
+                product_id=product.id,
+                unit_name=unit.name,
+                factor=unit.factor,
+                qty=qty,
+                cost=cost,
+                vat_rate=product.vat_rate,
+                total=qty * cost,
+                batch_no=batch_no,
+                expiry=expiry,
+                sale_price=sale_price,
+            )
+        ],
+    )
+    session.add(p)
+    await session.flush()
+    await session.refresh(p, ["supplier"])
+    total = qty * cost
+    if source == "cash":
+        return await post_purchase(session, p, user, paid_now=total, pay_method=method)
+    if source == "supplier":
+        return await post_purchase(session, p, user, paid_now=max(0, min(paid, total)), pay_method=method)
+    return await post_purchase(session, p, user)
+
+
+@dataclass
+class Adjusted:
+    before: int
+    after: int
+    cost: int  # qiymat o'zgarishi (musbat — ortdi, manfiy — kamaydi)
+
+
+async def adjust_stock(
+    session: AsyncSession, product: Product, new_qty: int, user: User, *, reason: str, unit_cost: float | None = None
+) -> Adjusted:
+    """Tovar qoldig'ini to'g'ridan-to'g'ri belgilash (asosiy birlikda).
+
+    Kamaysa — muddati eng yaqin (avval muddati o'tgan) partiyalardan ayiriladi: Dt 9430 — Kt 2900.
+    Ko'paysa — eng oxirgi partiyaga qo'shiladi (partiya bo'lmasa yangisi ochiladi): Dt 2900 — Kt 9390.
+    Har bir o'zgarish ombor harakati va provodka bo'lib qoladi — hisob hech qachon "uzilmaydi".
+    """
+    if new_qty < 0:
+        raise HTTPException(422, "Qoldiq manfiy bo'lmasin")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(422, "O'zgartirish sababini yozing")
+    batches = list(
+        await session.scalars(
+            select(Batch)
+            .where(Batch.product_id == product.id)
+            .order_by(Batch.expiry.is_(None), Batch.expiry, Batch.received_at, Batch.id)
+            .with_for_update()
+        )
+    )
+    before = sum(b.qty_left for b in batches)
+    diff = new_qty - before
+    if diff == 0:
+        raise HTTPException(409, "Qoldiq o'zgarmadi")
+    cost = 0
+    if diff < 0:
+        left = -diff
+        for b in batches:
+            if left <= 0:
+                break
+            take = min(b.qty_left, left)
+            if take <= 0:
+                continue
+            was = b.qty_left
+            b.qty_left -= take
+            left -= take
+            c = change_cost(b, was, b.qty_left)
+            cost -= c
+            move(session, b, -take, -c, "adjust", "adjust", product.id, user.id)
+    else:
+        batch = max(batches, key=lambda b: (b.received_at, b.id)) if batches else None
+        if batch is None or (unit_cost is not None and unit_cost != batch.unit_cost):
+            if unit_cost is None:
+                raise HTTPException(422, "Bu tovar omborga hali kirmagan — tan narxini kiriting")
+            batch = Batch(product_id=product.id, qty_in=0, qty_left=0, unit_cost=float(unit_cost), received_at=now())
+            session.add(batch)
+            await session.flush()
+        was = batch.qty_left
+        batch.qty_left += diff
+        batch.qty_in += diff if batch.purchase_line_id is None else 0
+        c = change_cost(batch, was, batch.qty_left)
+        cost = c
+        move(session, batch, diff, c, "adjust", "adjust", product.id, user.id)
+    label = f"Qoldiq tuzatildi: {product.name} {before} → {new_qty} ({reason[:80]})"
+    if cost < 0:
+        await ledger.post(
+            session, "adjust", product.id, label, [("9430", -cost, 0), ("2900", 0, -cost)], user_id=user.id
+        )
+    elif cost > 0:
+        await ledger.post(session, "adjust", product.id, label, [("2900", cost, 0), ("9390", 0, cost)], user_id=user.id)
+    return Adjusted(before, new_qty, cost)

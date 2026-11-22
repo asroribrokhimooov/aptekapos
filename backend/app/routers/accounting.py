@@ -5,7 +5,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
 
-from app import xlsx
+from app import integrity, xlsx
 from app.deps import Session, UserDep
 from app.ledger import ACCOUNTS
 from app.models import JournalEntry, JournalLine, User
@@ -372,3 +372,9 @@ async def account_card(
         "closing": running,
         "items": items,
     }
+
+
+@router.get("/integrity")
+async def integrity_check(session: Session):
+    """Hisob-kitob tekshiruvi: kassa, bank, ombor, qarzlar va jurnal bir-biriga tiyinigacha mos kelishi."""
+    return await integrity.check(session)

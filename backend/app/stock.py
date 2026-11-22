@@ -18,6 +18,21 @@ class Taken:
     cost: int
 
 
+def value_of(qty: int, unit_cost: float) -> int:
+    """Partiya qoldig'ining tannarxdagi qiymati (butun so'm)."""
+    return round(qty * unit_cost)
+
+
+def change_cost(batch: Batch, before: int, after: int) -> int:
+    """Qoldiq `before` dan `after` ga o'zgarganda qiymat o'zgarishi (musbat son).
+
+    "Teleskopik" hisob: har bir harakat qiymati = qiymat(oldin) − qiymat(keyin). Shuning uchun
+    partiya bo'yicha barcha harakatlar yig'indisi doim qiymat(qoldiq) ga teng bo'ladi va
+    buxgalteriyadagi 2900 hisobi ombor qiymatidan bir so'm ham farq qilmaydi.
+    """
+    return abs(value_of(before, batch.unit_cost) - value_of(after, batch.unit_cost))
+
+
 def sellable(on: date | None = None):
     d = on or today()
     return and_(Batch.qty_left > 0, or_(Batch.expiry.is_(None), Batch.expiry >= d))
@@ -42,9 +57,10 @@ async def allocate(session: AsyncSession, product_id: int, qty: int, *, name: st
         if left <= 0:
             break
         take = min(b.qty_left, left)
+        before = b.qty_left
         b.qty_left -= take
         left -= take
-        out.append(Taken(b, take, round(take * b.unit_cost)))
+        out.append(Taken(b, take, change_cost(b, before, b.qty_left)))
     return out
 
 
@@ -82,17 +98,15 @@ async def quantities(session: AsyncSession, product_ids: list[int] | None = None
         stmt = stmt.where(Batch.product_id.in_(product_ids))
     out: dict[int, dict] = {}
     for pid, left, cost, exp in (await session.execute(stmt)).all():
-        row = out.setdefault(pid, {"total": 0, "sellable": 0, "expired": 0, "value": 0.0, "nearestExpiry": None})
+        row = out.setdefault(pid, {"total": 0, "sellable": 0, "expired": 0, "value": 0, "nearestExpiry": None})
         row["total"] += left
-        row["value"] += left * cost
+        row["value"] += value_of(left, cost)
         if exp is not None and exp < d:
             row["expired"] += left
         else:
             row["sellable"] += left
             if exp is not None and (row["nearestExpiry"] is None or exp < row["nearestExpiry"]):
                 row["nearestExpiry"] = exp
-    for row in out.values():
-        row["value"] = round(row["value"])
     return out
 
 

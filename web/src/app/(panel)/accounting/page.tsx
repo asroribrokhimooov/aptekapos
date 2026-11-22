@@ -5,9 +5,10 @@ import { CheckCircle2, AlertTriangle } from "lucide-react";
 import { api } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
+import { IntegrityCard } from "@/components/integrity";
 import { Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 
-type Tab = "pnl" | "balance" | "trial" | "journal";
+type Tab = "check" | "pnl" | "balance" | "trial" | "journal";
 
 export default function AccountingPage() {
   const [tab, setTab] = useState<Tab>("pnl");
@@ -25,14 +26,16 @@ export default function AccountingPage() {
           value={tab}
           onChange={setTab}
           options={[
+            { value: "check", label: "Tekshiruv" },
             { value: "pnl", label: "Moliyaviy natijalar (2-shakl)" },
             { value: "balance", label: "Balans (1-shakl)" },
             { value: "trial", label: "Aylanma-saldo" },
             { value: "journal", label: "Jurnal (provodkalar)" },
           ]}
         />
-        {tab !== "balance" && <DateRange value={range} onChange={setRange} />}
+        {tab !== "balance" && tab !== "check" && <DateRange value={range} onChange={setRange} />}
       </div>
+      {tab === "check" && <IntegrityCard />}
       {tab === "pnl" && <Pnl range={range} />}
       {tab === "balance" && <Balance onAccount={setCard} />}
       {tab === "trial" && <Trial range={range} onAccount={setCard} />}

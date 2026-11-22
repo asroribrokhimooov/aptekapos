@@ -1,6 +1,6 @@
 """To'liq ish kuni: kirim -> smena -> sotuv -> qaytarish -> pul -> smena yopish -> buxgalteriya va soliq."""
 
-from conftest import make_product, make_user, receive
+from conftest import fund, make_product, make_user, receive
 
 
 async def trial_ok(client, h):
@@ -223,6 +223,7 @@ async def test_full_day(client, owner):
 
 
 async def test_void_and_fefo(client, owner):
+    await fund(client, owner)
     p = await make_product(
         client,
         owner,
@@ -270,6 +271,7 @@ async def test_void_and_fefo(client, owner):
 
 
 async def test_writeoff_count_supplier_return(client, owner):
+    await fund(client, owner)
     sup = (await client.post("/api/suppliers", json={"name": "Agro"}, headers=owner)).json()
     p = await make_product(client, owner, name="Tetravit", barcode="222")
     await receive(client, owner, p, 10, 30000, supplier_id=sup["id"])  # 500 ml, 600/ml
@@ -307,6 +309,7 @@ async def test_writeoff_count_supplier_return(client, owner):
 
 
 async def test_payroll_and_vat_regime(client, owner):
+    await fund(client, owner)
     await client.patch("/api/settings/tax", json={"regime": "vat"}, headers=owner)
     p = await make_product(
         client, owner, name="Vaksina", base="doza", base_price=11200, pack=None, barcode="333", vatRate=12

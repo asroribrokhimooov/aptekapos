@@ -5,7 +5,8 @@ import { Search } from "lucide-react";
 import { api } from "@/lib/api";
 import { useData, useDebounced } from "@/lib/use-data";
 import { daysAgo, formatDateTime, isoDate } from "@/lib/utils";
-import { Card, DateRange, Empty, ErrorNote, Input, Loading, PageHeader, Pager, Table, Td, Th, type Range } from "@/components/ui";
+import { Card, DateRange, Empty, ErrorNote, Input, Loading, PageHeader, Pager, Segmented, Table, Td, Th, type Range } from "@/components/ui";
+import { AuditDetails } from "@/components/product-tools";
 
 type Row = { id: number; createdAt: string; actor: string; action: string; label: string; target: string; details: Record<string, unknown> | null; ip: string };
 
@@ -17,7 +18,8 @@ const GROUPS = [
   { value: "purchase", label: "Kirim" },
   { value: "writeoff", label: "Hisobdan chiqarish" },
   { value: "count", label: "Inventarizatsiya" },
-  { value: "product", label: "Tovarlar" },
+  { value: "product", label: "Tovarlar (narx, nom…)" },
+  { value: "stock", label: "Qoldiq oʻzgarishi va tez kirim" },
   { value: "cash", label: "Pul operatsiyalari" },
   { value: "payroll", label: "Ish haqi" },
   { value: "tax", label: "Soliq" },
@@ -25,7 +27,13 @@ const GROUPS = [
   { value: "settings", label: "Sozlamalar" },
 ];
 
-const fmt = (v: unknown) => (typeof v === "number" ? v.toLocaleString("ru-RU").replace(/,/g, " ") : typeof v === "object" ? JSON.stringify(v) : String(v));
+const QUICK = [
+  { value: "", label: "Hammasi" },
+  { value: "stock,product", label: "Tovar: qoldiq va narx" },
+  { value: "sale", label: "Sotuv va qaytarish" },
+  { value: "cash", label: "Pul" },
+  { value: "auth", label: "Kirishlar" },
+];
 
 export default function AuditPage() {
   const [range, setRange] = useState<Range>({ from: daysAgo(6), to: isoDate() });
@@ -37,10 +45,11 @@ export default function AuditPage() {
 
   return (
     <>
-      <PageHeader title="Jurnal" description="Kim, qachon, nima qildi: qaytarish, bekor qilish, chegirma, narx oʻzgarishi, sozlamalar" />
+      <PageHeader title="Jurnal" description="Kim, qachon, nimani oʻzgartirdi: qoldiq, narx, qaytarish, bekor qilish, pul, sozlamalar. Yozuvni oʻchirib yoki tahrirlab boʻlmaydi" />
       <Card>
         <div className="mb-4 flex flex-col gap-3">
           <DateRange value={range} onChange={(r) => (setRange(r), setPage(1))} />
+          <Segmented label="Tez filtr" value={QUICK.some((x) => x.value === action) ? action : "__"} onChange={(v) => (setAction(v), setPage(1))} options={QUICK} />
           <div className="flex flex-wrap gap-3">
             <div className="relative min-w-56 flex-1">
               <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
@@ -77,14 +86,10 @@ export default function AuditPage() {
                   <tr key={r.id}>
                     <Td className="whitespace-nowrap text-muted">{formatDateTime(r.createdAt)}</Td>
                     <Td>{r.actor}</Td>
-                    <Td className={/void|return|cancel|diff/.test(r.action) ? "text-sale" : ""}>{r.label}</Td>
+                    <Td className={/void|return|cancel|diff|adjust/.test(r.action) ? "text-sale font-medium" : "font-medium"}>{r.label}</Td>
                     <Td className="text-price">{r.target}</Td>
-                    <Td className="max-w-96 text-[12px] text-muted">
-                      {r.details &&
-                        Object.entries(r.details)
-                          .filter(([, v]) => v !== null && v !== "" && v !== undefined)
-                          .map(([k, v]) => `${k}: ${fmt(v)}`)
-                          .join(" · ")}
+                    <Td className="max-w-[28rem]">
+                      <AuditDetails action={r.action} details={r.details} />
                     </Td>
                   </tr>
                 ))}

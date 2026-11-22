@@ -5,11 +5,13 @@ import { api } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
 import { LineChart, ShareBars } from "@/components/charts";
+import { ProductAnalytics } from "@/components/analytics";
 import { Badge, Card, DateRange, Empty, ErrorNote, ExportButton, Loading, PageHeader, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 
-type Tab = "sales" | "turnover" | "cashbook" | "debts" | "abc" | "expenses" | "dead" | "value";
+type Tab = "analytics" | "sales" | "turnover" | "cashbook" | "debts" | "abc" | "expenses" | "dead" | "value";
 
 const TABS: { value: Tab; label: string }[] = [
+  { value: "analytics", label: "Tovar analitikasi" },
   { value: "sales", label: "Savdo" },
   { value: "turnover", label: "Tovar aylanmasi" },
   { value: "cashbook", label: "Kassa kitobi" },
@@ -21,14 +23,15 @@ const TABS: { value: Tab; label: string }[] = [
 ];
 
 export default function ReportsPage() {
-  const [tab, setTab] = useState<Tab>("sales");
+  const [tab, setTab] = useState<Tab>("analytics");
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
   const dated = !["debts", "dead", "value"].includes(tab);
   return (
     <>
-      <PageHeader title="Hisobotlar" description="Savdo, ombor, pul va qarzlar boʻyicha tahlil. Har bir hisobotni Excel'ga yuklab olish mumkin" />
+      <PageHeader title="Hisobotlar" description="Qaysi tovar koʻp sotilyapti, qaysi biriga talab oshyapti, pul va qarzlar. Har bir hisobotni Excel'ga yuklab olish mumkin" />
       <Segmented className="mb-4" label="Hisobot" value={tab} onChange={setTab} options={TABS} />
       {dated && <DateRange className="mb-4" value={range} onChange={setRange} />}
+      {tab === "analytics" && <ProductAnalytics range={range} />}
       {tab === "sales" && <SalesReport range={range} />}
       {tab === "turnover" && <Turnover range={range} />}
       {tab === "cashbook" && <Cashbook range={range} />}

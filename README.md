@@ -37,13 +37,24 @@ Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD` (standart `admi
 
 `DEMO_DATA=true` bo'lsa, sinov uchun 8 ta namunaviy tovar qo'shiladi. Haqiqiy ishda `false` qiling va bazani (`backend/aptekapos.db`) o'chirib qayta ishga tushiring.
 
+### Kassa kompyuterida (har kuni)
+
+`Ishga-tushirish.bat` ni ikki marta bosing: server va panel fonda ishga tushadi, keyin kassa alohida oynada ochiladi. Faqat kassa oynasini qayta ochish uchun `Kassa.bat` yetarli.
+
+`Kassa.bat` Chrome yoki Edge'ni `--kiosk-printing` bilan ochadi, shuning uchun chek so'rov oynasisiz to'g'ridan-to'g'ri **asosiy (default) printerga** chiqadi. Termoprinterni Windows'da asosiy printer qilib belgilang. Chek kengligi (58/80 mm) Sozlamalar → Kassa'da.
+
 ## Ishni boshlash tartibi
 
 1. **Sozlamalar** — apteka nomi, STIR, manzil, soliq rejimi (aylanma 4% yoki QQS), chek kengligi, fiskal rejim.
-2. **Xodimlar** — kassir, omborchi, buxgalter; har biriga PIN va Telegram ID.
-3. **Tovarlar** — Excel shablon orqali import (qoldiq, tannarx, muddat bilan) yoki qo'lda.
-4. **Yetkazib beruvchilar** va eski qarzlar; **Mijozlar** — daftardagi nasiyalar.
-5. **Kassa** — smenani ochib, sotuvni boshlang.
+2. **Pul va xarajatlar → Pul kirdi → Pul qo'shish** — kassadagi va bankdagi hozirgi pulni kiriting. Tizim yo'q pulni sarflashga yo'l qo'ymaydi.
+3. **Xodimlar** — kassir, omborchi, buxgalter; har biriga PIN va Telegram ID.
+4. **Tovarlar → Yangi tovar** — bitta oynada: nomi, shtrix-kod, tan narxi, sotish narxi (ustama avtomatik ko'rinadi), nechta keldi va muddati. Ko'p tovar bo'lsa — Excel import.
+5. **Yetkazib beruvchilar** va eski qarzlar; **Mijozlar** — daftardagi nasiyalar.
+6. **Kassa** — smenani ochib, sotuvni boshlang.
+
+## Hisob-kitob aniqligi
+
+Har bir operatsiya ikki joyga yoziladi: operatsiyaning o'zi (pul harakati, partiya qoldig'i, qarz) va buxgalteriya provodkasi. **Buxgalteriya → Tekshiruv** (va bosh sahifadagi belgi) kassa, bank, ombor qiymati, mijoz va yetkazib beruvchi qarzlari, ish haqi qarzini jurnal bilan tiyinigacha solishtiradi. Tannarx kasr bo'lsa ham farq chiqmaydi: har bir harakat qiymati "oldingi qoldiq qiymati − keyingi qoldiq qiymati" sifatida hisoblanadi. Qoldiqni qo'lda o'zgartirish faqat sabab bilan bo'ladi va jurnalga "kim, qachon, nechtadan nechtaga" bo'lib yoziladi.
 
 ## Fiskal apparat
 
