@@ -1,0 +1,403 @@
+"use client";
+
+import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
+import { ChevronLeft, ChevronRight, Download, Loader2, X } from "lucide-react";
+import { download } from "@/lib/api";
+import { cn, daysAgo, formatNumber, formatPrice, isoDate, monthStart, parseMoney } from "@/lib/utils";
+
+type Variant = "primary" | "soft" | "ghost" | "danger" | "ok";
+
+export const buttonStyles = (variant: Variant = "primary", className?: string) =>
+  cn(
+    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[14px] font-medium whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4",
+    variant === "primary" && "bg-ink text-inverse hover:opacity-90 active:scale-[0.98]",
+    variant === "ok" && "bg-ok text-white hover:opacity-90 active:scale-[0.98] dark:text-[#10241b]",
+    variant === "soft" && "neu-press text-ink",
+    variant === "ghost" && "text-ink hover:bg-sunken",
+    variant === "danger" && "neu-press text-sale",
+    className,
+  );
+
+export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }>(function Button(
+  { variant = "primary", className, type = "button", busy, children, disabled, ...props },
+  ref,
+) {
+  return (
+    <button ref={ref} type={type} className={buttonStyles(variant, className)} disabled={disabled || busy} {...props}>
+      {busy && <Loader2 className="animate-spin" />}
+      {children}
+    </button>
+  );
+});
+
+export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
+  return (
+    <label className={cn("block min-w-0", className)}>
+      <span className="mb-1.5 block text-[13px] text-muted">{label}</span>
+      {children}
+      {hint && !error && <span className="mt-1 block text-[12px] text-muted">{hint}</span>}
+      {error && <span className="mt-1 block text-[12px] text-sale">{error}</span>}
+    </label>
+  );
+}
+
+const inputBase = "neu-inset w-full rounded-2xl px-4 text-[15px] outline-none placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-ink";
+
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...props }, ref) {
+  return <input ref={ref} className={cn(inputBase, "h-12", className)} {...props} />;
+});
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, ...props }, ref) {
+  return <textarea ref={ref} className={cn(inputBase, "resize-y py-3", className)} {...props} />;
+});
+
+/** So'm kiritish: 1 250 000 ko'rinishida guruhlaydi. */
+export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & { value: number; onValue: (v: number) => void }>(function MoneyInput(
+  { value, onValue, className, ...props },
+  ref,
+) {
+  return (
+    <input
+      ref={ref}
+      inputMode="numeric"
+      className={cn(inputBase, "text-price h-12", className)}
+      value={value ? formatNumber(value) : ""}
+      onChange={(e) => onValue(parseMoney(e.target.value))}
+      onFocus={(e) => e.target.select()}
+      {...props}
+    />
+  );
+});
+
+export function Select({ className, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select className={cn(inputBase, "h-12 cursor-pointer appearance-none bg-sunken pr-10", className)} {...props}>
+      {children}
+    </select>
+  );
+}
+
+export function Card({ className, children, title, actions }: { className?: string; children: ReactNode; title?: ReactNode; actions?: ReactNode }) {
+  return (
+    <section className={cn("neu rounded-[24px] p-5 md:p-6", className)}>
+      {(title || actions) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          {title && <h2 className="text-title text-[17px]">{title}</h2>}
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex cursor-pointer items-start gap-3 text-left text-[14px]">
+      <span className={cn("neu-inset relative mt-0.5 h-7 w-12 shrink-0 rounded-full transition-colors", checked && "bg-ink")}>
+        <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-raised shadow-soft-sm transition-transform duration-200", checked && "translate-x-5")} />
+      </span>
+      <span>
+        {label}
+        {hint && <span className="block text-[12px] text-muted">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+type Tone = "neutral" | "ok" | "warn" | "bad" | "ink" | "accent";
+
+export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap",
+        tone === "neutral" && "neu-inset text-muted",
+        tone === "ok" && "neu-inset text-ok",
+        tone === "warn" && "neu-inset text-brass",
+        tone === "bad" && "neu-inset text-sale",
+        tone === "accent" && "neu-inset text-brass",
+        tone === "ink" && "bg-ink text-inverse",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  return (
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
+      <div className="min-w-0">
+        <h1 className="text-display text-[28px] md:text-[34px]">{title}</h1>
+        {description && <p className="mt-1 text-[14px] text-muted">{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+    </div>
+  );
+}
+
+export function Stat({ label, value, hint, tone, className }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "bad" | "warn"; className?: string }) {
+  return (
+    <div className={cn("neu min-w-0 rounded-[20px] p-4", className)}>
+      <p className="text-[12.5px] text-muted">{label}</p>
+      <p className={cn("text-price text-title mt-1 truncate text-[22px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-brass")}>{value}</p>
+      {hint && <div className="mt-1 text-[12px] text-muted">{hint}</div>}
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="neu-inset rounded-[20px] p-8 text-center text-[14px] text-muted">{children}</p>;
+}
+
+export function ErrorNote({ message }: { message: string | null | undefined }) {
+  if (!message) return null;
+  return (
+    <p role="alert" className="neu-inset rounded-2xl px-4 py-3 text-[14px] text-sale">
+      {message}
+    </p>
+  );
+}
+
+export function Loading({ label = "Yuklanmoqda…" }: { label?: string }) {
+  return (
+    <p className="flex items-center gap-2 py-6 text-[14px] text-muted">
+      <Loader2 className="size-4 animate-spin" /> {label}
+    </p>
+  );
+}
+
+export function Segmented<T extends string>({ value, onChange, options, label, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string; className?: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cn("neu-inset scrollbar-none flex max-w-full gap-1 overflow-x-auto rounded-full p-1", className)}>
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={cn("h-9 shrink-0 cursor-pointer rounded-full px-4 text-[13px] font-medium whitespace-nowrap text-muted transition-colors", o.value === value && "bg-raised text-ink shadow-soft-sm")}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Modal
+
+export function Modal({ open, onClose, title, children, footer, wide, className }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean | "xl"; className?: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open, onClose]);
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
+      <button type="button" aria-label="Yopish" onClick={onClose} className="absolute inset-0 cursor-default bg-scrim" />
+      <div
+        ref={panel}
+        className={cn(
+          "relative flex max-h-[92dvh] w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg sm:rounded-[28px]",
+          wide === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
+          className,
+        )}
+      >
+        <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 md:px-6">
+          <h2 className="text-title min-w-0 truncate text-[19px]">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Yopish" className="neu-press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full">
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 md:px-6">{children}</div>
+        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4 pb-[max(env(safe-area-inset-bottom),16px)] md:px-6">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ---------------------------------------------------------------- Jadval
+
+export function Table({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("-mx-5 overflow-x-auto md:-mx-6", className)}>
+      <table className="w-full min-w-[640px] border-collapse text-[14px]">{children}</table>
+    </div>
+  );
+}
+
+export function Th({ children, right, className }: { children?: ReactNode; right?: boolean; className?: string }) {
+  return <th className={cn("border-b border-line px-3 py-2.5 text-[12px] font-medium whitespace-nowrap text-muted first:pl-5 last:pr-5 md:first:pl-6 md:last:pr-6", right ? "text-right" : "text-left", className)}>{children}</th>;
+}
+
+export function Td({ children, right, className, colSpan }: { children?: ReactNode; right?: boolean; className?: string; colSpan?: number }) {
+  return (
+    <td colSpan={colSpan} className={cn("border-b border-line/60 px-3 py-3 align-middle first:pl-5 last:pr-5 md:first:pl-6 md:last:pr-6", right && "text-price text-right whitespace-nowrap", className)}>
+      {children}
+    </td>
+  );
+}
+
+export function Money({ value, className, signed }: { value: number | null | undefined; className?: string; signed?: boolean }) {
+  const v = value ?? 0;
+  return <span className={cn("text-price whitespace-nowrap", signed && v > 0 && "text-ok", signed && v < 0 && "text-sale", className)}>{signed && v > 0 ? "+" : ""}{formatPrice(v)}</span>;
+}
+
+export function Pager({ page, size, total, onPage }: { page: number; size: number; total: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (pages <= 1) return null;
+  return (
+    <div className="mt-4 flex items-center justify-between gap-3 text-[13px] text-muted">
+      <span>
+        {(page - 1) * size + 1}–{Math.min(total, page * size)} / {total}
+      </span>
+      <div className="flex gap-1">
+        <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className="neu-press grid size-9 cursor-pointer place-items-center rounded-full disabled:opacity-40" aria-label="Oldingi">
+          <ChevronLeft className="size-4" />
+        </button>
+        <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className="neu-press grid size-9 cursor-pointer place-items-center rounded-full disabled:opacity-40" aria-label="Keyingi">
+          <ChevronRight className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Davr tanlash
+
+export type Range = { from: string; to: string };
+
+export const presets: { key: string; label: string; range: () => Range }[] = [
+  { key: "today", label: "Bugun", range: () => ({ from: isoDate(), to: isoDate() }) },
+  { key: "yesterday", label: "Kecha", range: () => ({ from: daysAgo(1), to: daysAgo(1) }) },
+  { key: "7", label: "7 kun", range: () => ({ from: daysAgo(6), to: isoDate() }) },
+  { key: "month", label: "Shu oy", range: () => ({ from: monthStart(), to: isoDate() }) },
+  { key: "30", label: "30 kun", range: () => ({ from: daysAgo(29), to: isoDate() }) },
+  {
+    key: "lastmonth",
+    label: "O'tgan oy",
+    range: () => {
+      const d = new Date();
+      return { from: isoDate(new Date(d.getFullYear(), d.getMonth() - 1, 1)), to: isoDate(new Date(d.getFullYear(), d.getMonth(), 0)) };
+    },
+  },
+  { key: "year", label: "Shu yil", range: () => ({ from: `${new Date().getFullYear()}-01-01`, to: isoDate() }) },
+];
+
+export function DateRange({ value, onChange, className }: { value: Range; onChange: (r: Range) => void; className?: string }) {
+  const active = presets.find((p) => {
+    const r = p.range();
+    return r.from === value.from && r.to === value.to;
+  })?.key;
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2", className)}>
+      <div className="neu-inset scrollbar-none flex max-w-full gap-1 overflow-x-auto rounded-full p-1">
+        {presets.map((p) => (
+          <button
+            key={p.key}
+            type="button"
+            onClick={() => onChange(p.range())}
+            className={cn("h-8 shrink-0 cursor-pointer rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap text-muted", active === p.key && "bg-raised text-ink shadow-soft-sm")}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <input type="date" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} className="neu-inset h-10 rounded-full px-3 text-[13px]" aria-label="Boshlanish" />
+        <span className="text-muted">—</span>
+        <input type="date" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} className="neu-inset h-10 rounded-full px-3 text-[13px]" aria-label="Tugash" />
+      </div>
+    </div>
+  );
+}
+
+export function ExportButton({ path, params, label = "Excel", className }: { path: string; params?: Record<string, string | number | boolean | null | undefined>; label?: string; className?: string }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  return (
+    <Button
+      variant="soft"
+      busy={busy}
+      className={className}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          await download(path, { ...params, format: "xlsx" });
+        } catch (e) {
+          toast((e as Error).message, "bad");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {!busy && <Download />} {label}
+    </Button>
+  );
+}
+
+// ---------------------------------------------------------------- Bildirishnoma
+
+type ToastItem = { id: number; text: string; tone: "ok" | "bad" | "info" };
+const ToastContext = createContext<(text: string, tone?: ToastItem["tone"]) => void>(() => {});
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const push = useCallback((text: string, tone: ToastItem["tone"] = "ok") => {
+    const id = Date.now() + Math.random();
+    setItems((list) => [...list.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), tone === "bad" ? 6000 : 3500);
+  }, []);
+  return (
+    <ToastContext.Provider value={push}>
+      {children}
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex flex-col items-center gap-2 px-4 lg:bottom-6" aria-live="polite">
+        {items.map((t) => (
+          <div key={t.id} className={cn("neu-lg pointer-events-auto max-w-md rounded-2xl px-4 py-3 text-[14px]", t.tone === "bad" && "text-sale", t.tone === "ok" && "text-ink")}>
+            {t.text}
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export const useToast = () => useContext(ToastContext);
+
+/** Tasdiqlash oynasi (brauzer confirm() o'rniga). */
+export function Confirm({ open, title, text, onCancel, onConfirm, danger, busy, confirmLabel = "Tasdiqlash", children }: { open: boolean; title: string; text?: ReactNode; onCancel: () => void; onConfirm: () => void; danger?: boolean; busy?: boolean; confirmLabel?: string; children?: ReactNode }) {
+  return (
+    <Modal
+      open={open}
+      onClose={onCancel}
+      title={title}
+      footer={
+        <>
+          <Button variant="soft" onClick={onCancel}>
+            Bekor
+          </Button>
+          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} busy={busy}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {text && <div className="text-[14px] text-muted">{text}</div>}
+      {children}
+    </Modal>
+  );
+}

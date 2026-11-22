@@ -1,0 +1,1226 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Barcode, Clock3, CreditCard, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
+import { api, ApiError, type Customer, type Product, type Sale, type Shift } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { useDebounced } from "@/lib/use-data";
+import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
+import { Badge, Button, Confirm, ErrorNote, Field, Input, Modal, MoneyInput, Segmented, Textarea, useToast } from "@/components/ui";
+import { CustomerPicker, useApproval } from "@/components/pickers";
+import { PrintArea, SaleReceipt, ShiftReceipt } from "@/components/receipt";
+import { ReturnModal, ShiftSummary } from "@/components/sale-tools";
+
+type CartItem = { key: string; product: Product; unitId: number; qty: number; price: number | null; discount: number; codes: string[] };
+type Held = { id: number; label: string; payload: { items: CartItem[]; customer: Customer | null; discountPct: number; discount: number }; createdAt: string };
+
+const unitOf = (item: CartItem) => item.product.units.find((u) => u.id === item.unitId) ?? item.product.units[0];
+const priceOf = (item: CartItem) => item.price ?? unitOf(item).price;
+const lineGross = (item: CartItem) => priceOf(item) * item.qty;
+const lineTotal = (item: CartItem) => Math.max(0, lineGross(item) - item.discount);
+
+export default function PosPage() {
+  const { settings, me } = useSession();
+  const toast = useToast();
+  const approval = useApproval();
+
+  const [shift, setShift] = useState<Shift | null | undefined>(undefined);
+  const [items, setItems] = useState<CartItem[]>([]);
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [discountPct, setDiscountPct] = useState(0);
+  const [discount, setDiscount] = useState(0);
+  const [heldId, setHeldId] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const [modal, setModal] = useState<null | "pay" | "customer" | "discount" | "held" | "return" | "close" | "marking" | "cashop">(null);
+  const [receipt, setReceipt] = useState<Sale | null>(null);
+  const [printShift, setPrintShift] = useState<Shift | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+
+  const loadShift = useCallback(() => api.get<Shift | null>("/api/shifts/current").then(setShift, () => setShift(null)), []);
+  useEffect(() => {
+    loadShift();
+  }, [loadShift]);
+
+  const subtotal = items.reduce((a, i) => a + lineGross(i), 0);
+  const lineDiscounts = items.reduce((a, i) => a + Math.min(i.discount, lineGross(i)), 0);
+  const afterLines = subtotal - lineDiscounts;
+  const extra = Math.min(afterLines, discount + Math.round((afterLines * discountPct) / 100));
+  const total = afterLines - extra;
+
+  const focusSearch = () => window.setTimeout(() => search.current?.focus(), 30);
+
+  const add = useCallback(
+    (product: Product, unitId?: number | null, markingCode?: string | null) => {
+      const uid = unitId ?? product.units.find((u) => u.isDefault)?.id ?? product.units[0]?.id;
+      if (!uid) return;
+      setItems((list) => {
+        const idx = list.findIndex((i) => i.product.id === product.id && i.unitId === uid && i.price === null && i.discount === 0);
+        if (idx >= 0) {
+          const next = [...list];
+          const it = next[idx];
+          next[idx] = { ...it, qty: it.qty + 1, codes: markingCode && !it.codes.includes(markingCode) ? [...it.codes, markingCode] : it.codes };
+          setSelected(it.key);
+          return next;
+        }
+        const key = `${product.id}-${uid}-${Date.now()}`;
+        setSelected(key);
+        return [...list, { key, product, unitId: uid, qty: 1, price: null, discount: 0, codes: markingCode ? [markingCode] : [] }];
+      });
+      if (product.stock.sellable <= 0) toast(`«${product.name}» omborda yoʻq`, "bad");
+      else if (product.prescription) toast(`«${product.name}» — retsept boʻyicha beriladi`, "info");
+    },
+    [toast],
+  );
+
+  const update = (key: string, patch: Partial<CartItem>) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
+  const remove = (key: string) => setItems((list) => list.filter((i) => i.key !== key));
+  const clear = () => {
+    setItems([]);
+    setCustomer(null);
+    setDiscount(0);
+    setDiscountPct(0);
+    setHeldId(null);
+    focusSearch();
+  };
+
+  const hold = async () => {
+    if (!items.length) return;
+    try {
+      await api.post("/api/pos/held", { label: customer?.name || `${items[0].product.name}${items.length > 1 ? ` +${items.length - 1}` : ""}`, payload: { items, customer, discountPct, discount } });
+      if (heldId) await api.del(`/api/pos/held/${heldId}`).catch(() => {});
+      toast("Chek kechiktirildi");
+      clear();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  };
+
+  // Tezkor tugmalar
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F2") {
+        e.preventDefault();
+        search.current?.focus();
+      } else if (e.key === "F4" && items.length && shift) {
+        e.preventDefault();
+        setModal("pay");
+      } else if (e.key === "F8") {
+        e.preventDefault();
+        hold();
+      } else if (!modal && !receipt && document.activeElement === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+        // Skaner sahifaga yozsa — qidiruv maydoniga yo'naltiramiz
+        search.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  if (shift === undefined) return <p className="p-6 text-muted">Yuklanmoqda…</p>;
+  if (shift === null) return <OpenShift onOpened={(s) => setShift(s)} />;
+
+  const width = settings?.pos.receiptWidth ?? 80;
+
+  return (
+    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-2rem)]">
+      {/* Yuqori panel */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="neu flex h-11 items-center gap-2 rounded-full px-4 text-[13px]">
+          <span className="size-2 rounded-full bg-ok" aria-hidden />
+          Smena #{shift.number} · {shift.cashier} · {formatTime(shift.openedAt)} dan
+        </div>
+        <div className="neu text-price hidden h-11 items-center rounded-full px-4 text-[13px] sm:flex">Kassada: {formatPrice(shift.report?.expectedCash)}</div>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button variant="soft" onClick={() => setModal("held")}>
+            <Clock3 /> Kechiktirilgan
+          </Button>
+          <Button variant="soft" onClick={() => setModal("return")}>
+            <RotateCcw /> Qaytarish
+          </Button>
+          <Button variant="soft" onClick={() => setModal("cashop")}>
+            <Wallet /> Pul
+          </Button>
+          <Button variant="soft" onClick={() => setModal("close")}>
+            <Lock /> Smenani yopish
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
+        {/* Chap: qidiruv va savat */}
+        <section className="neu flex min-h-[420px] min-w-0 flex-col rounded-[24px] p-3 md:p-4">
+          <ScanBox inputRef={search} onAdd={add} />
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
+            {items.length === 0 ? (
+              <div className="grid h-full min-h-60 place-items-center text-center text-muted">
+                <div>
+                  <ScanLine className="mx-auto size-10 opacity-50" />
+                  <p className="mt-3 text-[15px]">Shtrix-kodni skanerlang yoki nomini yozing</p>
+                  <p className="mt-1 text-[12px]">F2 — qidiruv · F4 — toʻlov · F8 — kechiktirish</p>
+                </div>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {items.map((it, idx) => (
+                  <CartRow
+                    key={it.key}
+                    index={idx + 1}
+                    item={it}
+                    active={selected === it.key}
+                    canEditPrice={Boolean(settings?.pos.allowPriceEdit || me?.role === "owner" || me?.role === "manager")}
+                    markingRequired={Boolean(settings?.pos.markingRequired)}
+                    onSelect={() => setSelected(it.key)}
+                    onChange={(p) => update(it.key, p)}
+                    onRemove={() => remove(it.key)}
+                    onMarking={() => {
+                      setSelected(it.key);
+                      setModal("marking");
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+
+        {/* O'ng: jami va to'lov */}
+        <aside className="neu flex flex-col gap-3 rounded-[24px] p-4">
+          <button type="button" onClick={() => setModal("customer")} className="neu-press flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl px-4 text-left">
+            <UserRound className="size-5 text-muted" />
+            {customer ? (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-medium">{customer.name}</span>
+                <span className="block text-[12px] text-muted">
+                  {customer.phone || "—"}
+                  {customer.debt > 0 && <span className={customer.overdue ? "text-sale" : "text-brass"}> · qarz {formatPrice(customer.debt)}</span>}
+                  {customer.discountPct > 0 && ` · chegirma ${customer.discountPct}%`}
+                </span>
+              </span>
+            ) : (
+              <span className="flex-1 text-[14px] text-muted">Mijoz (ixtiyoriy, nasiya uchun shart)</span>
+            )}
+            {customer && (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-label="Mijozni olib tashlash"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCustomer(null);
+                }}
+                className="grid size-8 place-items-center rounded-full hover:bg-sunken"
+              >
+                <X className="size-4" />
+              </span>
+            )}
+          </button>
+
+          <div className="neu-inset flex flex-col gap-2 rounded-2xl p-4 text-[14px]">
+            <div className="flex justify-between">
+              <span className="text-muted">Tovarlar ({items.reduce((a, i) => a + i.qty, 0)})</span>
+              <span className="text-price">{formatPrice(subtotal)}</span>
+            </div>
+            <button type="button" onClick={() => setModal("discount")} className="flex cursor-pointer justify-between text-left">
+              <span className="flex items-center gap-1.5 text-muted">
+                <Percent className="size-3.5" /> Chegirma {discountPct ? `${discountPct}%` : ""}
+              </span>
+              <span className="text-price">{lineDiscounts + extra ? `−${formatPrice(lineDiscounts + extra)}` : "qoʻshish"}</span>
+            </button>
+            <div className="mt-1 flex items-end justify-between border-t border-line pt-3">
+              <span className="text-[15px] font-medium">Jami</span>
+              <span className="text-price text-display text-[34px]">{formatNumber(total)}</span>
+            </div>
+          </div>
+
+          <div className="mt-auto grid grid-cols-2 gap-2">
+            <Button variant="soft" onClick={hold} disabled={!items.length}>
+              <PauseCircle /> Kechiktirish
+            </Button>
+            <Button variant="danger" onClick={clear} disabled={!items.length && !customer}>
+              <Trash2 /> Tozalash
+            </Button>
+          </div>
+          <Button className="h-16 text-[17px]" disabled={!items.length} onClick={() => setModal("pay")}>
+            Toʻlash · {formatPrice(total)}
+          </Button>
+        </aside>
+      </div>
+
+      <CustomerPicker
+        open={modal === "customer"}
+        onClose={() => setModal(null)}
+        onPick={(c) => {
+          setCustomer(c);
+          setModal(null);
+          focusSearch();
+        }}
+      />
+
+      <DiscountModal
+        open={modal === "discount"}
+        onClose={() => setModal(null)}
+        pct={discountPct}
+        sum={discount}
+        max={afterLines}
+        onApply={(pct, sum) => {
+          setDiscountPct(pct);
+          setDiscount(sum);
+          setModal(null);
+        }}
+      />
+
+      <MarkingModal
+        open={modal === "marking"}
+        item={items.find((i) => i.key === selected) ?? null}
+        onClose={() => {
+          setModal(null);
+          focusSearch();
+        }}
+        onChange={(codes) => selected && update(selected, { codes })}
+      />
+
+      <PayModal
+        open={modal === "pay"}
+        total={total}
+        customer={customer}
+        onClose={() => {
+          setModal(null);
+          focusSearch();
+        }}
+        onPay={async (payments, note) => {
+          const body = (pin?: string) => ({
+            lines: items.map((i) => ({ productId: i.product.id, unitId: i.unitId, qty: i.qty, price: i.price ?? undefined, discount: i.discount, markingCodes: i.codes })),
+            payments,
+            customerId: customer?.id ?? null,
+            discount,
+            discountPct,
+            note,
+            heldId,
+            approvePin: pin,
+          });
+          const sale = await approval.run((pin) => api.post<Sale>("/api/pos/sales", body(pin)));
+          setModal(null);
+          setReceipt(sale);
+          clear();
+          loadShift();
+          if (settings?.pos.autoPrint) window.setTimeout(() => window.print(), 150);
+        }}
+      />
+
+      <HeldModal
+        open={modal === "held"}
+        onClose={() => setModal(null)}
+        onRestore={(h) => {
+          setItems(h.payload.items);
+          setCustomer(h.payload.customer);
+          setDiscountPct(h.payload.discountPct || 0);
+          setDiscount(h.payload.discount || 0);
+          setHeldId(h.id);
+          setModal(null);
+          focusSearch();
+        }}
+      />
+
+      <ReturnModal open={modal === "return"} onClose={() => setModal(null)} run={approval.run} onDone={() => loadShift()} />
+      <CashOpModal open={modal === "cashop"} onClose={() => setModal(null)} onDone={() => loadShift()} />
+
+      <CloseShiftModal
+        open={modal === "close"}
+        shift={shift}
+        onClose={() => setModal(null)}
+        onClosed={(s) => {
+          setModal(null);
+          setPrintShift(s);
+        }}
+      />
+
+      {receipt && (
+        <ReceiptModal
+          sale={receipt}
+          onClose={() => {
+            setReceipt(null);
+            focusSearch();
+          }}
+          onUpdate={setReceipt}
+        />
+      )}
+
+      {printShift && (
+        <Modal
+          open
+          onClose={() => {
+            setPrintShift(null);
+            setShift(null);
+          }}
+          title={`Smena #${printShift.number} yopildi`}
+          footer={
+            <>
+              <Button variant="soft" onClick={() => window.print()}>
+                <Printer /> Z-hisobotni chop etish
+              </Button>
+              <Button
+                onClick={() => {
+                  setPrintShift(null);
+                  setShift(null);
+                }}
+              >
+                Yopish
+              </Button>
+            </>
+          }
+        >
+          <ShiftSummary shift={printShift} />
+        </Modal>
+      )}
+
+      {approval.modal}
+
+      <PrintArea width={width}>{printShift ? <ShiftReceipt shift={printShift} settings={settings} /> : receipt ? <SaleReceipt sale={receipt} settings={settings} /> : null}</PrintArea>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Qidiruv / skaner
+
+function ScanBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (p: Product, unitId?: number | null, code?: string | null) => void }) {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q, 180);
+  const [results, setResults] = useState<Product[]>([]);
+  const [hi, setHi] = useState(0);
+  const [analogs, setAnalogs] = useState<{ of: Product; items: Product[] } | null>(null);
+
+  useEffect(() => {
+    const term = dq.trim();
+    if (term.length < 2 || /^\d{8,}$/.test(term)) {
+      setResults([]); // eslint-disable-line react-hooks/set-state-in-effect
+      return;
+    }
+    let alive = true;
+    api.get<Product[]>("/api/pos/search", { q: term }).then(
+      (r) => {
+        if (alive) {
+          setResults(r);
+          setHi(0);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [dq]);
+
+  const pick = async (p: Product, unitId?: number | null, code?: string | null) => {
+    setQ("");
+    setResults([]);
+    if (p.stock.sellable <= 0) {
+      const items = await api.get<Product[]>(`/api/pos/analogs/${p.id}`).catch(() => []);
+      if (items.length) setAnalogs({ of: p, items });
+    }
+    onAdd(p, unitId, code);
+    inputRef.current?.focus();
+  };
+
+  const submit = async () => {
+    const term = q.trim();
+    if (!term) return;
+    if (results.length && !/^\d{6,}$/.test(term) && term.length < 40) return pick(results[hi] ?? results[0]);
+    try {
+      const r = await api.get<{ product: Product; unitId: number | null; markingCode: string | null }>(`/api/pos/scan/${encodeURIComponent(term)}`);
+      pick(r.product, r.unitId, r.markingCode);
+    } catch (e) {
+      if (results.length) return pick(results[0]);
+      toast(e instanceof ApiError ? e.message : "Topilmadi", "bad");
+      setQ("");
+    }
+  };
+
+  return (
+    <div className="relative">
+      <Barcode className="absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" />
+      <input
+        ref={inputRef}
+        autoFocus
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setHi((h) => Math.min(results.length - 1, h + 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setHi((h) => Math.max(0, h - 1));
+          } else if (e.key === "Escape") setQ("");
+        }}
+        placeholder="Skanerlang yoki nom / modda / kod yozing (F2)"
+        className="neu-inset h-14 w-full rounded-2xl pr-4 pl-12 text-[16px] outline-none focus-visible:outline-2 focus-visible:outline-ink"
+        aria-label="Tovar qidirish"
+      />
+      {results.length > 0 && (
+        <ul className="neu-lg absolute inset-x-0 top-full z-30 mt-2 max-h-[60vh] overflow-y-auto rounded-2xl p-1.5">
+          {results.map((p, i) => (
+            <li key={p.id}>
+              <div className={cn("flex items-center gap-3 rounded-xl px-3 py-2", i === hi && "bg-sunken")} onMouseEnter={() => setHi(i)}>
+                <button type="button" onClick={() => pick(p)} className="min-w-0 flex-1 cursor-pointer text-left">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-[14.5px] font-medium">{p.name}</span>
+                    {p.prescription && <Badge tone="warn">Retsept</Badge>}
+                  </span>
+                  <span className="block truncate text-[12px] text-muted">
+                    {[p.activeSubstance, p.category].filter(Boolean).join(" · ")} · {p.stock.sellable > 0 ? qtyWithPacks(p.stock.sellable, p.baseUnit, p.units) : <span className="text-sale">tugagan</span>}
+                    {p.stock.nearestExpiry && ` · muddat ${formatDate(p.stock.nearestExpiry)}`}
+                  </span>
+                </button>
+                <div className="flex shrink-0 gap-1">
+                  {p.units
+                    .filter((u) => u.price > 0)
+                    .map((u) => (
+                      <button key={u.id} type="button" onClick={() => pick(p, u.id)} className="neu-press text-price cursor-pointer rounded-full px-3 py-1.5 text-[12px]" title={`1 ${u.name} = ${u.factor} ${p.baseUnit}`}>
+                        {u.name} · {formatNumber(u.price)}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {analogs && (
+        <Modal open onClose={() => setAnalogs(null)} title={`«${analogs.of.name}» tugagan — analoglar`}>
+          <p className="mb-3 text-[13px] text-muted">Xuddi shu taʼsir qiluvchi modda: {analogs.of.activeSubstance}</p>
+          <ul className="flex flex-col gap-1">
+            {analogs.items.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAdd(p);
+                    setAnalogs(null);
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-sunken"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-[14px] font-medium">{p.name}</span>
+                    <span className="block text-[12px] text-muted">{qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
+                  </span>
+                  <span className="text-price text-[13px]">{formatPrice(p.units.find((u) => u.isDefault)?.price ?? p.units[0]?.price)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Savat qatori
+
+function CartRow({
+  index,
+  item,
+  active,
+  canEditPrice,
+  markingRequired,
+  onSelect,
+  onChange,
+  onRemove,
+  onMarking,
+}: {
+  index: number;
+  item: CartItem;
+  active: boolean;
+  canEditPrice: boolean;
+  markingRequired: boolean;
+  onSelect: () => void;
+  onChange: (p: Partial<CartItem>) => void;
+  onRemove: () => void;
+  onMarking: () => void;
+}) {
+  const unit = unitOf(item);
+  const need = item.qty * unit.factor;
+  const short = need > item.product.stock.sellable;
+  const biggest = Math.max(...item.product.units.map((u) => u.factor));
+  const codesNeeded = item.product.marked ? (unit.factor === biggest ? item.qty : 1) : 0;
+  const [editPrice, setEditPrice] = useState(false);
+
+  return (
+    <li onClick={onSelect} className={cn("rounded-2xl px-3 py-2.5 transition-colors", active ? "neu-inset" : "hover:bg-sunken/60")}>
+      <div className="flex items-start gap-3">
+        <span className="text-price mt-0.5 w-5 shrink-0 text-[12px] text-muted">{index}</span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[14.5px] font-medium">{item.product.name}</span>
+            {item.product.prescription && <Badge tone="warn">Retsept</Badge>}
+            {item.product.marked && (
+              <button type="button" onClick={onMarking} className="cursor-pointer">
+                <Badge tone={item.codes.length >= codesNeeded || !markingRequired ? "ok" : "bad"}>
+                  <QrCode className="mr-1 size-3" /> {item.codes.length}/{codesNeeded}
+                </Badge>
+              </button>
+            )}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            {item.product.units.length > 1 ? (
+              <select
+                value={item.unitId}
+                onChange={(e) => onChange({ unitId: Number(e.target.value), price: null })}
+                className="neu-inset h-9 cursor-pointer rounded-full px-3 text-[13px]"
+                aria-label="Birlik"
+              >
+                {item.product.units.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} {u.factor > 1 ? `(${u.factor} ${item.product.baseUnit})` : ""} — {formatNumber(u.price)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="text-[13px] text-muted">{unit.name}</span>
+            )}
+            <div className="neu-inset flex h-9 items-center rounded-full">
+              <button type="button" aria-label="Kamaytirish" onClick={() => onChange({ qty: Math.max(1, item.qty - 1) })} className="grid size-9 cursor-pointer place-items-center rounded-full">
+                <Minus className="size-3.5" />
+              </button>
+              <input
+                value={item.qty}
+                inputMode="numeric"
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => onChange({ qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })}
+                className="text-price w-12 bg-transparent text-center text-[14px] outline-none"
+                aria-label="Miqdor"
+              />
+              <button type="button" aria-label="Koʻpaytirish" onClick={() => onChange({ qty: item.qty + 1 })} className="grid size-9 cursor-pointer place-items-center rounded-full">
+                <Plus className="size-3.5" />
+              </button>
+            </div>
+            {editPrice ? (
+              <MoneyInput autoFocus value={priceOf(item)} onValue={(v) => onChange({ price: v === unit.price ? null : v })} onBlur={() => setEditPrice(false)} className="h-9 w-32 rounded-full text-[13px]" />
+            ) : (
+              <button type="button" disabled={!canEditPrice} onClick={() => setEditPrice(true)} className={cn("text-price text-[13px] text-muted", canEditPrice && "cursor-pointer underline decoration-dotted underline-offset-4", item.price !== null && "text-brass")}>
+                × {formatNumber(priceOf(item))}
+              </button>
+            )}
+          </div>
+          {short && (
+            <p className="mt-1 flex items-center gap-1 text-[12px] text-sale">
+              <AlertTriangle className="size-3.5" /> Omborda {qtyWithPacks(item.product.stock.sellable, item.product.baseUnit, item.product.units)}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="text-price text-[15px] font-medium">{formatNumber(lineTotal(item))}</span>
+          {item.discount > 0 && <span className="text-price text-[12px] text-sale">−{formatNumber(item.discount)}</span>}
+          <button type="button" onClick={onRemove} aria-label="Oʻchirish" className="grid size-8 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-sale">
+            <Trash2 className="size-4" />
+          </button>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+// ---------------------------------------------------------------- Modallar
+
+function OpenShift({ onOpened }: { onOpened: (s: Shift) => void }) {
+  const [cash, setCash] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="mx-auto mt-10 max-w-md">
+      <div className="neu rounded-[28px] p-7">
+        <span className="neu-inset grid size-14 place-items-center rounded-full text-muted">
+          <Lock className="size-6" />
+        </span>
+        <h1 className="text-title mt-5 text-[24px]">Smena ochilmagan</h1>
+        <p className="mt-1 text-[14px] text-muted">Sotuvni boshlash uchun smenani oching. Kassadagi boshlangʻich naqd pulni kiriting.</p>
+        <form
+          className="mt-6 flex flex-col gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            setError(null);
+            try {
+              onOpened(await api.post<Shift>("/api/shifts/open", { openingCash: cash }));
+            } catch (err) {
+              setError((err as Error).message);
+              setBusy(false);
+            }
+          }}
+        >
+          <Field label="Kassadagi naqd pul (soʻm)">
+            <MoneyInput autoFocus value={cash} onValue={setCash} placeholder="0" />
+          </Field>
+          <ErrorNote message={error} />
+          <Button type="submit" busy={busy} className="h-12">
+            Smenani ochish
+          </Button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function DiscountModal({ open, onClose, pct, sum, max, onApply }: { open: boolean; onClose: () => void; pct: number; sum: number; max: number; onApply: (pct: number, sum: number) => void }) {
+  const [mode, setMode] = useState<"pct" | "sum">(sum ? "sum" : "pct");
+  const [p, setP] = useState(pct);
+  const [s, setS] = useState(sum);
+  useEffect(() => {
+    if (open) {
+      setP(pct); // eslint-disable-line react-hooks/set-state-in-effect
+      setS(sum);
+    }
+  }, [open, pct, sum]);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Chekka chegirma"
+      footer={
+        <>
+          <Button variant="soft" onClick={() => onApply(0, 0)}>
+            Olib tashlash
+          </Button>
+          <Button onClick={() => (mode === "pct" ? onApply(p, 0) : onApply(0, Math.min(s, max)))}>Qoʻllash</Button>
+        </>
+      }
+    >
+      <Segmented
+        label="Turi"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: "pct", label: "Foiz" },
+          { value: "sum", label: "Summa" },
+        ]}
+      />
+      <div className="mt-4">
+        {mode === "pct" ? (
+          <>
+            <div className="grid grid-cols-5 gap-2">
+              {[3, 5, 10, 15, 20].map((v) => (
+                <button key={v} type="button" onClick={() => setP(v)} className={cn("neu-press h-12 cursor-pointer rounded-2xl text-[15px] font-medium", p === v && "bg-ink text-inverse")}>
+                  {v}%
+                </button>
+              ))}
+            </div>
+            <Field label="Yoki oʻzingiz kiriting (%)" className="mt-3">
+              <Input inputMode="decimal" value={p || ""} onChange={(e) => setP(Math.min(100, Number(e.target.value.replace(",", ".")) || 0))} />
+            </Field>
+          </>
+        ) : (
+          <Field label="Chegirma summasi (soʻm)" hint={`Maksimal ${formatPrice(max)}`}>
+            <MoneyInput autoFocus value={s} onValue={setS} />
+          </Field>
+        )}
+        <p className="mt-3 text-[12px] text-muted">Kassir uchun chegirma limiti sozlamalarda. Undan oshsa — ega yoki menejer PIN kodi soʻraladi.</p>
+      </div>
+    </Modal>
+  );
+}
+
+function MarkingModal({ open, item, onClose, onChange }: { open: boolean; item: CartItem | null; onClose: () => void; onChange: (codes: string[]) => void }) {
+  const [code, setCode] = useState("");
+  if (!item) return null;
+  return (
+    <Modal open={open} onClose={onClose} title={`Markirovka: ${item.product.name}`} footer={<Button onClick={onClose}>Tayyor</Button>}>
+      <p className="mb-3 text-[13px] text-muted">Qadoqdagi DataMatrix kodni skanerlang. Har bir qadoq uchun alohida kod.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const c = code.trim();
+          if (c && !item.codes.includes(c)) onChange([...item.codes, c]);
+          setCode("");
+        }}
+      >
+        <Input autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="Kodni skanerlang" />
+      </form>
+      <ul className="mt-3 flex flex-col gap-1">
+        {item.codes.map((c) => (
+          <li key={c} className="neu-inset flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]">
+            <span className="min-w-0 flex-1 truncate font-mono">{c}</span>
+            <button type="button" onClick={() => onChange(item.codes.filter((x) => x !== c))} aria-label="Oʻchirish" className="cursor-pointer text-muted hover:text-sale">
+              <X className="size-4" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
+type Payments = { cash: number; card: number; transfer: number; credit: number };
+
+function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; total: number; customer: Customer | null; onClose: () => void; onPay: (p: Payments, note: string) => Promise<void> }) {
+  const [mode, setMode] = useState<"cash" | "card" | "transfer" | "credit" | "mixed">("cash");
+  const [p, setP] = useState<Payments>({ cash: 0, card: 0, transfer: 0, credit: 0 });
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cashRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setMode("cash");
+    setP({ cash: total, card: 0, transfer: 0, credit: 0 });
+    setNote("");
+    setError(null);
+    setBusy(false);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    window.setTimeout(() => cashRef.current?.select(), 60);
+  }, [open, total]);
+
+  const choose = (m: typeof mode) => {
+    setMode(m);
+    setError(null);
+    setP({ cash: m === "cash" ? total : 0, card: m === "card" ? total : 0, transfer: m === "transfer" ? total : 0, credit: m === "credit" ? total : 0 });
+  };
+
+  const paid = p.cash + p.card + p.transfer + p.credit;
+  const change = Math.max(0, paid - total);
+  const left = Math.max(0, total - paid);
+  const nonCash = p.card + p.transfer + p.credit;
+  const valid = paid >= total && nonCash <= total && (!p.credit || customer) && change <= p.cash;
+
+  const quick = useMemo(() => {
+    const steps = [1000, 5000, 10000, 50000, 100000];
+    const set = new Set<number>([total]);
+    for (const s of steps) set.add(Math.ceil(total / s) * s);
+    return [...set].filter((v) => v >= total).sort((a, b) => a - b).slice(0, 5);
+  }, [total]);
+
+  const submit = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onPay(p, note);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  const methods = [
+    { value: "cash", label: "Naqd", icon: Wallet },
+    { value: "card", label: "Karta", icon: CreditCard },
+    { value: "transfer", label: "Click / Payme", icon: QrCode },
+    { value: "credit", label: "Nasiya", icon: UserRound },
+    { value: "mixed", label: "Aralash", icon: Plus },
+  ] as const;
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Toʻlov"
+      wide
+      footer={
+        <>
+          <Button variant="soft" onClick={onClose}>
+            Bekor
+          </Button>
+          <Button className="h-12 min-w-44 text-[16px]" disabled={!valid} busy={busy} onClick={submit}>
+            Toʻlovni yakunlash
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <div className="neu-inset flex items-end justify-between rounded-2xl p-4">
+          <span className="text-[14px] text-muted">Toʻlanadi</span>
+          <span className="text-price text-display text-[36px]">{formatPrice(total)}</span>
+        </div>
+        <div className="mt-4 grid grid-cols-5 gap-2">
+          {methods.map(({ value, label, icon: Icon }) => (
+            <button key={value} type="button" onClick={() => choose(value)} className={cn("neu-press flex h-16 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl text-[12.5px] font-medium", mode === value && "bg-ink! text-inverse")}>
+              <Icon className="size-5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          {(mode === "cash" || mode === "mixed") && (
+            <Field label="Naqd berildi">
+              <MoneyInput ref={cashRef} value={p.cash} onValue={(v) => setP({ ...p, cash: v })} className="h-14 text-[20px]" />
+            </Field>
+          )}
+          {(mode === "card" || mode === "mixed") && (
+            <Field label="Karta (Uzcard / Humo)">
+              <MoneyInput value={p.card} onValue={(v) => setP({ ...p, card: v })} className="h-14 text-[20px]" />
+            </Field>
+          )}
+          {(mode === "transfer" || mode === "mixed") && (
+            <Field label="Click / Payme / oʻtkazma">
+              <MoneyInput value={p.transfer} onValue={(v) => setP({ ...p, transfer: v })} className="h-14 text-[20px]" />
+            </Field>
+          )}
+          {(mode === "credit" || mode === "mixed") && (
+            <Field label="Nasiyaga" error={p.credit && !customer ? "Nasiya uchun mijozni tanlang" : null} hint={customer ? `${customer.name}, joriy qarz ${formatPrice(customer.debt)}` : undefined}>
+              <MoneyInput value={p.credit} onValue={(v) => setP({ ...p, credit: v })} className="h-14 text-[20px]" />
+            </Field>
+          )}
+        </div>
+        {mode === "cash" && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {quick.map((v) => (
+              <button key={v} type="button" onClick={() => setP({ ...p, cash: v })} className="neu-press text-price h-10 cursor-pointer rounded-full px-4 text-[13px]">
+                {formatNumber(v)}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className="neu-inset rounded-2xl p-4">
+            <p className="text-[12px] text-muted">Qaytim</p>
+            <p className={cn("text-price text-title mt-1 text-[26px]", change > 0 && "text-ok")}>{formatPrice(change)}</p>
+          </div>
+          <div className="neu-inset rounded-2xl p-4">
+            <p className="text-[12px] text-muted">Yetishmaydi</p>
+            <p className={cn("text-price text-title mt-1 text-[26px]", left > 0 && "text-sale")}>{formatPrice(left)}</p>
+          </div>
+        </div>
+        <Field label="Izoh (ixtiyoriy)" className="mt-4">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div className="mt-3">
+          <ErrorNote message={error} />
+        </div>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => void; onUpdate: (s: Sale) => void }) {
+  const { settings } = useSession();
+  const [fiscal, setFiscal] = useState("");
+  const toast = useToast();
+  const manual = settings?.fiscal.mode === "manual";
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Chek № ${sale.number}`}
+      footer={
+        <>
+          <Button variant="soft" onClick={() => window.print()}>
+            <Printer /> Chop etish
+          </Button>
+          <Button autoFocus onClick={onClose}>
+            Yangi sotuv
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="neu-inset rounded-2xl p-4">
+          <p className="text-[12px] text-muted">Jami</p>
+          <p className="text-price text-title mt-1 text-[24px]">{formatPrice(sale.total)}</p>
+        </div>
+        <div className="neu-inset rounded-2xl p-4">
+          <p className="text-[12px] text-muted">Qaytim</p>
+          <p className="text-price text-title mt-1 text-[24px] text-ok">{formatPrice(sale.change)}</p>
+        </div>
+      </div>
+      <ul className="mt-4 flex flex-col gap-1 text-[14px]">
+        {sale.lines.map((l) => (
+          <li key={l.id} className="flex justify-between gap-3">
+            <span className="min-w-0 truncate">
+              {l.name} · {l.qty} {l.unitName}
+            </span>
+            <span className="text-price">{formatNumber(l.total)}</span>
+          </li>
+        ))}
+      </ul>
+      {sale.paidCredit > 0 && (
+        <p className="mt-3 text-[13px] text-brass">
+          Nasiyaga: {formatPrice(sale.paidCredit)} · {sale.customer}ning umumiy qarzi {formatPrice(sale.customerDebt)}
+        </p>
+      )}
+      {manual && sale.fiscal.status !== "done" && (
+        <form
+          className="mt-5 flex gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              onUpdate(await api.post<Sale>(`/api/pos/sales/${sale.id}/fiscal`, { number: fiscal }));
+              toast("Fiskal chek raqami saqlandi");
+            } catch (err) {
+              toast((err as Error).message, "bad");
+            }
+          }}
+        >
+          <Input value={fiscal} onChange={(e) => setFiscal(e.target.value)} placeholder="Fiskal apparatdagi chek raqami (ixtiyoriy)" />
+          <Button type="submit" variant="soft" disabled={!fiscal.trim()}>
+            Saqlash
+          </Button>
+        </form>
+      )}
+      {sale.fiscal.status === "done" && <p className="mt-4 text-[13px] text-ok">Fiskal chek: {sale.fiscal.number}</p>}
+    </Modal>
+  );
+}
+
+function HeldModal({ open, onClose, onRestore }: { open: boolean; onClose: () => void; onRestore: (h: Held) => void }) {
+  const [items, setItems] = useState<Held[]>([]);
+  useEffect(() => {
+    if (open) api.get<Held[]>("/api/pos/held").then(setItems, () => {});
+  }, [open]);
+  return (
+    <Modal open={open} onClose={onClose} title="Kechiktirilgan cheklar">
+      {items.length === 0 ? (
+        <p className="py-6 text-center text-[14px] text-muted">Kechiktirilgan chek yoʻq</p>
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {items.map((h) => {
+            const sum = h.payload.items.reduce((a, i) => a + lineTotal(i), 0);
+            return (
+              <li key={h.id} className="neu-inset flex items-center gap-3 rounded-2xl px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[14px] font-medium">{h.label || "Chek"}</p>
+                  <p className="text-[12px] text-muted">
+                    {formatTime(h.createdAt)} · {h.payload.items.length} xil · {formatPrice(sum)}
+                  </p>
+                </div>
+                <Button variant="soft" onClick={() => onRestore(h)}>
+                  Ochish
+                </Button>
+                <button
+                  type="button"
+                  aria-label="Oʻchirish"
+                  onClick={async () => {
+                    await api.del(`/api/pos/held/${h.id}`);
+                    setItems((l) => l.filter((x) => x.id !== h.id));
+                  }}
+                  className="grid size-9 cursor-pointer place-items-center rounded-full text-muted hover:text-sale"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Modal>
+  );
+}
+
+function CashOpModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [kind, setKind] = useState<"customer_payment" | "expense" | "deposit">("customer_payment");
+  const [amount, setAmount] = useState(0);
+  const [method, setMethod] = useState("cash");
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [picker, setPicker] = useState(false);
+  const [cats, setCats] = useState<{ id: number; name: string; isActive: boolean }[]>([]);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setAmount(0);
+    setNote("");
+    setError(null);
+    setCustomer(null);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    api.get<{ id: number; name: string; isActive: boolean }[]>("/api/cash/categories").then((c) => setCats(c.filter((x) => x.isActive)), () => {});
+  }, [open]);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/api/cash/operations", { kind, amount, method, customerId: customer?.id, categoryId, note });
+      toast("Saqlandi");
+      onDone();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Kassa operatsiyasi"
+      footer={
+        <>
+          <Button variant="soft" onClick={onClose}>
+            Bekor
+          </Button>
+          <Button busy={busy} disabled={!amount || (kind === "customer_payment" && !customer) || (kind === "expense" && !categoryId)} onClick={submit}>
+            Saqlash
+          </Button>
+        </>
+      }
+    >
+      <Segmented
+        label="Turi"
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: "customer_payment", label: "Qarz toʻlovi" },
+          { value: "expense", label: "Xarajat" },
+          { value: "deposit", label: "Kassaga qoʻshish" },
+        ]}
+      />
+      <div className="mt-4 flex flex-col gap-3">
+        {kind === "customer_payment" && (
+          <button type="button" onClick={() => setPicker(true)} className="neu-press flex h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 text-left text-[14px]">
+            <UserRound className="size-4 text-muted" />
+            {customer ? (
+              <span>
+                {customer.name} · qarz <span className="text-brass">{formatPrice(customer.debt)}</span>
+              </span>
+            ) : (
+              <span className="text-muted">Mijozni tanlang</span>
+            )}
+          </button>
+        )}
+        {kind === "expense" && (
+          <Field label="Xarajat turi">
+            <select value={categoryId ?? ""} onChange={(e) => setCategoryId(Number(e.target.value) || null)} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
+              <option value="">Tanlang</option>
+              {cats.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        <Field label="Summa">
+          <MoneyInput autoFocus value={amount} onValue={setAmount} />
+        </Field>
+        <Field label="Usul">
+          <Segmented
+            label="Usul"
+            value={method}
+            onChange={setMethod}
+            options={[
+              { value: "cash", label: methodLabel.cash },
+              { value: "card", label: methodLabel.card },
+              { value: "transfer", label: methodLabel.transfer },
+            ]}
+          />
+        </Field>
+        <Field label="Izoh">
+          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <ErrorNote message={error} />
+      </div>
+      <CustomerPicker
+        open={picker}
+        onClose={() => setPicker(false)}
+        onPick={(c) => {
+          setCustomer(c);
+          setAmount(c.debt);
+          setPicker(false);
+        }}
+      />
+    </Modal>
+  );
+}
+
+function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; shift: Shift; onClose: () => void; onClosed: (s: Shift) => void }) {
+  const [current, setCurrent] = useState<Shift | null>(null);
+  const [counted, setCounted] = useState(0);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setError(null);
+    setNote("");
+    setCounted(0);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    api.get<Shift>("/api/shifts/current").then(setCurrent, () => setCurrent(shift));
+  }, [open, shift]);
+
+  const s = current ?? shift;
+  const expected = s.report?.expectedCash ?? 0;
+  const diff = counted - expected;
+
+  const close = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onClosed(await api.post<Shift>("/api/shifts/close", { countedCash: counted, note }));
+      setConfirm(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Modal
+        open={open && !confirm}
+        onClose={onClose}
+        title={`Smena #${s.number}ni yopish`}
+        wide
+        footer={
+          <>
+            <Button variant="soft" onClick={() => window.print()}>
+              <Printer /> X-hisobot
+            </Button>
+            <Button onClick={() => setConfirm(true)}>Smenani yopish</Button>
+          </>
+        }
+      >
+        <ShiftSummary shift={s} />
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label="Kassadagi naqd pulni sanab kiriting">
+            <MoneyInput autoFocus value={counted} onValue={setCounted} className="h-14 text-[20px]" />
+          </Field>
+          <div className={cn("neu-inset rounded-2xl p-4", diff < 0 && counted ? "text-sale" : diff > 0 ? "text-ok" : "")}>
+            <p className="text-[12px] text-muted">Farq</p>
+            <p className="text-price text-title mt-1 text-[24px]">{counted ? `${diff > 0 ? "+" : ""}${formatPrice(diff)}` : "—"}</p>
+          </div>
+        </div>
+        <Field label="Izoh" className="mt-3">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <div className="mt-3">
+          <ErrorNote message={error} />
+        </div>
+      </Modal>
+      <Confirm
+        open={open && confirm}
+        title="Smenani yopasizmi?"
+        text={
+          diff !== 0
+            ? `Kassada ${diff < 0 ? "kamomad" : "ortiqcha"}: ${formatPrice(Math.abs(diff))}. Egasiga Telegram orqali xabar boradi.`
+            : "Kassadagi pul hisob bilan mos. Yopilgandan keyin bu smenada sotuv qilib boʻlmaydi."
+        }
+        onCancel={() => setConfirm(false)}
+        onConfirm={close}
+        busy={busy}
+        confirmLabel="Ha, yopish"
+      />
+    </>
+  );
+}

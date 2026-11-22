@@ -1,0 +1,629 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Ban, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import { api, type Product, type Supplier } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { useData } from "@/lib/use-data";
+import { daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
+import { Badge, Button, Card, Confirm, DateRange, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Table, Td, Th, useToast, type Range } from "@/components/ui";
+import { ProductSearch } from "@/components/pickers";
+
+type PLine = { id?: number; productId: number; product: string; baseUnit: string; unitName: string; factor: number; qty: number; cost: number; vatRate: number; total: number; batchNo: string; expiry: string | null; salePrice: number | null };
+type Purchase = {
+  id: number;
+  number: string;
+  kind: "purchase" | "opening";
+  status: "draft" | "posted" | "cancelled";
+  supplierId: number | null;
+  supplier: string | null;
+  docNumber: string;
+  docDate: string | null;
+  total: number;
+  vatTotal: number;
+  note: string;
+  linesCount: number;
+  createdAt: string;
+  postedAt: string | null;
+  lines?: PLine[];
+};
+
+const statusLabel = { draft: "Qoralama", posted: "Omborga oʻtkazilgan", cancelled: "Bekor qilingan" } as const;
+const statusTone = { draft: "warn", posted: "ok", cancelled: "bad" } as const;
+
+export default function PurchasesPage() {
+  const { can } = useSession();
+  const [range, setRange] = useState<Range>({ from: daysAgo(29), to: isoDate() });
+  const [status, setStatus] = useState("");
+  const [supplierId, setSupplierId] = useState("");
+  const [page, setPage] = useState(1);
+  const [open, setOpen] = useState<number | "new" | null>(null);
+  const suppliers = useData(() => api.get<Supplier[]>("/api/suppliers"), []);
+  const list = useData(() => api.get<{ total: number; items: Purchase[] }>("/api/purchases", { from: range.from, to: range.to, status, supplierId, page }), [range.from, range.to, status, supplierId, page]);
+
+  return (
+    <>
+      <PageHeader
+        title="Kirimlar"
+        description="Yetkazib beruvchidan tovar qabul qilish: partiya, muddat, tannarx"
+        actions={
+          can("stock-write") && (
+            <Button onClick={() => setOpen("new")}>
+              <Plus /> Yangi kirim
+            </Button>
+          )
+        }
+      />
+      <Card>
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <DateRange value={range} onChange={(r) => (setRange(r), setPage(1))} />
+          <select value={supplierId} onChange={(e) => (setSupplierId(e.target.value), setPage(1))} className="neu-inset h-10 rounded-full px-4 text-[13px]" aria-label="Yetkazib beruvchi">
+            <option value="">Barcha yetkazib beruvchilar</option>
+            {suppliers.data?.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <Segmented
+            label="Holat"
+            value={status}
+            onChange={(v) => (setStatus(v), setPage(1))}
+            options={[
+              { value: "", label: "Hammasi" },
+              { value: "draft", label: "Qoralama" },
+              { value: "posted", label: "Oʻtkazilgan" },
+              { value: "cancelled", label: "Bekor" },
+            ]}
+          />
+        </div>
+        <ErrorNote message={list.error} />
+        {list.loading && !list.data ? (
+          <Loading />
+        ) : !list.data?.items.length ? (
+          <Empty>Bu davrda kirim yoʻq</Empty>
+        ) : (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Raqam</Th>
+                  <Th>Sana</Th>
+                  <Th>Yetkazib beruvchi</Th>
+                  <Th>Hujjat</Th>
+                  <Th right>Qator</Th>
+                  <Th right>Summa</Th>
+                  <Th>Holat</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.data.items.map((p) => (
+                  <tr key={p.id} onClick={() => setOpen(p.id)} className="cursor-pointer hover:bg-sunken/60">
+                    <Td className="text-price font-medium">{p.number}</Td>
+                    <Td className="whitespace-nowrap text-muted">{formatDateTime(p.postedAt ?? p.createdAt)}</Td>
+                    <Td>{p.kind === "opening" ? <span className="text-muted">Boshlangʻich qoldiq</span> : (p.supplier ?? "—")}</Td>
+                    <Td className="text-muted">{[p.docNumber, formatDate(p.docDate)].filter((x) => x && x !== "—").join(" · ") || "—"}</Td>
+                    <Td right>{p.linesCount}</Td>
+                    <Td right>{formatNumber(p.total)}</Td>
+                    <Td>
+                      <Badge tone={statusTone[p.status]}>{statusLabel[p.status]}</Badge>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <Pager page={page} size={50} total={list.data.total} onPage={setPage} />
+          </>
+        )}
+      </Card>
+      {open && (
+        <PurchaseEditor
+          id={open === "new" ? null : open}
+          suppliers={suppliers.data ?? []}
+          canWrite={can("stock-write")}
+          onClose={() => setOpen(null)}
+          onChanged={() => list.reload()}
+          onSuppliersChanged={suppliers.reload}
+        />
+      )}
+    </>
+  );
+}
+
+type Draft = { supplierId: number | null; kind: "purchase" | "opening"; docNumber: string; docDate: string; note: string; lines: (PLine & { unitId: number; units: Product["units"] })[] };
+
+function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSuppliersChanged }: { id: number | null; suppliers: Supplier[]; canWrite: boolean; onClose: () => void; onChanged: () => void; onSuppliersChanged: () => void }) {
+  const toast = useToast();
+  const { settings } = useSession();
+  const [pid, setPid] = useState<number | null>(id);
+  const doc = useData(() => (pid ? api.get<Purchase>(`/api/purchases/${pid}`) : Promise.resolve(null)), [pid]);
+  const [draft, setDraft] = useState<Draft | null>(id ? null : { supplierId: null, kind: "purchase", docNumber: "", docDate: isoDate(), note: "", lines: [] });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [cancel, setCancel] = useState(false);
+  const [del, setDel] = useState(false);
+  const [newSupplier, setNewSupplier] = useState(false);
+
+  const p = doc.data;
+  const editable = canWrite && (!p || p.status === "draft");
+
+  // Qoralamani tahrirlash uchun mahsulot birliklarini yuklab olamiz
+  const startEdit = async () => {
+    if (!p) return;
+    const products = await Promise.all([...new Set(p.lines?.map((l) => l.productId))].map((x) => api.get<Product>(`/api/products/${x}`)));
+    const byId = new Map(products.map((x) => [x.id, x]));
+    setDraft({
+      supplierId: p.supplierId,
+      kind: p.kind,
+      docNumber: p.docNumber,
+      docDate: p.docDate ?? isoDate(),
+      note: p.note,
+      lines: (p.lines ?? []).map((l) => {
+        const prod = byId.get(l.productId)!;
+        const unit = prod.units.find((u) => u.name === l.unitName && u.factor === l.factor) ?? prod.units[0];
+        return { ...l, unitId: unit.id, units: prod.units };
+      }),
+    });
+  };
+
+  const needsDraft = Boolean(p && p.status === "draft" && canWrite && !draft);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (needsDraft) startEdit().catch((e) => setError((e as Error).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needsDraft, p?.id]);
+
+  const addProduct = (prod: Product) => {
+    if (!draft) return;
+    const unit = [...prod.units].sort((a, b) => b.factor - a.factor)[0];
+    const lastCost = prod.lastCost ? Math.round(prod.lastCost * unit.factor) : 0;
+    setDraft({
+      ...draft,
+      lines: [
+        ...draft.lines,
+        {
+          productId: prod.id,
+          product: prod.name,
+          baseUnit: prod.baseUnit,
+          unitName: unit.name,
+          factor: unit.factor,
+          unitId: unit.id,
+          units: prod.units,
+          qty: 1,
+          cost: lastCost,
+          vatRate: prod.vatRate,
+          total: lastCost,
+          batchNo: "",
+          expiry: null,
+          salePrice: null,
+        },
+      ],
+    });
+  };
+
+  const setLine = (i: number, patch: Partial<Draft["lines"][number]>) => draft && setDraft({ ...draft, lines: draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
+  const total = draft ? draft.lines.reduce((a, l) => a + l.qty * l.cost, 0) : (p?.total ?? 0);
+
+  const save = async () => {
+    if (!draft) return null;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = {
+        supplierId: draft.supplierId,
+        kind: draft.kind,
+        docNumber: draft.docNumber,
+        docDate: draft.docDate || null,
+        note: draft.note,
+        lines: draft.lines.map((l) => ({ productId: l.productId, unitId: l.unitId, qty: l.qty, cost: l.cost, vatRate: l.vatRate, batchNo: l.batchNo, expiry: l.expiry || null, salePrice: l.salePrice })),
+      };
+      const saved = pid ? await api.put<Purchase>(`/api/purchases/${pid}`, body) : await api.post<Purchase>("/api/purchases", body);
+      setPid(saved.id);
+      onChanged();
+      return saved;
+    } catch (e) {
+      setError((e as Error).message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const missingExpiry = draft?.lines.some((l) => !l.expiry);
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      wide="xl"
+      title={p ? `Kirim ${p.number}` : "Yangi kirim"}
+      footer={
+        <>
+          {p?.status === "draft" && canWrite && (
+            <Button variant="danger" className="mr-auto" onClick={() => setDel(true)}>
+              <Trash2 /> Oʻchirish
+            </Button>
+          )}
+          {p?.status === "posted" && canWrite && (
+            <Button variant="danger" className="mr-auto" onClick={() => setCancel(true)}>
+              <Ban /> Bekor qilish
+            </Button>
+          )}
+          {editable && draft && (
+            <>
+              <Button
+                variant="soft"
+                busy={busy}
+                disabled={!draft.lines.length}
+                onClick={async () => {
+                  if (await save()) toast("Qoralama saqlandi");
+                }}
+              >
+                Qoralama saqlash
+              </Button>
+              <Button
+                disabled={!draft.lines.length || (draft.kind === "purchase" && !draft.supplierId)}
+                onClick={async () => {
+                  if (await save()) setPosting(true);
+                }}
+              >
+                <CheckCircle2 /> Omborga oʻtkazish
+              </Button>
+            </>
+          )}
+        </>
+      }
+    >
+      {pid && doc.loading && !p ? (
+        <Loading />
+      ) : draft && editable ? (
+        <>
+          <div className="grid gap-3 md:grid-cols-4">
+            <Field label="Turi">
+              <Segmented
+                label="Turi"
+                value={draft.kind}
+                onChange={(v) => setDraft({ ...draft, kind: v })}
+                options={[
+                  { value: "purchase", label: "Xarid" },
+                  { value: "opening", label: "Boshlangʻich" },
+                ]}
+              />
+            </Field>
+            {draft.kind === "purchase" && (
+              <Field label="Yetkazib beruvchi">
+                <div className="flex gap-1.5">
+                  <select value={draft.supplierId ?? ""} onChange={(e) => setDraft({ ...draft, supplierId: Number(e.target.value) || null })} className="neu-inset h-12 w-full min-w-0 rounded-2xl px-4 text-[15px]">
+                    <option value="">Tanlang</option>
+                    {suppliers
+                      .filter((s) => s.isActive)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button type="button" onClick={() => setNewSupplier(true)} aria-label="Yangi yetkazib beruvchi" className="neu-press grid size-12 shrink-0 cursor-pointer place-items-center rounded-2xl">
+                    <Plus className="size-4" />
+                  </button>
+                </div>
+              </Field>
+            )}
+            <Field label="Hujjat (faktura) raqami">
+              <Input value={draft.docNumber} onChange={(e) => setDraft({ ...draft, docNumber: e.target.value })} />
+            </Field>
+            <Field label="Hujjat sanasi">
+              <Input type="date" value={draft.docDate} onChange={(e) => setDraft({ ...draft, docDate: e.target.value })} />
+            </Field>
+          </div>
+          <div className="mt-4">
+            <ProductSearch onPick={addProduct} placeholder="Tovarni qoʻshish: nom yoki shtrix-kodni skanerlang" autoFocus />
+          </div>
+          {draft.lines.length === 0 ? (
+            <div className="mt-4">
+              <Empty>Tovar qoʻshing. Yangi tovar boʻlsa — avval «Tovarlar» boʻlimida yarating.</Empty>
+            </div>
+          ) : (
+            <Table className="mt-4">
+              <thead>
+                <tr>
+                  <Th>Tovar</Th>
+                  <Th>Birlik</Th>
+                  <Th right>Miqdor</Th>
+                  <Th right>Kirim narxi (1 birlik)</Th>
+                  <Th>Partiya</Th>
+                  <Th>Muddati</Th>
+                  <Th right>Yangi sotuv narxi</Th>
+                  <Th right>Summa</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>
+                {draft.lines.map((l, i) => {
+                  const markup = settings?.stock.defaultMarkupPct ?? 0;
+                  const round = settings?.stock.priceRound || 100;
+                  const suggested = l.cost ? Math.ceil((l.cost * (1 + markup / 100)) / round) * round : 0;
+                  return (
+                    <tr key={i}>
+                      <Td className="min-w-44 font-medium">{l.product}</Td>
+                      <Td>
+                        <select
+                          value={l.unitId}
+                          onChange={(e) => {
+                            const u = l.units.find((x) => x.id === Number(e.target.value))!;
+                            setLine(i, { unitId: u.id, unitName: u.name, factor: u.factor });
+                          }}
+                          className="neu-inset h-10 rounded-full px-3 text-[13px]"
+                        >
+                          {l.units.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
+                              {u.factor > 1 ? ` (${u.factor})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </Td>
+                      <Td right>
+                        <Input inputMode="numeric" value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => setLine(i, { qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })} className="text-price h-10 w-20 text-right" />
+                      </Td>
+                      <Td right>
+                        <MoneyInput value={l.cost} onValue={(v) => setLine(i, { cost: v })} className="h-10 w-32 text-right" />
+                      </Td>
+                      <Td>
+                        <Input value={l.batchNo} onChange={(e) => setLine(i, { batchNo: e.target.value })} className="h-10 w-28" />
+                      </Td>
+                      <Td>
+                        <Input type="date" value={l.expiry ?? ""} onChange={(e) => setLine(i, { expiry: e.target.value || null })} className={`h-10 w-40 ${!l.expiry ? "outline-1 outline-brass" : ""}`} />
+                      </Td>
+                      <Td right>
+                        <MoneyInput value={l.salePrice ?? 0} onValue={(v) => setLine(i, { salePrice: v || null })} placeholder={suggested ? formatNumber(suggested) : "oʻzgarmaydi"} className="h-10 w-32 text-right" />
+                        {suggested > 0 && !l.salePrice && (
+                          <button type="button" onClick={() => setLine(i, { salePrice: suggested })} className="mt-1 block w-full cursor-pointer text-right text-[11px] text-muted underline decoration-dotted">
+                            +{markup}% = {formatNumber(suggested)}
+                          </button>
+                        )}
+                      </Td>
+                      <Td right>{formatNumber(l.qty * l.cost)}</Td>
+                      <Td>
+                        <button type="button" aria-label="Oʻchirish" onClick={() => setDraft({ ...draft, lines: draft.lines.filter((_, j) => j !== i) })} className="grid size-9 cursor-pointer place-items-center rounded-full text-muted hover:text-sale">
+                          <Trash2 className="size-4" />
+                        </button>
+                      </Td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          )}
+          <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+            <Field label="Izoh" className="min-w-64 flex-1">
+              <Input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+            </Field>
+            <div className="text-right">
+              <p className="text-[13px] text-muted">Jami</p>
+              <p className="text-price text-display text-[28px]">{formatPrice(total)}</p>
+            </div>
+          </div>
+          {missingExpiry && draft.lines.length > 0 && <p className="mt-2 text-[12px] text-brass">Ayrim qatorlarda yaroqlilik muddati kiritilmagan — muddat nazorati ishlamaydi.</p>}
+        </>
+      ) : p ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2 text-[14px] text-muted">
+            <Badge tone={statusTone[p.status]}>{statusLabel[p.status]}</Badge>
+            {p.kind === "opening" ? "Boshlangʻich qoldiq" : p.supplier}
+            {p.docNumber && ` · hujjat ${p.docNumber}`}
+            {p.docDate && ` · ${formatDate(p.docDate)}`}
+            {p.postedAt && ` · oʻtkazildi ${formatDateTime(p.postedAt)}`}
+          </div>
+          <Table className="mt-4">
+            <thead>
+              <tr>
+                <Th>Tovar</Th>
+                <Th right>Miqdor</Th>
+                <Th right>Narx</Th>
+                <Th>Partiya</Th>
+                <Th>Muddati</Th>
+                <Th right>Summa</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.lines?.map((l) => (
+                <tr key={l.id}>
+                  <Td>{l.product}</Td>
+                  <Td right>
+                    {l.qty} {l.unitName}
+                  </Td>
+                  <Td right>{formatNumber(l.cost)}</Td>
+                  <Td className="text-muted">{l.batchNo || "—"}</Td>
+                  <Td>{formatDate(l.expiry)}</Td>
+                  <Td right>{formatNumber(l.total)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          <div className="mt-4 text-right">
+            <p className="text-price text-title text-[22px]">{formatPrice(p.total)}</p>
+            {p.vatTotal > 0 && <p className="text-[13px] text-muted">shu jumladan QQS {formatPrice(p.vatTotal)}</p>}
+          </div>
+          {p.note && <p className="mt-2 text-[13px] text-muted">{p.note}</p>}
+        </>
+      ) : null}
+      <div className="mt-3">
+        <ErrorNote message={error ?? doc.error} />
+      </div>
+
+      {posting && pid && draft && (
+        <PostModal
+          id={pid}
+          total={total}
+          opening={draft.kind === "opening"}
+          onClose={() => setPosting(false)}
+          onPosted={() => {
+            setPosting(false);
+            setDraft(null);
+            doc.reload();
+            onChanged();
+            toast("Kirim omborga oʻtkazildi");
+          }}
+        />
+      )}
+      <Confirm
+        open={cancel}
+        danger
+        title="Kirimni bekor qilasizmi?"
+        text="Tovar ombordan chiqariladi, yetkazib beruvchi qarzi va buxgalteriya yozuvlari qaytariladi. Agar partiyadan sotilgan boʻlsa — bekor qilib boʻlmaydi."
+        onCancel={() => setCancel(false)}
+        confirmLabel="Bekor qilish"
+        onConfirm={async () => {
+          try {
+            await api.post(`/api/purchases/${pid}/cancel`);
+            setCancel(false);
+            doc.reload();
+            onChanged();
+          } catch (e) {
+            toast((e as Error).message, "bad");
+          }
+        }}
+      />
+      <Confirm
+        open={del}
+        danger
+        title="Qoralamani oʻchirasizmi?"
+        onCancel={() => setDel(false)}
+        confirmLabel="Oʻchirish"
+        onConfirm={async () => {
+          try {
+            await api.del(`/api/purchases/${pid}`);
+            onChanged();
+            onClose();
+          } catch (e) {
+            toast((e as Error).message, "bad");
+          }
+        }}
+      />
+      {newSupplier && (
+        <SupplierQuick
+          onClose={() => setNewSupplier(false)}
+          onCreated={(s) => {
+            onSuppliersChanged();
+            if (draft) setDraft({ ...draft, supplierId: s.id });
+            setNewSupplier(false);
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function PostModal({ id, total, opening, onClose, onPosted }: { id: number; total: number; opening: boolean; onClose: () => void; onPosted: () => void }) {
+  const [paid, setPaid] = useState(0);
+  const [method, setMethod] = useState("cash");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Omborga oʻtkazish"
+      footer={
+        <>
+          <Button variant="soft" onClick={onClose}>
+            Orqaga
+          </Button>
+          <Button
+            busy={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await api.post(`/api/purchases/${id}/post`, { paidNow: opening ? 0 : paid, payMethod: method });
+                onPosted();
+              } catch (e) {
+                setError((e as Error).message);
+                setBusy(false);
+              }
+            }}
+          >
+            Tasdiqlash
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[14px] text-muted">
+        Kirim summasi: <span className="text-price text-ink">{formatPrice(total)}</span>. Tovarlar partiya va muddat bilan omborga qoʻshiladi, buxgalteriyada provodka yoziladi.
+      </p>
+      {!opening && (
+        <div className="mt-4 flex flex-col gap-3">
+          <Field label="Hozir toʻlanadigan summa" hint={paid < total ? `Qolgan ${formatPrice(total - paid)} yetkazib beruvchi oldidagi qarzga yoziladi` : undefined}>
+            <MoneyInput autoFocus value={paid} onValue={(v) => setPaid(Math.min(v, total))} />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="soft" className="h-9" onClick={() => setPaid(0)}>
+              Nasiyaga (0)
+            </Button>
+            <Button variant="soft" className="h-9" onClick={() => setPaid(total)}>
+              Toʻliq toʻlash
+            </Button>
+          </div>
+          {paid > 0 && (
+            <Field label="Toʻlov usuli">
+              <Segmented
+                label="Usul"
+                value={method}
+                onChange={setMethod}
+                options={[
+                  { value: "cash", label: "Kassadan naqd" },
+                  { value: "bank", label: "Bank" },
+                  { value: "card", label: "Karta" },
+                ]}
+              />
+            </Field>
+          )}
+        </div>
+      )}
+      <div className="mt-3">
+        <ErrorNote message={error} />
+      </div>
+    </Modal>
+  );
+}
+
+function SupplierQuick({ onClose, onCreated }: { onClose: () => void; onCreated: (s: Supplier) => void }) {
+  const [f, setF] = useState({ name: "", phone: "", inn: "" });
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Yangi yetkazib beruvchi"
+      footer={
+        <Button
+          disabled={!f.name.trim()}
+          onClick={async () => {
+            try {
+              onCreated(await api.post<Supplier>("/api/suppliers", f));
+            } catch (e) {
+              setError((e as Error).message);
+            }
+          }}
+        >
+          Saqlash
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Field label="Nomi">
+          <Input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        </Field>
+        <Field label="Telefon">
+          <Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        </Field>
+        <Field label="STIR (INN)">
+          <Input value={f.inn} onChange={(e) => setF({ ...f, inn: e.target.value })} />
+        </Field>
+        <ErrorNote message={error} />
+      </div>
+    </Modal>
+  );
+}

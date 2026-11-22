@@ -1,0 +1,284 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --surface: #eceae6;
+  --surface-sunken: #e7e5e1;
+  --surface-raised: #f5f4f1;
+  --edge: rgba(28, 27, 25, 0.075);
+  --edge-inner: rgba(28, 27, 25, 0.07);
+  --shadow-dark: rgba(60, 52, 40, 0.05);
+  --shadow-light: rgba(255, 255, 255, 0.7);
+  --ink: #1c1b19;
+  --ink-muted: #5e5b55;
+  --ink-inverse: #f4f2ee;
+  --line: #d6d2cb;
+  --brass: #2c6a66;
+  --sale: #9b2c2c;
+  --ok: #2e6b4f;
+  --scrim: rgba(28, 27, 25, 0.32);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --surface: #1c1c1b;
+  --surface-sunken: #191918;
+  --surface-raised: #252524;
+  --edge: rgba(255, 255, 255, 0.07);
+  --edge-inner: rgba(255, 255, 255, 0.05);
+  --shadow-dark: rgba(0, 0, 0, 0.35);
+  --shadow-light: rgba(255, 255, 255, 0.04);
+  --ink: #edebe7;
+  --ink-muted: #a19d96;
+  --ink-inverse: #1c1b19;
+  --line: #2e2e2c;
+  --brass: #7cc3bb;
+  --sale: #e07a7a;
+  --ok: #6bb592;
+  --scrim: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-surface: var(--surface);
+  --color-sunken: var(--surface-sunken);
+  --color-raised: var(--surface-raised);
+  --color-ink: var(--ink);
+  --color-muted: var(--ink-muted);
+  --color-inverse: var(--ink-inverse);
+  --color-line: var(--line);
+  --color-brass: var(--brass);
+  --color-sale: var(--sale);
+  --color-ok: var(--ok);
+  --color-scrim: var(--scrim);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, system-ui, sans-serif;
+
+  --radius-card: 20px;
+  --radius-sheet: 28px;
+  --radius-media: 16px;
+
+  /* Minimal yumshoq UI: ingichka chegara + bitta past, yoyilgan soya. Oq "yorug'lik" soyasi yo'q. */
+  /* Tekis UI: chuqurlik yo'q. Faqat 1px chegara; kartada juda yengil soya. Ichki (inset) soya umuman yo'q. */
+  --shadow-soft: 0 0 0 1px var(--edge), 0 1px 3px var(--shadow-dark);
+  --shadow-soft-sm: 0 0 0 1px var(--edge);
+  --shadow-soft-lg: 0 0 0 1px var(--edge), 0 12px 32px -12px var(--shadow-dark);
+  --shadow-inset: inset 0 0 0 1px var(--edge-inner);
+  --shadow-inset-sm: inset 0 0 0 1px var(--edge-inner);
+
+  --ease-calm: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 300ms var(--ease-calm), color 300ms var(--ease-calm);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--ink-inverse);
+  }
+}
+
+@layer components {
+  /* Ko'tarilgan yuza: fondan biroz och, ingichka chegara, yengil soya */
+  .neu {
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-soft);
+  }
+  .neu-sm {
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-soft-sm);
+  }
+  .neu-lg {
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-soft-lg);
+  }
+  /* Botiq maydon: tekis, biroz to'qroq fon va ichki ingichka chegara — chuqur emas */
+  .neu-inset {
+    background: var(--surface-sunken);
+    box-shadow: var(--shadow-inset);
+  }
+  .neu-press {
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-soft-sm);
+    transition:
+      box-shadow 150ms var(--ease-calm),
+      background-color 150ms var(--ease-calm),
+      transform 150ms var(--ease-calm);
+  }
+  @media (hover: hover) {
+    .neu-press:hover {
+      background: color-mix(in oklab, var(--surface-raised) 60%, var(--surface-sunken));
+    }
+  }
+  .neu-press:active,
+  .neu-press[aria-pressed="true"],
+  .neu-press[aria-checked="true"],
+  .neu-press[data-active="true"] {
+    background: var(--surface-sunken);
+    box-shadow: var(--shadow-inset-sm);
+  }
+  .neu-press:active {
+    transform: scale(0.98);
+  }
+
+  .text-display {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.04;
+  }
+  .text-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    line-height: 1.15;
+  }
+  .text-price {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+  }
+}
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .pb-safe {
+    padding-bottom: max(env(safe-area-inset-bottom), 0px);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --edge: rgba(28, 27, 25, 0.35);
+    --edge-inner: rgba(28, 27, 25, 0.3);
+    --line: #8c877f;
+  }
+  .neu,
+  .neu-sm,
+  .neu-press {
+    outline: 1px solid var(--line);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Kunlik dinamika grafigi: chiziq chizilib boradi, maydon ortidan ochiladi, nuqtalar ketma-ket chiqadi */
+@keyframes chart-reveal {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes chart-pop {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes chart-rise {
+  from {
+    scale: 1 0;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+.chart-reveal {
+  transform-box: fill-box;
+  transform-origin: left;
+  animation: chart-reveal 1.4s cubic-bezier(0.65, 0, 0.35, 1) 0.15s both;
+}
+.chart-dot {
+  /* backwards: tugagach `scale` Tailwind sinflariga qaytadi (faol nuqta kattalashadi) */
+  animation: chart-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+}
+.chart-rise {
+  transform-origin: bottom;
+  animation: chart-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-reveal,
+  .chart-dot,
+  .chart-rise {
+    animation: none;
+  }
+}
+
+/* ---------------- Chek chop etish (termoprinter 58/80 mm) ---------------- */
+.print-only {
+  display: none;
+}
+@media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible !important;
+  }
+  .print-area {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: #000 !important;
+    background: #fff !important;
+    font-family: "Courier New", ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    padding: 2mm 3mm;
+  }
+  .print-area[data-width="58"] {
+    width: 58mm;
+    font-size: 11px;
+  }
+  .print-area[data-width="80"] {
+    width: 80mm;
+  }
+}

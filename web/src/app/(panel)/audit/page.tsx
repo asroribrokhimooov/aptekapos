@@ -1,0 +1,99 @@
+"use client";
+
+import { useState } from "react";
+import { Search } from "lucide-react";
+import { api } from "@/lib/api";
+import { useData, useDebounced } from "@/lib/use-data";
+import { daysAgo, formatDateTime, isoDate } from "@/lib/utils";
+import { Card, DateRange, Empty, ErrorNote, Input, Loading, PageHeader, Pager, Table, Td, Th, type Range } from "@/components/ui";
+
+type Row = { id: number; createdAt: string; actor: string; action: string; label: string; target: string; details: Record<string, unknown> | null; ip: string };
+
+const GROUPS = [
+  { value: "", label: "Barcha amallar" },
+  { value: "auth", label: "Kirish" },
+  { value: "sale", label: "Sotuv, qaytarish, bekor qilish" },
+  { value: "shift", label: "Smena" },
+  { value: "purchase", label: "Kirim" },
+  { value: "writeoff", label: "Hisobdan chiqarish" },
+  { value: "count", label: "Inventarizatsiya" },
+  { value: "product", label: "Tovarlar" },
+  { value: "cash", label: "Pul operatsiyalari" },
+  { value: "payroll", label: "Ish haqi" },
+  { value: "tax", label: "Soliq" },
+  { value: "staff", label: "Xodimlar" },
+  { value: "settings", label: "Sozlamalar" },
+];
+
+const fmt = (v: unknown) => (typeof v === "number" ? v.toLocaleString("ru-RU").replace(/,/g, " ") : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+export default function AuditPage() {
+  const [range, setRange] = useState<Range>({ from: daysAgo(6), to: isoDate() });
+  const [action, setAction] = useState("");
+  const [q, setQ] = useState("");
+  const dq = useDebounced(q, 300);
+  const [page, setPage] = useState(1);
+  const { data, error, loading } = useData(() => api.get<{ total: number; items: Row[] }>("/api/audit", { ...range, action, q: dq, page, size: 50 }), [range.from, range.to, action, dq, page]);
+
+  return (
+    <>
+      <PageHeader title="Jurnal" description="Kim, qachon, nima qildi: qaytarish, bekor qilish, chegirma, narx oʻzgarishi, sozlamalar" />
+      <Card>
+        <div className="mb-4 flex flex-col gap-3">
+          <DateRange value={range} onChange={(r) => (setRange(r), setPage(1))} />
+          <div className="flex flex-wrap gap-3">
+            <div className="relative min-w-56 flex-1">
+              <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
+              <Input value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Xodim yoki obyekt (chek raqami, tovar…)" className="pl-11" />
+            </div>
+            <select value={action} onChange={(e) => (setAction(e.target.value), setPage(1))} className="neu-inset h-12 rounded-2xl px-4 text-[14px]" aria-label="Amal">
+              {GROUPS.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <ErrorNote message={error} />
+        {loading && !data ? (
+          <Loading />
+        ) : !data?.items.length ? (
+          <Empty>Yozuv yoʻq</Empty>
+        ) : (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Vaqt</Th>
+                  <Th>Xodim</Th>
+                  <Th>Amal</Th>
+                  <Th>Obyekt</Th>
+                  <Th>Tafsilot</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((r) => (
+                  <tr key={r.id}>
+                    <Td className="whitespace-nowrap text-muted">{formatDateTime(r.createdAt)}</Td>
+                    <Td>{r.actor}</Td>
+                    <Td className={/void|return|cancel|diff/.test(r.action) ? "text-sale" : ""}>{r.label}</Td>
+                    <Td className="text-price">{r.target}</Td>
+                    <Td className="max-w-96 text-[12px] text-muted">
+                      {r.details &&
+                        Object.entries(r.details)
+                          .filter(([, v]) => v !== null && v !== "" && v !== undefined)
+                          .map(([k, v]) => `${k}: ${fmt(v)}`)
+                          .join(" · ")}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <Pager page={page} size={50} total={data.total} onPage={setPage} />
+          </>
+        )}
+      </Card>
+    </>
+  );
+}

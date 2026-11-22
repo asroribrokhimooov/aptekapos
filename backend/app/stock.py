@@ -1,0 +1,105 @@
+"""Ombor mantig'i: partiyalar, FEFO bo'yicha ayirish, qoldiq va muddat."""
+
+from dataclasses import dataclass
+from datetime import date
+
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import today
+from app.models import Batch, StockMove
+
+
+@dataclass
+class Taken:
+    batch: Batch
+    qty: int
+    cost: int
+
+
+def sellable(on: date | None = None):
+    d = on or today()
+    return and_(Batch.qty_left > 0, or_(Batch.expiry.is_(None), Batch.expiry >= d))
+
+
+async def allocate(session: AsyncSession, product_id: int, qty: int, *, name: str = "") -> list[Taken]:
+    """Muddati eng yaqin partiyadan boshlab ayiradi (FEFO). Muddati o'tganlar sotilmaydi."""
+    batches = (
+        await session.scalars(
+            select(Batch)
+            .where(Batch.product_id == product_id, sellable())
+            .order_by(Batch.expiry.is_(None), Batch.expiry, Batch.received_at, Batch.id)
+            .with_for_update()
+        )
+    ).all()
+    available = sum(b.qty_left for b in batches)
+    if available < qty:
+        raise HTTPException(409, f"«{name or product_id}» yetarli emas: omborda {available}, kerak {qty}")
+    out: list[Taken] = []
+    left = qty
+    for b in batches:
+        if left <= 0:
+            break
+        take = min(b.qty_left, left)
+        b.qty_left -= take
+        left -= take
+        out.append(Taken(b, take, round(take * b.unit_cost)))
+    return out
+
+
+def move(
+    session: AsyncSession,
+    batch: Batch,
+    qty: int,
+    cost: int,
+    kind: str,
+    ref_type: str,
+    ref_id: int | None,
+    user_id: int | None,
+) -> None:
+    session.add(
+        StockMove(
+            product_id=batch.product_id,
+            batch_id=batch.id,
+            kind=kind,
+            qty=qty,
+            cost=cost,
+            ref_type=ref_type,
+            ref_id=ref_id,
+            user_id=user_id,
+        )
+    )
+
+
+async def quantities(session: AsyncSession, product_ids: list[int] | None = None) -> dict[int, dict]:
+    """{product_id: {total, sellable, expired, value, nearestExpiry}}"""
+    d = today()
+    stmt = select(Batch.product_id, Batch.qty_left, Batch.unit_cost, Batch.expiry).where(Batch.qty_left > 0)
+    if product_ids is not None:
+        if not product_ids:
+            return {}
+        stmt = stmt.where(Batch.product_id.in_(product_ids))
+    out: dict[int, dict] = {}
+    for pid, left, cost, exp in (await session.execute(stmt)).all():
+        row = out.setdefault(pid, {"total": 0, "sellable": 0, "expired": 0, "value": 0.0, "nearestExpiry": None})
+        row["total"] += left
+        row["value"] += left * cost
+        if exp is not None and exp < d:
+            row["expired"] += left
+        else:
+            row["sellable"] += left
+            if exp is not None and (row["nearestExpiry"] is None or exp < row["nearestExpiry"]):
+                row["nearestExpiry"] = exp
+    for row in out.values():
+        row["value"] = round(row["value"])
+    return out
+
+
+def last_cost_query(product_id: int):
+    return (
+        select(Batch.unit_cost)
+        .where(Batch.product_id == product_id)
+        .order_by(Batch.received_at.desc(), Batch.id.desc())
+        .limit(1)
+    )

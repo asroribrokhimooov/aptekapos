@@ -1,0 +1,193 @@
+"""Pul: kassa va bank qoldig'i, kirim-chiqim operatsiyalari, xarajat turlari."""
+
+from datetime import date
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import Field
+from sqlalchemy import func, select
+
+from app import ops, xlsx
+from app.audit import record
+from app.deps import Me, Session, UserDep
+from app.models import CashMovement, Customer, Employee, ExpenseCategory, Supplier, User
+from app.schemas import In, iso, period
+
+router = APIRouter(prefix="/api/cash", tags=["cash"], dependencies=[UserDep])
+
+KIND_LABELS = {**ops.KINDS, "sale": "Sotuv", "refund": "Qaytarish", "purchase": "Kirim (xarid) to'lovi"}
+METHOD_LABELS = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma (Click/Payme)", "bank": "Bank"}
+TAX_LABELS = {
+    "turnover": "Aylanmadan olinadigan soliq",
+    "vat": "QQS",
+    "profit": "Foyda solig'i",
+    "pit": "JShDS",
+    "social": "Ijtimoiy soliq",
+    "property": "Mol-mulk solig'i",
+    "land": "Yer solig'i",
+    "other": "Boshqa",
+}
+
+
+class OperationIn(In):
+    kind: str
+    amount: int = Field(gt=0)
+    method: str = "cash"
+    category_id: int | None = None
+    customer_id: int | None = None
+    supplier_id: int | None = None
+    employee_id: int | None = None
+    tax_type: str | None = None
+    note: str = Field(default="", max_length=300)
+
+
+class CategoryIn(In):
+    name: str = Field(min_length=1, max_length=80)
+    account: str = "9430"
+    is_active: bool = True
+
+
+async def balances(session) -> dict:
+    rows = dict(
+        (
+            await session.execute(
+                select(CashMovement.account, func.coalesce(func.sum(CashMovement.amount), 0)).group_by(
+                    CashMovement.account
+                )
+            )
+        ).all()
+    )
+    return {"cash": int(rows.get("cash", 0)), "bank": int(rows.get("bank", 0))}
+
+
+@router.get("/balances")
+async def get_balances(session: Session):
+    b = await balances(session)
+    shift = await ops.open_shift(session)
+    in_drawer = None
+    if shift:
+        moved = await session.scalar(
+            select(func.coalesce(func.sum(CashMovement.amount), 0)).where(
+                CashMovement.shift_id == shift.id, CashMovement.account == "cash"
+            )
+        )
+        in_drawer = shift.opening_cash + int(moved or 0)
+    return {**b, "drawer": in_drawer}
+
+
+@router.get("/operations")
+async def operations(
+    session: Session,
+    me: Me,
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    account: str | None = None,
+    kind: str | None = None,
+    category_id: int | None = Query(None, alias="categoryId"),
+    page: int = Query(1, ge=1),
+    size: int = Query(100, ge=1, le=1000),
+    format: str = "json",
+):
+    start, end, d1, d2 = period(date_from, date_to, 30)
+    stmt = select(CashMovement).where(CashMovement.created_at >= start, CashMovement.created_at < end)
+    if account:
+        stmt = stmt.where(CashMovement.account == account)
+    if kind:
+        stmt = stmt.where(CashMovement.kind == kind)
+    if category_id:
+        stmt = stmt.where(CashMovement.category_id == category_id)
+    if me.role == "cashier":
+        shift = await ops.open_shift(session)
+        stmt = stmt.where(CashMovement.shift_id == (shift.id if shift else -1))
+    users = {u.id: u.full_name or u.username for u in await session.scalars(select(User))}
+    customers = dict((await session.execute(select(Customer.id, Customer.name))).all())
+    suppliers = dict((await session.execute(select(Supplier.id, Supplier.name))).all())
+    employees = dict((await session.execute(select(Employee.id, Employee.full_name))).all())
+
+    def out(m: CashMovement) -> dict:
+        party = (
+            customers.get(m.customer_id or 0) or suppliers.get(m.supplier_id or 0) or employees.get(m.employee_id or 0)
+        )
+        return {
+            "id": m.id, "createdAt": iso(m.created_at), "account": m.account, "method": m.method, "methodLabel": METHOD_LABELS.get(m.method, m.method),
+            "amount": m.amount, "kind": m.kind, "kindLabel": KIND_LABELS.get(m.kind, m.kind), "category": m.category.name if m.category else None,
+            "party": party, "taxType": m.tax_type, "taxLabel": TAX_LABELS.get(m.tax_type or ""), "note": m.note,
+            "refType": m.ref_type, "refId": m.ref_id, "user": users.get(m.user_id or 0), "shiftId": m.shift_id,
+        }  # fmt: skip
+
+    all_rows = list(await session.scalars(stmt.order_by(CashMovement.id)))
+    income = sum(m.amount for m in all_rows if m.amount > 0)
+    expense = -sum(m.amount for m in all_rows if m.amount < 0)
+    if format == "xlsx":
+        data = xlsx.workbook(
+            "Pul harakati",
+            ["Sana", "Hisob", "Usul", "Turi", "Xarajat turi", "Kontragent", "Kirim", "Chiqim", "Izoh", "Xodim"],
+            [
+                [
+                    o["createdAt"].replace("T", " "),
+                    "Kassa" if o["account"] == "cash" else "Bank",
+                    o["methodLabel"],
+                    o["kindLabel"],
+                    o["category"] or "",
+                    o["party"] or "",
+                    max(o["amount"], 0),
+                    max(-o["amount"], 0),
+                    o["note"],
+                    o["user"] or "",
+                ]
+                for o in map(out, all_rows)
+            ],
+            subtitle=f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}",
+            totals=["Jami", "", "", "", "", "", income, expense],
+        )
+        return xlsx.response(data, f"pul-harakati-{d1}-{d2}.xlsx")
+    page_rows = list(reversed(all_rows))[(page - 1) * size : page * size]
+    return {"total": len(all_rows), "income": income, "expense": expense, "items": [out(m) for m in page_rows]}
+
+
+@router.post("/operations", status_code=201)
+async def create_operation(data: OperationIn, session: Session, me: Me, request: Request):
+    group = await ops.cash_operation(
+        session, me, data.kind, data.amount, data.method, category_id=data.category_id, customer_id=data.customer_id,
+        supplier_id=data.supplier_id, employee_id=data.employee_id, tax_type=data.tax_type, note=data.note,
+    )  # fmt: skip
+    record(
+        session,
+        request,
+        "cash.operation",
+        KIND_LABELS.get(data.kind),
+        {"amount": data.amount, "method": data.method, "note": data.note},
+    )
+    await session.commit()
+    return {"ok": True, "groupId": group, "balances": await balances(session)}
+
+
+@router.get("/categories")
+async def categories(session: Session):
+    rows = await session.scalars(
+        select(ExpenseCategory).order_by(ExpenseCategory.is_active.desc(), ExpenseCategory.name)
+    )
+    return [{"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active} for c in rows]
+
+
+@router.post("/categories", status_code=201)
+async def category_create(data: CategoryIn, session: Session):
+    if data.account not in ("9410", "9420", "9430"):
+        raise HTTPException(422, "Hisob: 9410, 9420 yoki 9430")
+    if await session.scalar(select(ExpenseCategory).where(func.lower(ExpenseCategory.name) == data.name.lower())):
+        raise HTTPException(409, "Bunday xarajat turi bor")
+    c = ExpenseCategory(name=data.name, account=data.account, is_active=data.is_active)
+    session.add(c)
+    await session.commit()
+    return {"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active}
+
+
+@router.patch("/categories/{cid}")
+async def category_update(cid: int, data: CategoryIn, session: Session):
+    c = await session.get(ExpenseCategory, cid)
+    if not c:
+        raise HTTPException(404, "Topilmadi")
+    if data.account not in ("9410", "9420", "9430"):
+        raise HTTPException(422, "Hisob: 9410, 9420 yoki 9430")
+    c.name, c.account, c.is_active = data.name, data.account, data.is_active
+    await session.commit()
+    return {"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active}

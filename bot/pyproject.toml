@@ -1,0 +1,26 @@
+[project]
+name = "aptekapos-bot"
+version = "1.0.0"
+description = "AptekaPOS egasi uchun Telegram bot: kunlik hisobot, qoldiq, muddat, qarzlar"
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.15",
+    "httpx>=0.27",
+    "pydantic-settings>=2.6",
+    "tzdata>=2024.1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

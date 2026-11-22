@@ -1,0 +1,282 @@
+"""Bosh sahifa va Telegram bot uchun umumiy ko'rsatkichlar."""
+
+from datetime import date, datetime, timedelta
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import func, or_, select
+
+from app import ops, store
+from app.db import today
+from app.deps import Me, ServiceDep, Session, UserDep
+from app.models import Batch, CashMovement, Customer, Product, Sale, SaleLine, SaleReturn, User
+from app.routers.cash import balances
+from app.routers.shifts import report, shift_out
+from app.schemas import iso
+from app.stock import quantities
+
+router = APIRouter(prefix="/api/dashboard", tags=["dashboard"], dependencies=[UserDep])
+service = APIRouter(prefix="/service", tags=["service"], dependencies=[ServiceDep])
+
+
+async def day_summary(session, start: datetime, end: datetime) -> dict:
+    s = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(Sale.total), 0),
+                func.coalesce(func.sum(Sale.cost_total), 0),
+                func.coalesce(func.sum(Sale.paid_cash), 0),
+                func.coalesce(func.sum(Sale.paid_card), 0),
+                func.coalesce(func.sum(Sale.paid_transfer), 0),
+                func.coalesce(func.sum(Sale.paid_credit), 0),
+                func.coalesce(func.sum(Sale.discount), 0),
+            ).where(Sale.created_at >= start, Sale.created_at < end)
+        )
+    ).one()
+    r = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(SaleReturn.total), 0),
+                func.coalesce(func.sum(SaleReturn.cost_total), 0),
+            ).where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
+        )
+    ).one()
+    expenses = int(
+        await session.scalar(
+            select(func.coalesce(func.sum(-CashMovement.amount), 0)).where(
+                CashMovement.kind == "expense", CashMovement.created_at >= start, CashMovement.created_at < end
+            )
+        )
+        or 0
+    )
+    debt_paid = int(
+        await session.scalar(
+            select(func.coalesce(func.sum(CashMovement.amount), 0)).where(
+                CashMovement.kind == "customer_payment", CashMovement.created_at >= start, CashMovement.created_at < end
+            )
+        )
+        or 0
+    )
+    net = int(s[1]) - int(r[1])
+    profit = net - (int(s[2]) - int(r[2]))
+    return {
+        "count": s[0],
+        "revenue": int(s[1]),
+        "returns": int(r[1]),
+        "returnsCount": r[0],
+        "net": net,
+        "grossProfit": profit,
+        "cash": int(s[3]),
+        "card": int(s[4]),
+        "transfer": int(s[5]),
+        "credit": int(s[6]),
+        "discount": int(s[7]),
+        "expenses": expenses,
+        "debtPaid": debt_paid,
+        "avgCheck": round(int(s[1]) / s[0]) if s[0] else 0,
+    }
+
+
+async def alerts(session) -> dict:
+    cfg = await store.get(session, "stock")
+    warn = today() + timedelta(days=int(cfg["expiryWarnDays"]))
+    expiring = list(
+        await session.scalars(
+            select(Batch)
+            .where(Batch.qty_left > 0, Batch.expiry.is_not(None), Batch.expiry <= warn)
+            .order_by(Batch.expiry)
+            .limit(50)
+        )
+    )
+    products = list(await session.scalars(select(Product).where(Product.is_active.is_(True), Product.min_stock > 0)))
+    q = await quantities(session, [p.id for p in products])
+    low = [
+        {
+            "productId": p.id,
+            "product": p.name,
+            "baseUnit": p.base_unit,
+            "have": q.get(p.id, {}).get("sellable", 0),
+            "min": p.min_stock,
+        }
+        for p in products
+        if q.get(p.id, {}).get("sellable", 0) < p.min_stock
+    ]
+    ccfg = await store.get(session, "customers")
+    overdue = list(
+        await session.scalars(
+            select(Customer)
+            .where(Customer.debt > 0, Customer.debt_since <= today() - timedelta(days=int(ccfg["overdueDays"])))
+            .order_by(Customer.debt.desc())
+            .limit(20)
+        )
+    )
+    fiscal_pending = int(
+        await session.scalar(select(func.count()).select_from(Sale).where(Sale.fiscal_status.in_(("pending", "error"))))
+        or 0
+    )
+    return {
+        "expiring": [
+            {
+                "batchId": b.id,
+                "product": b.product.name,
+                "baseUnit": b.product.base_unit,
+                "expiry": iso(b.expiry),
+                "daysLeft": (b.expiry - today()).days,
+                "qty": b.qty_left,
+            }
+            for b in expiring
+        ],
+        "lowStock": sorted(low, key=lambda x: x["have"] - x["min"])[:30],
+        "overdueDebts": [
+            {"id": c.id, "name": c.name, "phone": c.phone, "debt": c.debt, "days": (today() - c.debt_since).days}
+            for c in overdue
+        ],
+        "fiscalPending": fiscal_pending,
+    }
+
+
+async def top_products(session, start: datetime, end: datetime, limit: int = 8) -> list[dict]:
+    rows = (
+        await session.execute(
+            select(SaleLine.name, func.sum(SaleLine.total), func.sum(SaleLine.qty), SaleLine.unit_name)
+            .join(Sale)
+            .where(Sale.created_at >= start, Sale.created_at < end)
+            .group_by(SaleLine.name, SaleLine.unit_name)
+            .order_by(func.sum(SaleLine.total).desc())
+            .limit(limit)
+        )
+    ).all()
+    return [{"name": n, "revenue": int(t), "qty": int(q), "unit": u} for n, t, q, u in rows]
+
+
+def _bounds(d: date) -> tuple[datetime, datetime]:
+    start = datetime.combine(d, datetime.min.time())
+    return start, start + timedelta(days=1)
+
+
+@router.get("")
+async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)):
+    t = today()
+    s_today = await day_summary(session, *_bounds(t))
+    s_yday = await day_summary(session, *_bounds(t - timedelta(days=1)))
+    month_start = datetime.combine(t.replace(day=1), datetime.min.time())
+    s_month = await day_summary(session, month_start, _bounds(t)[1])
+    series_start = datetime.combine(t - timedelta(days=days - 1), datetime.min.time())
+    rows = (
+        await session.execute(
+            select(Sale.created_at, Sale.total, Sale.cost_total, Sale.returned_total).where(
+                Sale.created_at >= series_start
+            )
+        )
+    ).all()
+    by_day = {(t - timedelta(days=i)).isoformat(): {"revenue": 0, "profit": 0, "count": 0} for i in range(days)}
+    for created, total, cost, _ in rows:
+        k = created.date().isoformat()
+        if k in by_day:
+            by_day[k]["revenue"] += total
+            by_day[k]["profit"] += total - cost
+            by_day[k]["count"] += 1
+    shift = await ops.open_shift(session)
+    finance = me.role in ("owner", "manager", "accountant")
+    data = {
+        "today": s_today,
+        "yesterday": s_yday,
+        "month": s_month,
+        "series": [{"date": k, **v} for k, v in sorted(by_day.items())],
+        "top": await top_products(session, *_bounds(t)),
+        "alerts": await alerts(session),
+        "shift": ({**shift_out(shift), "report": await report(session, shift)} if shift else None),
+        "balances": await balances(session) if finance else None,
+        "debts": {
+            "receivable": int(
+                await session.scalar(select(func.coalesce(func.sum(Customer.debt), 0)).where(Customer.debt > 0)) or 0
+            ),
+        },
+    }
+    if not finance:
+        for key in ("today", "yesterday", "month"):
+            data[key].pop("grossProfit", None)
+    return data
+
+
+# ---------------------------------------------------------------- Telegram bot uchun (xizmat tokeni)
+
+
+@service.get("/whois/{telegram_id}")
+async def whois(telegram_id: int, session: Session):
+    from app.config import get_settings
+
+    s = get_settings()
+    if telegram_id == s.owner_telegram_id or telegram_id in s.admin_chat_ids:
+        return {"role": "owner", "name": "Ega"}
+    user = await session.scalar(select(User).where(User.telegram_id == telegram_id, User.is_active.is_(True)))
+    if not user or user.role not in ("owner", "manager", "accountant"):
+        raise HTTPException(404, "Ruxsat yo'q")
+    return {"role": user.role, "name": user.full_name or user.username}
+
+
+@service.get("/summary")
+async def service_summary(session: Session, day: date | None = None):
+    d = day or today()
+    data = await day_summary(session, *_bounds(d))
+    month_start = datetime.combine(d.replace(day=1), datetime.min.time())
+    shift = await ops.open_shift(session)
+    return {
+        "date": iso(d),
+        "day": data,
+        "month": await day_summary(session, month_start, _bounds(d)[1]),
+        "top": await top_products(session, *_bounds(d), limit=5),
+        "balances": await balances(session),
+        "shift": ({**shift_out(shift), "report": await report(session, shift)} if shift else None),
+        "settings": await store.get(session, "notify"),
+    }
+
+
+@service.get("/alerts")
+async def service_alerts(session: Session):
+    return await alerts(session)
+
+
+@service.get("/stock")
+async def service_stock(session: Session, q: str = Query(min_length=2)):
+    like = f"%{q}%"
+    rows = list(
+        await session.scalars(
+            select(Product)
+            .where(Product.is_active.is_(True), or_(Product.name.ilike(like), Product.active_substance.ilike(like)))
+            .order_by(Product.name)
+            .limit(15)
+        )
+    )
+    stock = await quantities(session, [p.id for p in rows])
+    return [
+        {
+            "name": p.name,
+            "baseUnit": p.base_unit,
+            "sellable": stock.get(p.id, {}).get("sellable", 0),
+            "nearestExpiry": iso(stock.get(p.id, {}).get("nearestExpiry")),
+            "units": [{"name": u.name, "factor": u.factor, "price": u.price} for u in p.units],
+        }
+        for p in rows
+    ]
+
+
+@service.get("/debts")
+async def service_debts(session: Session):
+    rows = list(
+        await session.scalars(select(Customer).where(Customer.debt > 0).order_by(Customer.debt.desc()).limit(20))
+    )
+    total = int(await session.scalar(select(func.coalesce(func.sum(Customer.debt), 0)).where(Customer.debt > 0)) or 0)
+    return {
+        "total": total,
+        "items": [
+            {
+                "name": c.name,
+                "phone": c.phone,
+                "debt": c.debt,
+                "days": (today() - c.debt_since).days if c.debt_since else None,
+            }
+            for c in rows
+        ],
+    }

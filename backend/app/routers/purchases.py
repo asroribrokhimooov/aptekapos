@@ -1,0 +1,189 @@
+"""Kirimlar (prixod): qoralama -> o'tkazish -> (kerak bo'lsa) bekor qilish."""
+
+from datetime import date
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import Field
+from sqlalchemy import func, select
+
+from app import ops, store
+from app.audit import record
+from app.deps import Me, Session, UserDep
+from app.models import Product, Purchase, PurchaseLine
+from app.schemas import In, iso, period
+
+router = APIRouter(prefix="/api/purchases", tags=["purchases"], dependencies=[UserDep])
+
+
+class LineIn(In):
+    product_id: int
+    unit_id: int
+    qty: int = Field(gt=0)
+    cost: int = Field(ge=0)
+    vat_rate: int = Field(default=0, ge=0, le=30)
+    batch_no: str = ""
+    expiry: date | None = None
+    sale_price: int | None = Field(default=None, ge=0)
+
+
+class PurchaseIn(In):
+    supplier_id: int | None = None
+    kind: str = "purchase"
+    doc_number: str = ""
+    doc_date: date | None = None
+    note: str = ""
+    lines: list[LineIn] = Field(default_factory=list)
+
+
+class PostIn(In):
+    paid_now: int = Field(default=0, ge=0)
+    pay_method: str = "cash"
+
+
+def purchase_out(p: Purchase, full: bool = True) -> dict:
+    out = {
+        "id": p.id,
+        "number": p.number,
+        "kind": p.kind,
+        "status": p.status,
+        "supplierId": p.supplier_id,
+        "supplier": p.supplier.name if p.supplier else None,
+        "docNumber": p.doc_number,
+        "docDate": iso(p.doc_date),
+        "total": p.total if p.status != "draft" else sum(line.qty * line.cost for line in p.lines),
+        "vatTotal": p.vat_total,
+        "note": p.note,
+        "linesCount": len(p.lines),
+        "createdAt": iso(p.created_at),
+        "postedAt": iso(p.posted_at),
+    }
+    if full:
+        out["lines"] = [
+            {
+                "id": line.id,
+                "productId": line.product_id,
+                "product": line.product.name if line.product else "",
+                "baseUnit": line.product.base_unit if line.product else "",
+                "unitName": line.unit_name,
+                "factor": line.factor,
+                "qty": line.qty,
+                "cost": line.cost,
+                "vatRate": line.vat_rate,
+                "total": line.qty * line.cost,
+                "batchNo": line.batch_no,
+                "expiry": iso(line.expiry),
+                "salePrice": line.sale_price,
+            }
+            for line in p.lines
+        ]
+    return out
+
+
+async def _lines(session, data: PurchaseIn) -> list[PurchaseLine]:
+    out = []
+    for line in data.lines:
+        product = await session.get(Product, line.product_id)
+        if not product:
+            raise HTTPException(404, "Tovar topilmadi")
+        unit = next((u for u in product.units if u.id == line.unit_id), None)
+        if not unit:
+            raise HTTPException(422, f"«{product.name}»: birlik noto'g'ri")
+        out.append(
+            PurchaseLine(
+                product_id=product.id, unit_name=unit.name, factor=unit.factor, qty=line.qty, cost=line.cost,
+                vat_rate=line.vat_rate, total=line.qty * line.cost, batch_no=line.batch_no, expiry=line.expiry, sale_price=line.sale_price,
+            )
+        )  # fmt: skip
+    return out
+
+
+async def _get(session, pid: int) -> Purchase:
+    p = await session.get(Purchase, pid, populate_existing=True)
+    if not p:
+        raise HTTPException(404, "Kirim topilmadi")
+    return p
+
+
+@router.get("")
+async def purchases(
+    session: Session,
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    supplier_id: int | None = Query(None, alias="supplierId"),
+    status: str | None = None,
+    page: int = Query(1, ge=1),
+    size: int = Query(50, ge=1, le=200),
+):
+    start, end, _, _ = period(date_from, date_to, 90)
+    stmt = select(Purchase).where(Purchase.created_at >= start, Purchase.created_at < end)
+    if supplier_id:
+        stmt = stmt.where(Purchase.supplier_id == supplier_id)
+    if status:
+        stmt = stmt.where(Purchase.status == status)
+    total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = await session.scalars(stmt.order_by(Purchase.id.desc()).offset((page - 1) * size).limit(size))
+    return {"total": total, "items": [purchase_out(p, full=False) for p in rows]}
+
+
+@router.get("/{pid}")
+async def purchase_get(pid: int, session: Session):
+    return purchase_out(await _get(session, pid))
+
+
+@router.post("", status_code=201)
+async def purchase_create(data: PurchaseIn, session: Session, me: Me):
+    if data.kind not in ("purchase", "opening"):
+        raise HTTPException(422, "Kirim turi noto'g'ri")
+    p = Purchase(
+        number=await store.next_number(session, "purchase", "K-"),
+        kind=data.kind,
+        supplier_id=data.supplier_id if data.kind == "purchase" else None,
+        doc_number=data.doc_number,
+        doc_date=data.doc_date,
+        note=data.note,
+        user_id=me.id,
+        lines=await _lines(session, data),
+    )
+    session.add(p)
+    await session.commit()
+    return purchase_out(await _get(session, p.id))
+
+
+@router.put("/{pid}")
+async def purchase_update(pid: int, data: PurchaseIn, session: Session):
+    p = await _get(session, pid)
+    if p.status != "draft":
+        raise HTTPException(409, "O'tkazilgan kirimni o'zgartirib bo'lmaydi")
+    p.supplier_id = data.supplier_id if p.kind == "purchase" else None
+    p.doc_number, p.doc_date, p.note = data.doc_number, data.doc_date, data.note
+    p.lines = await _lines(session, data)
+    await session.commit()
+    return purchase_out(await _get(session, pid))
+
+
+@router.delete("/{pid}", status_code=204)
+async def purchase_delete(pid: int, session: Session):
+    p = await _get(session, pid)
+    if p.status != "draft":
+        raise HTTPException(409, "Faqat qoralamani o'chirish mumkin")
+    await session.delete(p)
+    await session.commit()
+
+
+@router.post("/{pid}/post")
+async def purchase_post(pid: int, data: PostIn, session: Session, me: Me, request: Request):
+    p = await _get(session, pid)
+    await session.refresh(p, ["supplier"])
+    await ops.post_purchase(session, p, me, paid_now=data.paid_now, pay_method=data.pay_method)
+    record(session, request, "purchase.post", p.number, {"total": p.total, "paidNow": data.paid_now})
+    await session.commit()
+    return purchase_out(await _get(session, pid))
+
+
+@router.post("/{pid}/cancel")
+async def purchase_cancel(pid: int, session: Session, me: Me, request: Request):
+    p = await _get(session, pid)
+    await ops.cancel_purchase(session, p, me)
+    record(session, request, "purchase.cancel", p.number, {"total": p.total})
+    await session.commit()
+    return purchase_out(await _get(session, pid))

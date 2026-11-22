@@ -1,0 +1,104 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { api, type Role, type Settings, type User } from "@/lib/api";
+
+/** Bo'limlar: backenddagi rollar siyosatining panel uchun nusxasi (asosiy tekshiruv backendda). */
+export type Area =
+  | "dashboard"
+  | "pos"
+  | "sales"
+  | "products"
+  | "products-write"
+  | "stock"
+  | "stock-write"
+  | "purchases"
+  | "suppliers"
+  | "customers"
+  | "shifts"
+  | "cash"
+  | "payroll"
+  | "reports"
+  | "accounting"
+  | "taxes"
+  | "audit"
+  | "staff"
+  | "settings"
+  | "settings-write";
+
+const ALL: Role[] = ["owner", "manager", "accountant", "storekeeper", "cashier"];
+const MANAGE: Role[] = ["owner", "manager"];
+const FINANCE: Role[] = ["owner", "manager", "accountant"];
+const STOCK: Role[] = ["owner", "manager", "storekeeper"];
+
+const rules: Record<Area, Role[]> = {
+  dashboard: ALL,
+  pos: ["owner", "manager", "cashier"],
+  sales: ALL,
+  products: ALL,
+  "products-write": STOCK,
+  stock: ALL,
+  "stock-write": STOCK,
+  purchases: [...STOCK, "accountant"],
+  suppliers: [...STOCK, "accountant"],
+  customers: ALL,
+  shifts: ["owner", "manager", "accountant", "cashier"],
+  cash: [...FINANCE, "cashier"],
+  payroll: ["owner", "accountant"],
+  reports: FINANCE,
+  accounting: ["owner", "accountant"],
+  taxes: ["owner", "accountant"],
+  audit: MANAGE,
+  staff: ["owner"],
+  settings: ALL,
+  "settings-write": ["owner"],
+};
+
+export const roleLabel: Record<Role, string> = { owner: "Egasi", manager: "Menejer", accountant: "Buxgalter", storekeeper: "Omborchi", cashier: "Kassir" };
+export const roleHint: Record<Role, string> = {
+  owner: "Hamma narsa: xodimlar, sozlamalar, buxgalteriya, soliqlar",
+  manager: "Kassa, ombor, kirim, hisobotlar, jurnal; chegirma va qaytarishga ruxsat beradi",
+  accountant: "Pul, kirimlar, hisobotlar, buxgalteriya, soliqlar, ish haqi",
+  storekeeper: "Tovarlar, kirim, ombor, hisobdan chiqarish, inventarizatsiya",
+  cashier: "Kassa: sotuv, smena, mijoz qarzini qabul qilish, xarajat",
+};
+
+export const allowed = (role: Role | undefined, area: Area) => Boolean(role && rules[area].includes(role));
+
+type SessionValue = {
+  me: User | null;
+  settings: Settings | null;
+  setMe: (me: User) => void;
+  can: (area: Area) => boolean;
+  reload: () => void;
+};
+
+const SessionContext = createContext<SessionValue>({ me: null, settings: null, setMe: () => {}, can: () => false, reload: () => {} });
+
+export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const [me, setMe] = useState<User | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    api.get<User>("/api/auth/me").then(
+      (data) => alive && setMe(data),
+      () => {},
+    );
+    api.get<Settings>("/api/settings").then(
+      (data) => alive && setSettings(data),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [version]);
+
+  const can = useCallback((area: Area) => allowed(me?.role, area), [me]);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+
+  return <SessionContext.Provider value={{ me, settings, setMe, can, reload }}>{children}</SessionContext.Provider>;
+}
+
+export const useSession = () => useContext(SessionContext);

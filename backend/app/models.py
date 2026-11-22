@@ -1,0 +1,598 @@
+"""Ma'lumotlar modeli.
+
+Qoidalar:
+- Pul — butun so'm (int). Tannarx birligi (unit_cost) — float, natijalar so'mga yaxlitlanadi.
+- Miqdor — mahsulotning ASOSIY birligida butun son (tabletka, ml, g, dona). Qadoq birliklari `ProductUnit.factor` orqali.
+- Qoldiq partiyada (`Batch.qty_left`) saqlanadi; mahsulot qoldig'i — partiyalar yig'indisi.
+- Har bir pul/tovar harakati buxgalteriya jurnaliga (`JournalEntry`) avtomatik provodka bo'lib tushadi.
+"""
+
+from datetime import date, datetime
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base, now
+
+# ---------------------------------------------------------------- Xodimlar va tizim
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    pin_hash: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(120), default="")
+    role: Mapped[str] = mapped_column(String(20), default="cashier")  # owner|manager|accountant|storekeeper|cashier
+    phone: Mapped[str] = mapped_column(String(30), default="")
+    telegram_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    notify: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON, nullable=True)
+
+
+class Counter(Base):
+    """Hujjat raqamlari ketma-ketligi (chek, kirim, ...)."""
+
+    __tablename__ = "counters"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(60), default="tizim")
+    action: Mapped[str] = mapped_column(String(60), index=True)
+    target: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+# ---------------------------------------------------------------- Katalog
+
+
+class Category(Base):
+    __tablename__ = "categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), index=True)
+    code: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True)  # ichki qisqa kod / artikul
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id", ondelete="SET NULL"), nullable=True)
+    manufacturer: Mapped[str] = mapped_column(String(160), default="")
+    active_substance: Mapped[str] = mapped_column(String(200), default="", index=True)
+    animals: Mapped[list] = mapped_column(JSON, default=list)
+    base_unit: Mapped[str] = mapped_column(String(20), default="dona")
+    # Fiskal chek uchun
+    ikpu_code: Mapped[str] = mapped_column(String(20), default="")
+    package_code: Mapped[str] = mapped_column(String(20), default="")
+    vat_rate: Mapped[int] = mapped_column(Integer, default=0)
+    marked: Mapped[bool] = mapped_column(Boolean, default=False)  # "Asl belgisi" markirovkasi
+    prescription: Mapped[bool] = mapped_column(Boolean, default=False)
+    storage: Mapped[str] = mapped_column(String(120), default="")
+    min_stock: Mapped[int] = mapped_column(Integer, default=0)  # asosiy birlikda
+    note: Mapped[str] = mapped_column(Text, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+    category: Mapped[Category | None] = relationship(lazy="selectin")
+    units: Mapped[list["ProductUnit"]] = relationship(
+        back_populates="product", lazy="selectin", cascade="all, delete-orphan", order_by="ProductUnit.factor"
+    )
+    barcodes: Mapped[list["Barcode"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+
+class ProductUnit(Base):
+    """Sotuv birligi: asosiy birlik (factor=1) va qadoqlar (blister=10, quti=100)."""
+
+    __tablename__ = "product_units"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(30))
+    factor: Mapped[int] = mapped_column(Integer, default=1)
+    price: Mapped[int] = mapped_column(Integer, default=0)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    product: Mapped[Product] = relationship(back_populates="units")
+
+
+class Barcode(Base):
+    __tablename__ = "barcodes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    unit_id: Mapped[int | None] = mapped_column(ForeignKey("product_units.id", ondelete="SET NULL"), nullable=True)
+
+
+# ---------------------------------------------------------------- Kontragentlar
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    inn: Mapped[str] = mapped_column(String(20), default="")
+    address: Mapped[str] = mapped_column(String(200), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    debt: Mapped[int] = mapped_column(Integer, default=0)  # biz unga qarzmiz (+)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), index=True)
+    phone: Mapped[str] = mapped_column(String(40), default="", index=True)
+    address: Mapped[str] = mapped_column(String(200), default="")  # manzil / ferma
+    animals: Mapped[list] = mapped_column(JSON, default=list)
+    note: Mapped[str] = mapped_column(Text, default="")
+    discount_pct: Mapped[int] = mapped_column(Integer, default=0)
+    credit_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 — cheklanmagan
+    debt: Mapped[int] = mapped_column(Integer, default=0)  # u bizga qarz (+)
+    debt_since: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Employee(Base):
+    """Ish haqi oluvchi xodim (tizimga kirishi shart emas)."""
+
+    __tablename__ = "employees"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(160))
+    position: Mapped[str] = mapped_column(String(80), default="")
+    salary: Mapped[int] = mapped_column(Integer, default=0)  # oylik (gross)
+    pinfl: Mapped[str] = mapped_column(String(20), default="")
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    balance: Mapped[int] = mapped_column(Integer, default=0)  # hisoblangan, lekin to'lanmagan (+)
+    hired_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+# ---------------------------------------------------------------- Ombor
+
+
+class Purchase(Base):
+    """Kirim (prixod). kind: purchase — yetkazib beruvchidan, opening — boshlang'ich qoldiq."""
+
+    __tablename__ = "purchases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    kind: Mapped[str] = mapped_column(String(12), default="purchase")
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft|posted|cancelled
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True, index=True)
+    doc_number: Mapped[str] = mapped_column(String(60), default="")
+    doc_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    vat_total: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    supplier: Mapped[Supplier | None] = relationship(lazy="selectin")
+    lines: Mapped[list["PurchaseLine"]] = relationship(
+        back_populates="purchase", lazy="selectin", cascade="all, delete-orphan", order_by="PurchaseLine.id"
+    )
+
+
+class PurchaseLine(Base):
+    __tablename__ = "purchase_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    purchase_id: Mapped[int] = mapped_column(ForeignKey("purchases.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    unit_name: Mapped[str] = mapped_column(String(30))
+    factor: Mapped[int] = mapped_column(Integer, default=1)
+    qty: Mapped[int] = mapped_column(Integer)  # birlikda
+    cost: Mapped[int] = mapped_column(Integer)  # 1 birlik narxi (QQS bilan)
+    vat_rate: Mapped[int] = mapped_column(Integer, default=0)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    batch_no: Mapped[str] = mapped_column(String(60), default="")
+    expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sale_price: Mapped[int | None] = mapped_column(Integer, nullable=True)  # shu birlik uchun yangi sotuv narxi
+
+    purchase: Mapped[Purchase] = relationship(back_populates="lines")
+    product: Mapped[Product] = relationship(lazy="selectin")
+
+
+class Batch(Base):
+    __tablename__ = "batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    purchase_line_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_lines.id"), nullable=True)
+    supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    batch_no: Mapped[str] = mapped_column(String(60), default="")
+    expiry: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    qty_in: Mapped[int] = mapped_column(Integer)
+    qty_left: Mapped[int] = mapped_column(Integer)
+    unit_cost: Mapped[float] = mapped_column(Float)  # 1 asosiy birlik tannarxi (QQSsiz)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    product: Mapped[Product] = relationship(lazy="selectin")
+
+
+class StockMove(Base):
+    """Har bir tovar harakati: +kirim / -chiqim (asosiy birlikda)."""
+
+    __tablename__ = "stock_moves"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id"), index=True)
+    kind: Mapped[str] = mapped_column(
+        String(20), index=True
+    )  # purchase|opening|sale|return|writeoff|count|supplier_return|cancel
+    qty: Mapped[int] = mapped_column(Integer)
+    cost: Mapped[int] = mapped_column(Integer)  # harakat tannarxi (ishorasi qty bilan bir xil)
+    ref_type: Mapped[str] = mapped_column(String(20), default="")
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class Writeoff(Base):
+    """Hisobdan chiqarish yoki yetkazib beruvchiga qaytarish."""
+
+    __tablename__ = "writeoffs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    reason: Mapped[str] = mapped_column(String(20))  # expired|damaged|lost|internal|other|supplier_return
+    supplier_id: Mapped[int | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    total_cost: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    lines: Mapped[list["WriteoffLine"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    supplier: Mapped[Supplier | None] = relationship(lazy="selectin")
+
+
+class WriteoffLine(Base):
+    __tablename__ = "writeoff_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    writeoff_id: Mapped[int] = mapped_column(ForeignKey("writeoffs.id", ondelete="CASCADE"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    qty: Mapped[int] = mapped_column(Integer)  # asosiy birlikda
+    cost: Mapped[int] = mapped_column(Integer)
+    product: Mapped[Product] = relationship(lazy="selectin")
+    batch: Mapped[Batch] = relationship(lazy="selectin")
+
+
+class StockCount(Base):
+    """Inventarizatsiya."""
+
+    __tablename__ = "stock_counts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open|closed|cancelled
+    scope: Mapped[str] = mapped_column(String(120), default="Hammasi")
+    note: Mapped[str] = mapped_column(Text, default="")
+    shortage_cost: Mapped[int] = mapped_column(Integer, default=0)
+    surplus_cost: Mapped[int] = mapped_column(Integer, default=0)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lines: Mapped[list["StockCountLine"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="StockCountLine.id"
+    )
+
+
+class StockCountLine(Base):
+    __tablename__ = "stock_count_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    count_id: Mapped[int] = mapped_column(ForeignKey("stock_counts.id", ondelete="CASCADE"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    expected: Mapped[int] = mapped_column(Integer)
+    counted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    product: Mapped[Product] = relationship(lazy="selectin")
+    batch: Mapped[Batch] = relationship(lazy="selectin")
+
+
+# ---------------------------------------------------------------- Kassa va savdo
+
+
+class Shift(Base):
+    __tablename__ = "shifts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, unique=True)
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open|closed
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    closed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    opening_cash: Mapped[int] = mapped_column(Integer, default=0)
+    expected_cash: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    counted_cash: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    difference: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+    user: Mapped[User] = relationship(lazy="selectin", foreign_keys=[user_id])
+
+
+class Sale(Base):
+    __tablename__ = "sales"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="completed")  # completed|returned|partial_return|void
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey("customers.id"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    subtotal: Mapped[int] = mapped_column(Integer, default=0)  # chegirmagacha
+    discount: Mapped[int] = mapped_column(Integer, default=0)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    vat_total: Mapped[int] = mapped_column(Integer, default=0)
+    cost_total: Mapped[int] = mapped_column(Integer, default=0)
+    paid_cash: Mapped[int] = mapped_column(Integer, default=0)  # qaytim ayirilgan holda
+    paid_card: Mapped[int] = mapped_column(Integer, default=0)
+    paid_transfer: Mapped[int] = mapped_column(Integer, default=0)  # Click / Payme / o'tkazma
+    paid_credit: Mapped[int] = mapped_column(Integer, default=0)  # nasiya
+    received_cash: Mapped[int] = mapped_column(Integer, default=0)
+    change: Mapped[int] = mapped_column(Integer, default=0)
+    returned_total: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(Text, default="")
+    approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Fiskal
+    fiscal_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|done|error
+    fiscal_number: Mapped[str] = mapped_column(String(80), default="")
+    fiscal_sign: Mapped[str] = mapped_column(String(120), default="")
+    fiscal_qr: Mapped[str] = mapped_column(String(400), default="")
+    fiscal_error: Mapped[str] = mapped_column(String(400), default="")
+
+    user: Mapped[User | None] = relationship(lazy="selectin")
+    customer: Mapped[Customer | None] = relationship(lazy="selectin")
+    lines: Mapped[list["SaleLine"]] = relationship(
+        back_populates="sale", lazy="selectin", cascade="all, delete-orphan", order_by="SaleLine.id"
+    )
+
+
+class SaleLine(Base):
+    __tablename__ = "sale_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sale_id: Mapped[int] = mapped_column(ForeignKey("sales.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    unit_name: Mapped[str] = mapped_column(String(30))
+    factor: Mapped[int] = mapped_column(Integer, default=1)
+    qty: Mapped[int] = mapped_column(Integer)
+    price: Mapped[int] = mapped_column(Integer)
+    discount: Mapped[int] = mapped_column(Integer, default=0)  # qator + chekdan tushgan ulush
+    total: Mapped[int] = mapped_column(Integer)
+    vat_rate: Mapped[int] = mapped_column(Integer, default=0)
+    vat: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[int] = mapped_column(Integer, default=0)
+    ikpu_code: Mapped[str] = mapped_column(String(20), default="")
+    package_code: Mapped[str] = mapped_column(String(20), default="")
+    marking_codes: Mapped[list] = mapped_column(JSON, default=list)
+    returned_qty: Mapped[int] = mapped_column(Integer, default=0)
+
+    sale: Mapped[Sale] = relationship(back_populates="lines")
+    batches: Mapped[list["SaleLineBatch"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+
+class SaleLineBatch(Base):
+    __tablename__ = "sale_line_batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id", ondelete="CASCADE"), index=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id"))
+    qty: Mapped[int] = mapped_column(Integer)  # asosiy birlikda
+    returned: Mapped[int] = mapped_column(Integer, default=0)
+    unit_cost: Mapped[float] = mapped_column(Float)
+
+
+class MarkingCode(Base):
+    __tablename__ = "marking_codes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(200), unique=True)
+    product_id: Mapped[int] = mapped_column(Integer, index=True)
+    line_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(10), default="sold")  # sold|returned
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class SaleReturn(Base):
+    __tablename__ = "sale_returns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    sale_id: Mapped[int] = mapped_column(ForeignKey("sales.id"), index=True)
+    shift_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    vat_total: Mapped[int] = mapped_column(Integer, default=0)
+    cost_total: Mapped[int] = mapped_column(Integer, default=0)
+    method: Mapped[str] = mapped_column(String(12), default="cash")  # cash|card|transfer|credit
+    is_void: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    lines: Mapped[list["SaleReturnLine"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+    sale: Mapped[Sale] = relationship(lazy="selectin")
+
+
+class SaleReturnLine(Base):
+    __tablename__ = "sale_return_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("sale_returns.id", ondelete="CASCADE"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    unit_name: Mapped[str] = mapped_column(String(30))
+    qty: Mapped[int] = mapped_column(Integer)
+    total: Mapped[int] = mapped_column(Integer)
+    vat: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class HeldCart(Base):
+    """Kechiktirilgan chek: mijoz qaytib kelguncha saqlanadi."""
+
+    __tablename__ = "held_carts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(80), default="")
+    payload: Mapped[dict] = mapped_column(JSON)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+# ---------------------------------------------------------------- Pul harakati
+
+
+class ExpenseCategory(Base):
+    __tablename__ = "expense_categories"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    account: Mapped[str] = mapped_column(String(8), default="9430")  # 9410 sotish | 9420 ma'muriy | 9430 boshqa
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class CashMovement(Base):
+    """Kassa (naqd) va bank (karta/o'tkazma) bo'yicha har bir kirim/chiqim. amount: + kirim, - chiqim."""
+
+    __tablename__ = "cash_movements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    account: Mapped[str] = mapped_column(String(8), index=True)  # cash|bank
+    method: Mapped[str] = mapped_column(String(12))  # cash|card|transfer|bank
+    amount: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(24), index=True)
+    shift_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("expense_categories.id"), nullable=True)
+    customer_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    employee_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    tax_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ref_type: Mapped[str] = mapped_column(String(20), default="")
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # bir operatsiyaning ikki tomoni
+
+    category: Mapped[ExpenseCategory | None] = relationship(lazy="selectin")
+
+
+# ---------------------------------------------------------------- Ish haqi
+
+
+class PayrollRun(Base):
+    __tablename__ = "payroll_runs"
+    __table_args__ = (UniqueConstraint("period"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    status: Mapped[str] = mapped_column(String(10), default="draft")  # draft|posted
+    gross_total: Mapped[int] = mapped_column(Integer, default=0)
+    pit_total: Mapped[int] = mapped_column(Integer, default=0)
+    social_total: Mapped[int] = mapped_column(Integer, default=0)
+    net_total: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    lines: Mapped[list["PayrollLine"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="PayrollLine.id"
+    )
+
+
+class PayrollLine(Base):
+    __tablename__ = "payroll_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id", ondelete="CASCADE"), index=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    base: Mapped[int] = mapped_column(Integer, default=0)
+    bonus: Mapped[int] = mapped_column(Integer, default=0)
+    deduction: Mapped[int] = mapped_column(Integer, default=0)
+    gross: Mapped[int] = mapped_column(Integer, default=0)
+    pit: Mapped[int] = mapped_column(Integer, default=0)  # JShDS
+    social: Mapped[int] = mapped_column(Integer, default=0)  # ijtimoiy soliq (ish beruvchi)
+    net: Mapped[int] = mapped_column(Integer, default=0)
+    employee: Mapped[Employee] = relationship(lazy="selectin")
+
+
+# ---------------------------------------------------------------- Buxgalteriya
+
+
+class JournalEntry(Base):
+    __tablename__ = "journal_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    ref_type: Mapped[str] = mapped_column(String(20), index=True)
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    lines: Mapped[list["JournalLine"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+
+class JournalLine(Base):
+    __tablename__ = "journal_lines"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id", ondelete="CASCADE"), index=True)
+    account: Mapped[str] = mapped_column(String(8), index=True)
+    debit: Mapped[int] = mapped_column(Integer, default=0)
+    credit: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class TaxAccrual(Base):
+    """Davr bo'yicha hisoblangan soliq (aylanma, QQS, foyda, boshqa)."""
+
+    __tablename__ = "tax_accruals"
+    __table_args__ = (UniqueConstraint("tax_type", "period"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tax_type: Mapped[str] = mapped_column(String(16))  # turnover|vat|profit|property|land|other
+    period: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    base: Mapped[int] = mapped_column(Integer, default=0)
+    rate: Mapped[float] = mapped_column(Float, default=0)
+    amount: Mapped[int] = mapped_column(Integer, default=0)
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

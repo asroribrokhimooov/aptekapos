@@ -1,0 +1,27 @@
+# Maxfiy sozlamalar — hech qachon commit qilinmaydi
+.env
+.env.local
+**/.env
+**/.env.local
+!**/.env.example
+
+# Ma'lumotlar bazasi va zaxiralar
+*.db
+*.db-shm
+*.db-wal
+backend/backups/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+bot/state.json
+
+# Node
+node_modules/
+web/.next/
+*.tsbuildinfo
+
+*.log
+.DS_Store

@@ -1,0 +1,380 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { DatabaseBackup, Save } from "lucide-react";
+import { api, auth, download, type Settings, type User } from "@/lib/api";
+import { roleLabel, useSession } from "@/lib/session";
+import { Button, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Textarea, Toggle, useToast } from "@/components/ui";
+
+type Group = keyof Settings;
+
+export default function SettingsPage() {
+  const { me, settings, can, reload } = useSession();
+  const owner = can("settings-write");
+  return (
+    <>
+      <PageHeader title="Sozlamalar" description={owner ? "Apteka rekvizitlari, soliq rejimi, kassa, ombor, bildirishnomalar va fiskal apparat" : "Profilingiz, parol va PIN kod"} />
+      <div className="grid gap-6 xl:grid-cols-2">
+        <Profile />
+        {owner && settings && (
+          <>
+            <Pharmacy value={settings.pharmacy} onSaved={reload} />
+            <Tax value={settings.tax} onSaved={reload} />
+            <Pos value={settings.pos} onSaved={reload} />
+            <StockCustomers stock={settings.stock} customers={settings.customers} onSaved={reload} />
+            <Notify value={settings.notify} onSaved={reload} />
+            <Fiscal value={settings.fiscal} onSaved={reload} />
+            <Backup />
+          </>
+        )}
+      </div>
+      {!owner && me && <p className="mt-6 text-[13px] text-muted">Rolingiz: {roleLabel[me.role]}. Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
+    </>
+  );
+}
+
+function useGroup<T extends object>(group: Group, value: T, onSaved: () => void) {
+  const toast = useToast();
+  const [f, setF] = useState<T>(value);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setF(value), [value]); // eslint-disable-line react-hooks/set-state-in-effect
+  const dirty = JSON.stringify(f) !== JSON.stringify(value);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/api/settings/${group}`, f);
+      toast("Saqlandi");
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const set = <K extends keyof T>(k: K, v: T[K]) => setF((s) => ({ ...s, [k]: v }));
+  const footer = (
+    <div className="mt-5 flex items-center justify-end gap-3">
+      <ErrorNote message={error} />
+      <Button busy={busy} disabled={!dirty} onClick={save}>
+        <Save /> Saqlash
+      </Button>
+    </div>
+  );
+  return { f, set, footer };
+}
+
+const num = (v: string) => Number(v.replace(",", ".").replace(/[^\d.]/g, "")) || 0;
+
+function Profile() {
+  const { me, setMe } = useSession();
+  const toast = useToast();
+  const [name, setName] = useState(me?.fullName ?? "");
+  const [phone, setPhone] = useState(me?.phone ?? "");
+  const [pw, setPw] = useState({ current: "", next: "" });
+  const [pin, setPin] = useState({ password: "", pin: "" });
+  const [error, setError] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setError(null);
+    try {
+      await fn();
+      toast(ok);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <Card title="Profil">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="F.I.Sh.">
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Telefon">
+            <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </Field>
+        </div>
+        <div className="flex justify-end">
+          <Button variant="soft" onClick={() => run(async () => setMe(await api.patch<User>("/api/auth/me", { fullName: name, phone })), "Profil saqlandi")}>
+            Saqlash
+          </Button>
+        </div>
+        <p className="mt-2 text-[14px] font-medium">Parolni almashtirish</p>
+        <div className="grid grid-cols-2 gap-3">
+          <Input type="password" placeholder="Joriy parol" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
+          <Input type="password" placeholder="Yangi parol (6+)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
+        </div>
+        <div className="flex justify-end">
+          <Button
+            variant="soft"
+            disabled={!pw.current || pw.next.length < 6}
+            onClick={() =>
+              run(async () => {
+                const r = await api.post<{ accessToken: string }>("/api/auth/me/password", { currentPassword: pw.current, newPassword: pw.next });
+                auth.set(r.accessToken);
+                setPw({ current: "", next: "" });
+              }, "Parol almashtirildi")
+            }
+          >
+            Parolni almashtirish
+          </Button>
+        </div>
+        <p className="mt-2 text-[14px] font-medium">PIN kod {me?.hasPin ? "(oʻrnatilgan)" : "(yoʻq)"}</p>
+        <div className="grid grid-cols-2 gap-3">
+          <Input type="password" placeholder="Parolingiz" value={pin.password} onChange={(e) => setPin({ ...pin, password: e.target.value })} autoComplete="current-password" />
+          <Input inputMode="numeric" type="password" placeholder="Yangi PIN (4–8 raqam)" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, "").slice(0, 8) })} autoComplete="off" />
+        </div>
+        <div className="flex justify-end">
+          <Button
+            variant="soft"
+            disabled={!pin.password || pin.pin.length < 4}
+            onClick={() =>
+              run(async () => {
+                setMe(await api.post<User>("/api/auth/me/pin", pin));
+                setPin({ password: "", pin: "" });
+              }, "PIN oʻrnatildi")
+            }
+          >
+            PIN oʻrnatish
+          </Button>
+        </div>
+        <ErrorNote message={error} />
+      </div>
+    </Card>
+  );
+}
+
+function Pharmacy({ value, onSaved }: { value: Settings["pharmacy"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("pharmacy", value, onSaved);
+  return (
+    <Card title="Apteka rekvizitlari">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Nomi (chekda)">
+            <Input value={f.name} onChange={(e) => set("name", e.target.value)} />
+          </Field>
+          <Field label="Yuridik nomi">
+            <Input value={f.legalName} onChange={(e) => set("legalName", e.target.value)} placeholder="«…» MChJ / YaTT" />
+          </Field>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="STIR (INN)">
+            <Input inputMode="numeric" value={f.inn} onChange={(e) => set("inn", e.target.value.replace(/\D/g, "").slice(0, 14))} />
+          </Field>
+          <Field label="Telefon">
+            <Input value={f.phone} onChange={(e) => set("phone", e.target.value)} />
+          </Field>
+        </div>
+        <Field label="Manzil">
+          <Input value={f.address} onChange={(e) => set("address", e.target.value)} />
+        </Field>
+        <Field label="Chek pastidagi matn 1">
+          <Input value={f.receiptHeader} onChange={(e) => set("receiptHeader", e.target.value)} />
+        </Field>
+        <Field label="Chek pastidagi matn 2">
+          <Textarea rows={2} value={f.receiptFooter} onChange={(e) => set("receiptFooter", e.target.value)} />
+        </Field>
+      </div>
+      {footer}
+    </Card>
+  );
+}
+
+function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("tax", value, onSaved);
+  return (
+    <Card title="Soliq rejimi">
+      <Segmented
+        label="Rejim"
+        value={f.regime}
+        onChange={(v) => set("regime", v)}
+        options={[
+          { value: "turnover", label: "Aylanma soliq" },
+          { value: "vat", label: "QQS + foyda soligʻi" },
+        ]}
+      />
+      <p className="mt-3 text-[13px] text-muted">
+        {f.regime === "turnover"
+          ? "Kichik biznes: tushumdan foiz. QQS va foyda soligʻi toʻlanmaydi."
+          : "Umumbelgilangan tartib: sotuvdagi QQS − kirimdagi QQS byudjetga; foydadan foyda soligʻi."}
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3">
+        {f.regime === "turnover" ? (
+          <Field label="Aylanma soliq, %">
+            <Input inputMode="decimal" value={f.turnoverRate} onChange={(e) => set("turnoverRate", num(e.target.value))} />
+          </Field>
+        ) : (
+          <>
+            <Field label="QQS, %">
+              <Input inputMode="decimal" value={f.vatRate} onChange={(e) => set("vatRate", num(e.target.value))} />
+            </Field>
+            <Field label="Foyda soligʻi, %">
+              <Input inputMode="decimal" value={f.profitRate} onChange={(e) => set("profitRate", num(e.target.value))} />
+            </Field>
+          </>
+        )}
+        <Field label="JShDS, %">
+          <Input inputMode="decimal" value={f.pitRate} onChange={(e) => set("pitRate", num(e.target.value))} />
+        </Field>
+        <Field label="Ijtimoiy soliq, %">
+          <Input inputMode="decimal" value={f.socialRate} onChange={(e) => set("socialRate", num(e.target.value))} />
+        </Field>
+      </div>
+      <p className="mt-3 text-[12px] text-muted">Stavkalar qonunchilikka qarab oʻzgarishi mumkin — buxgalteringiz bilan tekshiring. Rejim oʻzgarsa, keyingi hisob-kitoblar yangi rejim boʻyicha boʻladi.</p>
+      {footer}
+    </Card>
+  );
+}
+
+function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("pos", value, onSaved);
+  return (
+    <Card title="Kassa">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Kassir chegirmasi limiti, %" hint="Undan oshsa — ega/menejer PIN kodi">
+            <Input inputMode="numeric" value={f.cashierMaxDiscountPct} onChange={(e) => set("cashierMaxDiscountPct", num(e.target.value))} />
+          </Field>
+          <Field label="Qaytarish muddati, kun" hint="Keyin faqat ega qaytara oladi">
+            <Input inputMode="numeric" value={f.returnDays} onChange={(e) => set("returnDays", num(e.target.value))} />
+          </Field>
+        </div>
+        <Field label="Chek kengligi">
+          <Segmented
+            label="Kenglik"
+            value={String(f.receiptWidth)}
+            onChange={(v) => set("receiptWidth", Number(v) as 58 | 80)}
+            options={[
+              { value: "58", label: "58 mm" },
+              { value: "80", label: "80 mm" },
+            ]}
+          />
+        </Field>
+        <Toggle checked={f.autoPrint} onChange={(v) => set("autoPrint", v)} label="Sotuvdan keyin chekni avtomatik chop etish" />
+        <Toggle checked={f.allowPriceEdit} onChange={(v) => set("allowPriceEdit", v)} label="Kassirga narxni oʻzgartirishga ruxsat" hint="Oʻchiq boʻlsa, faqat ega/menejer oʻzgartiradi; har oʻzgarish jurnalga yoziladi" />
+        <Toggle checked={f.markingRequired} onChange={(v) => set("markingRequired", v)} label="Markirovka kodini skanerlash majburiy" hint="Markirovkalangan tovarni kodsiz sotib boʻlmaydi" />
+      </div>
+      {footer}
+    </Card>
+  );
+}
+
+function StockCustomers({ stock, customers, onSaved }: { stock: Settings["stock"]; customers: Settings["customers"]; onSaved: () => void }) {
+  const s = useGroup("stock", stock, onSaved);
+  const c = useGroup("customers", customers, onSaved);
+  return (
+    <Card title="Ombor va nasiya">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        <Field label="Muddat ogohlantirishi, kun">
+          <Input inputMode="numeric" value={s.f.expiryWarnDays} onChange={(e) => s.set("expiryWarnDays", num(e.target.value))} />
+        </Field>
+        <Field label="Standart ustama, %" hint="Kirimda narx taklifi">
+          <Input inputMode="numeric" value={s.f.defaultMarkupPct} onChange={(e) => s.set("defaultMarkupPct", num(e.target.value))} />
+        </Field>
+        <Field label="Narxni yaxlitlash, soʻm">
+          <Input inputMode="numeric" value={s.f.priceRound} onChange={(e) => s.set("priceRound", num(e.target.value))} />
+        </Field>
+      </div>
+      {s.footer}
+      <div className="mt-2 grid grid-cols-2 gap-3 border-t border-line pt-5">
+        <Field label="Umumiy nasiya limiti" hint="0 — cheklanmagan">
+          <MoneyInput value={c.f.defaultCreditLimit} onValue={(v) => c.set("defaultCreditLimit", v)} />
+        </Field>
+        <Field label="Qarz muddati, kun" hint="Oʻtsa — «muddati oʻtgan»">
+          <Input inputMode="numeric" value={c.f.overdueDays} onChange={(e) => c.set("overdueDays", num(e.target.value))} />
+        </Field>
+      </div>
+      {c.footer}
+    </Card>
+  );
+}
+
+function Notify({ value, onSaved }: { value: Settings["notify"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("notify", value, onSaved);
+  return (
+    <Card title="Telegram bildirishnomalar">
+      <p className="mb-4 text-[13px] text-muted">Xabarlar «Xodimlar» boʻlimida Telegram ID kiritilgan va bildirishnoma yoqilgan ega/menejerlarga boradi.</p>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <Toggle checked={f.dailyReport} onChange={(v) => set("dailyReport", v)} label="Kunlik hisobot" />
+          <Input type="time" value={f.dailyReportTime} onChange={(e) => set("dailyReportTime", e.target.value)} className="h-10 w-32" disabled={!f.dailyReport} aria-label="Vaqt" />
+        </div>
+        <Toggle checked={f.onVoid} onChange={(v) => set("onVoid", v)} label="Chek bekor qilinganda" />
+        <Toggle checked={f.onShiftDiff} onChange={(v) => set("onShiftDiff", v)} label="Smena kamomad/ortiqcha bilan yopilganda" />
+        <Toggle checked={f.onLowStock} onChange={(v) => set("onLowStock", v)} label="Kam qolgan tovarlar (kunlik hisobot bilan)" />
+        <Field label="Katta qaytarish chegarasi, soʻm" hint="Shundan katta qaytarishda xabar">
+          <MoneyInput value={f.bigReturn} onValue={(v) => set("bigReturn", v)} />
+        </Field>
+      </div>
+      {footer}
+    </Card>
+  );
+}
+
+function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("fiscal", value, onSaved);
+  return (
+    <Card title="Fiskal apparat (onlayn-NKM)">
+      <Segmented
+        label="Rejim"
+        value={f.mode}
+        onChange={(v) => set("mode", v)}
+        options={[
+          { value: "manual", label: "Alohida apparat" },
+          { value: "api", label: "Integratsiya" },
+          { value: "off", label: "Oʻchiq" },
+        ]}
+      />
+      <p className="mt-3 text-[13px] text-muted">
+        {f.mode === "manual" && "Kassir sotuvni fiskal apparatda ham uradi va xohlasa chek raqamini tizimga kiritadi."}
+        {f.mode === "api" && "Sotuv avtomatik fiskal apparatga yuboriladi. Ulanish apparat modeli aniqlangandan soʻng sozlanadi."}
+        {f.mode === "off" && "Fiskal chek bilan bogʻlanmaydi (faqat sinov uchun)."}
+      </p>
+      <div className="mt-4 flex flex-col gap-3">
+        <Field label="Apparat modeli">
+          <Input value={f.deviceModel} onChange={(e) => set("deviceModel", e.target.value)} placeholder="Masalan: … (modelini kiriting)" />
+        </Field>
+        {f.mode === "api" && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="API manzili">
+              <Input value={f.apiUrl} onChange={(e) => set("apiUrl", e.target.value)} placeholder="http://192.168.1.50:8080" />
+            </Field>
+            <Field label="API kaliti">
+              <Input type="password" value={f.apiKey} onChange={(e) => set("apiKey", e.target.value)} autoComplete="off" />
+            </Field>
+          </div>
+        )}
+      </div>
+      {footer}
+    </Card>
+  );
+}
+
+function Backup() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card title="Zaxira nusxa">
+      <p className="text-[13px] text-muted">Butun bazaning (tovarlar, sotuvlar, buxgalteriya) toʻliq nusxasini yuklab oling. Har hafta flesh yoki bulutga saqlab qoʻyish tavsiya etiladi.</p>
+      <div className="mt-4 flex justify-end">
+        <Button
+          variant="soft"
+          busy={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await download("/api/settings/backup", undefined, "aptekapos.db");
+            } catch (e) {
+              toast((e as Error).message, "bad");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <DatabaseBackup /> Zaxira nusxani yuklab olish
+        </Button>
+      </div>
+    </Card>
+  );
+}

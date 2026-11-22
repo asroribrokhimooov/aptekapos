@@ -1,0 +1,120 @@
+"use client";
+
+import { createPortal } from "react-dom";
+import { useSyncExternalStore } from "react";
+import type { Sale, Settings, Shift } from "@/lib/api";
+import { formatDateTime, formatNumber, methodLabel } from "@/lib/utils";
+
+const subscribe = () => () => {};
+
+/** Chop etiladigan chek: faqat `print` paytida ko'rinadi (globals.css .print-area). */
+export function PrintArea({ children, width = 80 }: { children: React.ReactNode; width?: number }) {
+  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  if (!mounted) return null;
+  return createPortal(
+    <div className="print-area print-only" data-width={width}>
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+const Row = ({ left, right, bold }: { left: React.ReactNode; right: React.ReactNode; bold?: boolean }) => (
+  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontWeight: bold ? 700 : 400 }}>
+    <span>{left}</span>
+    <span style={{ whiteSpace: "nowrap" }}>{right}</span>
+  </div>
+);
+
+const Line = () => <div style={{ borderTop: "1px dashed #000", margin: "4px 0" }} />;
+
+export function SaleReceipt({ sale, settings }: { sale: Sale; settings: Settings | null }) {
+  const ph = settings?.pharmacy;
+  return (
+    <div>
+      <div style={{ textAlign: "center", fontWeight: 700, fontSize: "1.15em" }}>{ph?.name || "Veterinariya aptekasi"}</div>
+      {ph?.legalName && <div style={{ textAlign: "center" }}>{ph.legalName}</div>}
+      {ph?.address && <div style={{ textAlign: "center" }}>{ph.address}</div>}
+      {(ph?.phone || ph?.inn) && (
+        <div style={{ textAlign: "center" }}>
+          {ph?.phone} {ph?.inn ? `STIR: ${ph.inn}` : ""}
+        </div>
+      )}
+      <Line />
+      <Row left={`Chek № ${sale.number}`} right={formatDateTime(sale.createdAt)} />
+      {sale.cashier && <Row left="Kassir" right={sale.cashier} />}
+      {sale.customer && <Row left="Mijoz" right={sale.customer} />}
+      <Line />
+      {sale.lines.map((l) => (
+        <div key={l.id} style={{ marginBottom: 3 }}>
+          <div>{l.name}</div>
+          <Row left={`${l.qty} ${l.unitName} × ${formatNumber(l.price)}`} right={formatNumber(l.total)} />
+          {l.discount > 0 && <Row left="  chegirma" right={`-${formatNumber(l.discount)}`} />}
+          {l.vatRate > 0 && <Row left={`  QQS ${l.vatRate}%`} right={formatNumber(l.vat)} />}
+        </div>
+      ))}
+      <Line />
+      {sale.discount > 0 && <Row left="Chegirma" right={`-${formatNumber(sale.discount)}`} />}
+      <Row left="JAMI" right={`${formatNumber(sale.total)} so'm`} bold />
+      {sale.vatTotal > 0 && <Row left="shu jumladan QQS" right={formatNumber(sale.vatTotal)} />}
+      {sale.receivedCash > 0 && <Row left="Naqd berildi" right={formatNumber(sale.receivedCash)} />}
+      {sale.paidCard > 0 && <Row left="Karta" right={formatNumber(sale.paidCard)} />}
+      {sale.paidTransfer > 0 && <Row left="O'tkazma" right={formatNumber(sale.paidTransfer)} />}
+      {sale.paidCredit > 0 && <Row left="Nasiya" right={formatNumber(sale.paidCredit)} />}
+      {sale.change > 0 && <Row left="Qaytim" right={formatNumber(sale.change)} bold />}
+      {sale.paidCredit > 0 && sale.customerDebt !== null && <Row left="Umumiy qarzingiz" right={formatNumber(sale.customerDebt)} />}
+      {sale.fiscal.number && (
+        <>
+          <Line />
+          <Row left="Fiskal chek" right={sale.fiscal.number} />
+        </>
+      )}
+      <Line />
+      {ph?.receiptHeader && <div style={{ textAlign: "center" }}>{ph.receiptHeader}</div>}
+      {ph?.receiptFooter && <div style={{ textAlign: "center", marginTop: 2 }}>{ph.receiptFooter}</div>}
+      <div style={{ height: 12 }} />
+    </div>
+  );
+}
+
+export function ShiftReceipt({ shift, settings }: { shift: Shift; settings: Settings | null }) {
+  const r = shift.report;
+  return (
+    <div>
+      <div style={{ textAlign: "center", fontWeight: 700 }}>{settings?.pharmacy.name}</div>
+      <div style={{ textAlign: "center", fontWeight: 700 }}>{shift.status === "closed" ? "Z-HISOBOT" : "X-HISOBOT"}</div>
+      <Line />
+      <Row left={`Smena № ${shift.number}`} right={shift.cashier ?? ""} />
+      <Row left="Ochildi" right={formatDateTime(shift.openedAt)} />
+      {shift.closedAt && <Row left="Yopildi" right={formatDateTime(shift.closedAt)} />}
+      <Line />
+      {r && (
+        <>
+          <Row left={`Sotuv (${r.salesCount} chek)`} right={formatNumber(r.salesTotal)} />
+          <Row left="  naqd" right={formatNumber(r.cash)} />
+          <Row left="  karta" right={formatNumber(r.card)} />
+          <Row left="  o'tkazma" right={formatNumber(r.transfer)} />
+          <Row left="  nasiya" right={formatNumber(r.credit)} />
+          <Row left="Chegirmalar" right={formatNumber(r.discount)} />
+          <Row left="Qaytarishlar" right={formatNumber(r.returnsTotal)} />
+          <Row left="Sof savdo" right={formatNumber(r.net)} bold />
+          <Line />
+          <Row left="Boshlang'ich naqd" right={formatNumber(shift.openingCash)} />
+          {r.cashMoves.map((m) => (
+            <Row key={m.kind} left={m.label} right={formatNumber(m.amount)} />
+          ))}
+          <Row left="Kassada bo'lishi kerak" right={formatNumber(shift.expectedCash ?? r.expectedCash)} bold />
+          {shift.countedCash !== null && <Row left="Sanaldi" right={formatNumber(shift.countedCash)} />}
+          {shift.difference ? <Row left={shift.difference < 0 ? "Kamomad" : "Ortiqcha"} right={formatNumber(Math.abs(shift.difference))} bold /> : null}
+        </>
+      )}
+      <div style={{ height: 12 }} />
+    </div>
+  );
+}
+
+export const paymentSummary = (s: Sale) =>
+  (["paidCash", "paidCard", "paidTransfer", "paidCredit"] as const)
+    .filter((k) => s[k] > 0)
+    .map((k) => methodLabel[{ paidCash: "cash", paidCard: "card", paidTransfer: "transfer", paidCredit: "credit" }[k]])
+    .join(" + ") || "—";

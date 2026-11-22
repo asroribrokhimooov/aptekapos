@@ -1,0 +1,116 @@
+import os
+import tempfile
+from pathlib import Path
+
+_tmp = Path(tempfile.mkdtemp())
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{(_tmp / 'test.db').as_posix()}"
+os.environ["BOT_TOKEN"] = ""
+os.environ["SERVICE_TOKEN"] = "svc"
+os.environ["OWNER_TELEGRAM_ID"] = "111"
+os.environ["BACKUP_DIR"] = str(_tmp / "backups")
+os.environ["DEMO_DATA"] = "false"
+
+import pytest  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+
+from app import throttle  # noqa: E402
+from app.db import Base, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.seed import bootstrap  # noqa: E402
+
+
+@pytest.fixture
+async def client():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    throttle.reset()
+    await bootstrap()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@pytest.fixture
+async def owner(client):
+    res = await client.post("/api/auth/login", json={"username": "admin", "password": "apteka-admin"})
+    assert res.status_code == 200, res.text
+    return {"Authorization": f"Bearer {res.json()['accessToken']}"}
+
+
+async def make_user(client, owner, username: str, role: str, pin: str | None = None) -> dict:
+    res = await client.post(
+        "/api/staff",
+        json={"username": username, "password": "secret123", "role": role, "fullName": username.title(), "pin": pin},
+        headers=owner,
+    )
+    assert res.status_code == 201, res.text
+    res = await client.post("/api/auth/login", json={"username": username, "password": "secret123"})
+    return {"Authorization": f"Bearer {res.json()['accessToken']}"}
+
+
+async def make_product(
+    client,
+    h,
+    name="Ivermek 50 ml",
+    base="ml",
+    base_price=900,
+    pack="flakon",
+    factor=50,
+    pack_price=42000,
+    barcode="4780000000017",
+    **extra,
+) -> dict:
+    units = [{"name": base, "factor": 1, "price": base_price}]
+    if pack:
+        units.append({"name": pack, "factor": factor, "price": pack_price, "isDefault": True})
+    res = await client.post(
+        "/api/products",
+        json={
+            "name": name,
+            "baseUnit": base,
+            "units": units,
+            "barcodes": [{"code": barcode, "unit": pack or base}] if barcode else [],
+            "minStock": 100,
+            **extra,
+        },
+        headers=h,
+    )
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+async def receive(
+    client,
+    h,
+    product: dict,
+    qty: int,
+    cost: int,
+    *,
+    unit: str | None = None,
+    supplier_id=None,
+    expiry="2030-01-01",
+    paid_now=0,
+    vat_rate=0,
+) -> dict:
+    unit_obj = next(u for u in product["units"] if u["name"] == (unit or product["units"][-1]["name"]))
+    res = await client.post(
+        "/api/purchases",
+        json={
+            "supplierId": supplier_id,
+            "lines": [
+                {
+                    "productId": product["id"],
+                    "unitId": unit_obj["id"],
+                    "qty": qty,
+                    "cost": cost,
+                    "expiry": expiry,
+                    "batchNo": "B1",
+                    "vatRate": vat_rate,
+                }
+            ],
+        },
+        headers=h,
+    )
+    assert res.status_code == 201, res.text
+    res = await client.post(f"/api/purchases/{res.json()['id']}/post", json={"paidNow": paid_now}, headers=h)
+    assert res.status_code == 200, res.text
+    return res.json()

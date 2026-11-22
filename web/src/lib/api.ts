@@ -1,0 +1,306 @@
+"use client";
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+
+const TOKEN_KEY = "aptekapos-token";
+
+export const auth = {
+  get(): string | null {
+    try {
+      return localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(token: string) {
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch {}
+  },
+  clear() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch {}
+  },
+};
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+type Params = Record<string, string | number | boolean | null | undefined>;
+
+export function qs(params?: Params) {
+  if (!params) return "";
+  const s = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") s.set(k, String(v));
+  const str = s.toString();
+  return str ? `?${str}` : "";
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = auth.get();
+  const isForm = init.body instanceof FormData;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(isForm ? {} : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError("Server bilan aloqa yoʻq. Backend ishga tushganini tekshiring", 0);
+  }
+  if (res.status === 401 && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/pin")) {
+    auth.clear();
+    // Sessiya tugadi: React tashqarisida, shuning uchun to'liq qayta yuklash
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) window.location.assign("/login");
+  }
+  if (!res.ok) {
+    let message = `Xatolik (${res.status})`;
+    try {
+      const body = await res.json();
+      if (typeof body.detail === "string") message = body.detail;
+      else if (Array.isArray(body.detail)) message = body.detail.map((d: { loc?: string[]; msg: string }) => `${d.loc?.slice(-1)[0] ?? ""}: ${d.msg}`).join("; ");
+    } catch {}
+    throw new ApiError(message, res.status);
+  }
+  return res.status === 204 ? (undefined as T) : res.json();
+}
+
+export const api = {
+  get: <T>(path: string, params?: Params) => request<T>(path + qs(params)),
+  post: <T>(path: string, body?: unknown) => request<T>(path, { method: "POST", body: body instanceof FormData ? body : JSON.stringify(body ?? {}) }),
+  put: <T>(path: string, body?: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(body ?? {}) }),
+  patch: <T>(path: string, body?: unknown) => request<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) }),
+  del: <T = void>(path: string) => request<T>(path, { method: "DELETE" }),
+};
+
+/** Fayl (Excel, zaxira) — token bilan yuklab olinadi. */
+export async function download(path: string, params?: Params, fallbackName = "fayl.xlsx") {
+  const token = auth.get();
+  const res = await fetch(`${API_URL}${path}${qs(params)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    let message = "Faylni yuklab boʻlmadi";
+    try {
+      const body = await res.json();
+      if (typeof body.detail === "string") message = body.detail;
+    } catch {}
+    throw new Error(message);
+  }
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const match = /filename\*=UTF-8''([^;]+)/.exec(cd) ?? /filename="?([^";]+)"?/.exec(cd);
+  const name = match ? decodeURIComponent(match[1]) : fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// ---------------------------------------------------------------- Turlar
+
+export type Role = "owner" | "manager" | "accountant" | "storekeeper" | "cashier";
+
+export type User = {
+  id: number;
+  username: string;
+  fullName: string;
+  role: Role;
+  roleLabel: string;
+  phone: string;
+  telegramId: number | null;
+  notify: boolean;
+  hasPin: boolean;
+  isActive: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+};
+
+export type Unit = { id: number; name: string; factor: number; price: number; isDefault: boolean };
+
+export type Stock = { total: number; sellable: number; expired: number; value: number; nearestExpiry: string | null };
+
+export type Product = {
+  id: number;
+  name: string;
+  code: string | null;
+  categoryId: number | null;
+  category: string | null;
+  manufacturer: string;
+  activeSubstance: string;
+  animals: string[];
+  baseUnit: string;
+  ikpuCode: string;
+  packageCode: string;
+  vatRate: number;
+  marked: boolean;
+  prescription: boolean;
+  storage: string;
+  minStock: number;
+  note: string;
+  isActive: boolean;
+  units: Unit[];
+  barcodes: { id: number; code: string; unit: string | null }[];
+  stock: Stock;
+  lowStock: boolean;
+  lastCost: number | null;
+  updatedAt: string;
+};
+
+export type Category = { id: number; name: string; position: number; productsCount: number };
+
+export type Batch = {
+  id: number;
+  productId: number;
+  product: string;
+  baseUnit: string;
+  batchNo: string;
+  expiry: string | null;
+  daysLeft: number | null;
+  expired: boolean;
+  qtyIn: number;
+  qtyLeft: number;
+  unitCost: number;
+  value: number;
+  supplier: string | null;
+  receivedAt: string;
+};
+
+export type SaleLine = {
+  id: number;
+  productId: number;
+  name: string;
+  unitName: string;
+  factor: number;
+  qty: number;
+  price: number;
+  discount: number;
+  total: number;
+  vatRate: number;
+  vat: number;
+  cost: number;
+  ikpuCode: string;
+  markingCodes: string[];
+  returnedQty: number;
+};
+
+export type SaleReturn = {
+  id: number;
+  number: string;
+  saleId: number;
+  saleNumber: string | null;
+  createdAt: string;
+  total: number;
+  method: string;
+  isVoid: boolean;
+  reason: string;
+  lines: { name: string; unitName: string; qty: number; total: number }[];
+};
+
+export type Sale = {
+  id: number;
+  number: string;
+  status: "completed" | "returned" | "partial_return" | "void";
+  createdAt: string;
+  shiftId: number | null;
+  cashier: string | null;
+  customerId: number | null;
+  customer: string | null;
+  customerPhone: string | null;
+  customerDebt: number | null;
+  subtotal: number;
+  discount: number;
+  total: number;
+  vatTotal: number;
+  costTotal: number;
+  profit: number;
+  paidCash: number;
+  receivedCash: number;
+  change: number;
+  paidCard: number;
+  paidTransfer: number;
+  paidCredit: number;
+  returnedTotal: number;
+  note: string;
+  approvedBy: string | null;
+  fiscal: { status: "none" | "pending" | "done" | "error"; number: string; sign: string; qr: string; error: string };
+  lines: SaleLine[];
+  linesCount?: number;
+  returns?: SaleReturn[];
+};
+
+export type Customer = {
+  id: number;
+  name: string;
+  phone: string;
+  address: string;
+  animals: string[];
+  note: string;
+  discountPct: number;
+  creditLimit: number;
+  debt: number;
+  debtSince: string | null;
+  debtDays: number | null;
+  overdue: boolean;
+  isActive: boolean;
+  createdAt: string;
+};
+
+export type Supplier = { id: number; name: string; phone: string; inn: string; address: string; note: string; debt: number; isActive: boolean; createdAt: string };
+
+export type ShiftReport = {
+  salesCount: number;
+  salesTotal: number;
+  cash: number;
+  card: number;
+  transfer: number;
+  credit: number;
+  discount: number;
+  cost: number;
+  vat: number;
+  returns: Record<string, { count: number; total: number }>;
+  returnsTotal: number;
+  net: number;
+  grossProfit: number;
+  cashMoves: { kind: string; label: string; amount: number }[];
+  expectedCash: number;
+};
+
+export type Shift = {
+  id: number;
+  number: number;
+  status: "open" | "closed";
+  cashier: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  openingCash: number;
+  expectedCash: number | null;
+  countedCash: number | null;
+  difference: number | null;
+  note: string;
+  report?: ShiftReport;
+  salesNet?: number;
+};
+
+export type Settings = {
+  pharmacy: { name: string; legalName: string; inn: string; address: string; phone: string; receiptHeader: string; receiptFooter: string };
+  tax: { regime: "turnover" | "vat"; turnoverRate: number; vatRate: number; profitRate: number; pitRate: number; socialRate: number };
+  pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; returnDays: number };
+  stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
+  customers: { defaultCreditLimit: number; overdueDays: number };
+  notify: { dailyReport: boolean; dailyReportTime: string; bigReturn: number; onVoid: boolean; onShiftDiff: boolean; onLowStock: boolean };
+  fiscal: { mode: "off" | "manual" | "api"; deviceModel: string; apiUrl: string; apiKey: string };
+};
+
+export type Paged<T> = { total: number; items: T[] };
