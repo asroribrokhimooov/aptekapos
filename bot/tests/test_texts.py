@@ -1,95 +1,110 @@
-from datetime import datetime
+from datetime import date, datetime
 
-from aptekabot import texts
-from aptekabot.main import due
+import pytest
 
-DAY = {
-    "count": 12, "revenue": 1_250_000, "returns": 50_000, "returnsCount": 1, "net": 1_200_000, "grossProfit": 310_000,
-    "cash": 700_000, "card": 300_000, "transfer": 150_000, "credit": 100_000, "discount": 5_000, "expenses": 40_000,
-    "debtPaid": 20_000, "avgCheck": 104_167,
-}  # fmt: skip
+from aptekabot import keyboards as kb
+from aptekabot import periods, texts
+
+T = date(2026, 11, 24)
 
 
-def test_day_report():
-    text = texts.day_report(
-        {
-            "date": "2026-11-22",
-            "day": DAY,
-            "month": DAY,
-            "top": [{"name": "Ivermek <1%>", "qty": 3, "unit": "flakon", "revenue": 126000}],
-            "balances": {"cash": 1, "bank": 2},
-        }
-    )
-    assert "22-noyabr" in text
-    assert "1 200 000 so'm" in text
-    assert "&lt;1%&gt;" in text  # HTML xavfsiz
+def test_resolve_periods():
+    r = periods.resolve
+    assert r("bugun", T) == (T, T)
+    assert r("kecha", T) == (date(2026, 11, 23), date(2026, 11, 23))
+    assert r("7", T) == (date(2026, 11, 18), T)
+    assert r("30", T) == (date(2026, 10, 26), T)
+    assert r("3oy", T) == (date(2026, 8, 25), T)
+    assert r("12oy", T) == (date(2025, 11, 25), T)
+    assert r("o202611", T) == (date(2026, 11, 1), T)
+    assert r("o202602", T) == (date(2026, 2, 1), date(2026, 2, 28))
+    assert r("q20264", T) == (date(2026, 10, 1), T)
+    assert r("q20261", T) == (date(2026, 1, 1), date(2026, 3, 31))
+    assert r("y2026", T) == (date(2026, 1, 1), T)
+    assert r("y2025", T) == (date(2025, 1, 1), date(2025, 12, 31))
+    assert r("20261101-20261115", T) == (date(2026, 11, 1), date(2026, 11, 15))
+    for bad in ("", "x", "o202613", "q20265", "20261115-20261101", "20261301-20261301", "y0000"):
+        assert r(bad, T) is None, bad
+    assert periods.last_months(date(2026, 5, 31), 3) == (date(2026, 3, 1), date(2026, 5, 31))
 
 
-def test_lists():
-    assert "yo'q" in texts.expiry_text({"expiring": []})
-    t = texts.expiry_text({"expiring": [{"product": "A", "qty": 5, "baseUnit": "ml", "daysLeft": -2}]})
-    assert "❌" in t and "o'tgan" in t
-    assert "Hamma" in texts.low_text({"lowStock": []})
-    assert "Fermer" in texts.debts_text(
-        {"total": 10, "items": [{"name": "Fermer", "phone": "", "debt": 10, "days": 3}]}
-    )
-    assert "topilmadi" in texts.stock_text("x", [])
+def test_options_resolve():
+    for t in (T, date(2026, 1, 1), date(2028, 2, 29), date(2026, 12, 31)):
+        for options in (periods.month_options, periods.quarter_options, periods.year_options):
+            for name, key in options(t):
+                d1, d2 = periods.resolve(key, t)
+                assert d1 <= d2 <= t, name
 
 
-def test_due():
-    now = datetime(2026, 11, 22, 21, 5)
-    assert due(now, "21:00", None)
-    assert not due(now, "21:00", "2026-11-22")
-    assert not due(now, "22:00", None)
+@pytest.mark.parametrize(
+    ("text", "d1", "d2"),
+    [
+        ("01.11.2026 - 15.11.2026", (2026, 11, 1), (2026, 11, 15)),
+        ("01.11.2026-15.11.2026", (2026, 11, 1), (2026, 11, 15)),
+        ("2026-11-01 2026-11-15", (2026, 11, 1), (2026, 11, 15)),
+        ("1.11 — 15.11", (2026, 11, 1), (2026, 11, 15)),
+        ("1.11-15.11", (2026, 11, 1), (2026, 11, 15)),
+        ("1/11/26 dan 15/11/26 gacha", (2026, 11, 1), (2026, 11, 15)),
+        ("05.11.2026", (2026, 11, 5), (2026, 11, 5)),
+        ("5.12", (2025, 12, 5), (2025, 12, 5)),
+        ("15.11.2026 - 01.11.2026", (2026, 11, 1), (2026, 11, 15)),
+        ("20.12.2025 - 10.01", (2025, 12, 20), (2026, 1, 10)),
+        ("25.12 - 10.01", (2025, 12, 25), (2026, 1, 10)),
+        ("1.11 - 15.11.2025", (2025, 11, 1), (2025, 11, 15)),
+        ("20.11 - 30.11", (2026, 11, 20), (2026, 11, 24)),  # kelajak qismi bugungacha kesiladi
+        ("01.01.2026 - 31.12.2026", (2026, 1, 1), (2026, 11, 24)),
+    ],
+)
+def test_parse_range(text, d1, d2):
+    assert periods.parse_range(text, T) == (date(*d1), date(*d2))
 
 
-def test_due_window():
-    assert not due(datetime(2026, 11, 23, 9, 0), "21:00", None)  # hali erta
-    assert not due(datetime(2026, 11, 22, 23, 59), "09:00", None)  # kechikish oralig'i o'tgan
-    assert due(datetime(2026, 11, 22, 11, 30), "09:00", "2026-11-21")
+@pytest.mark.parametrize(
+    "text",
+    ["", "salom", "31.02.2026", "99.99", "01.11.20265", "01.12.2026 - 05.12.2026", "1.1 2.1 3.1", "01.01.1999",
+     "01.01.2005 - 01.11.2026", "01.11.2026 5 kun", "0.0.0"],
+)  # fmt: skip
+def test_parse_range_errors(text):
+    with pytest.raises(ValueError):
+        periods.parse_range(text, T)
 
 
-SHIFT = {
-    "id": 3, "number": 3, "status": "closed", "cashier": "Kassir", "openedAt": "2026-11-22T09:00:00",
-    "closedAt": "2026-11-22T21:00:00", "countedCash": 90_000, "difference": -10_000, "salesNet": 100_000,
-    "report": {
-        "net": 100_000, "salesCount": 4, "cash": 100_000, "card": 0, "transfer": 0, "credit": 0, "returnsTotal": 0,
-        "grossProfit": 30_000, "expectedCash": 100_000,
-        "products": [
-            {"name": "Ivermek", "unit": "flakon", "netQty": 2, "returnedQty": 1, "net": 84_000},
-            {"name": "Shprits", "unit": "dona", "netQty": 0, "returnedQty": 0, "net": 0},
-        ],
-    },
-}  # fmt: skip
+def _buttons(markup):
+    return [b for row in markup.inline_keyboard for b in row]
 
 
-def test_shift_detail():
-    t = texts.shift_detail(SHIFT)
-    assert "Smena #3" in t and "Kamomad" in t and "10 000 so'm" in t
-    assert "Ivermek — 2 flakon (qaytdi 1)" in t
-    assert "Shprits" not in t
-    assert texts.shift_button({**SHIFT, "openedAt": "2026-11-22T09:00:00"}).startswith("🔒 #3 · 22.11")
+def test_callback_data_fits_telegram():
+    for s in kb.SECTIONS:
+        marks = [kb.menu(), kb.period_menu(s), kb.report(s, T, T), kb.same_period(T, T), kb.scheduled(T, T)]
+        marks += [kb.group_menu(s, g, T) for g in kb.GROUPS]
+        marks += [kb.calendar_kb(s, T.replace(day=1), x, T) for x in (None, T)]
+        marks.append(kb.calendar_kb(s, date(2000, 1, 1), None, T))
+        for m in marks:
+            assert all(len(row) <= 8 for row in m.inline_keyboard)
+            for b in _buttons(m):
+                assert b.text and 1 <= len(b.callback_data.encode()) <= 64
 
 
-def test_period_and_analytics_texts():
-    prev = {**DAY, "net": 1_000_000, "grossProfit": 300_000}
-    t = texts.period_report(
-        {"from": "2026-11-16", "to": "2026-11-22", "summary": DAY, "previous": prev, "top": [], "balances": {}}, "Hafta"
-    )
-    assert "🔺+20%" in t and "16-noyabr" in t
-    a = {
-        "from": "2026-10-24", "to": "2026-11-22",
-        "summary": {"days": 30, "growing": 1, "falling": 1, "notSelling": 0},
-        "topQty": [{"product": "A", "unit": "dona", "unitQty": 5, "revenue": 10, "growth": None, "trend": "new"}],
-        "topProfit": [], "growing": [{"product": "A", "unit": "dona", "unitQty": 5, "prevUnitQty": 0, "growth": None}],
-        "falling": [{"product": "B", "unit": "dona", "unitQty": 1, "prevUnitQty": 4, "growth": -75.0}],
-        "reorder": [{"product": "C", "unit": "quti", "stockUnit": 1, "daysLeft": 2, "reorder": 6}],
-    }  # fmt: skip
-    assert "🆕" in texts.top_text(a)
-    d = texts.demand_text(a)
-    assert "yangi" in d and "-75%" in d
-    assert "6 quti" in texts.reorder_text(a)
-    assert "Hamma dori" in texts.reorder_text({"reorder": []})
+def test_calendar_has_no_future_days():
+    days = [
+        b.callback_data
+        for b in _buttons(kb.calendar_kb("all", date(2026, 11, 1), None, T))
+        if b.callback_data[0] == "d"
+    ]
+    assert days[0].endswith("20261101") and days[-1].endswith("20261124") and len(days) == 24
+
+
+def test_texts():
+    assert "&lt;A&gt;" in texts.welcome("<A>") and "so'm" in texts.money(1)
+    assert "01.11.2026" in texts.choose_dates("X", date(2026, 11, 1))
+    assert texts.stamped("a", datetime(2026, 11, 24, 9, 5)).endswith("24.11.2026 09:05 holatiga</i>")
+    assert texts.stamped("a" * 4090, datetime(2026, 11, 24)) == "a" * 4090
     assert "✅" in texts.integrity_text({"ok": True})
-    assert "farq" in texts.integrity_text({"ok": False, "items": [{"label": "Kassa", "ok": False, "diff": 5}]})
+    assert "farq 5 so'm" in texts.integrity_text({"ok": False, "items": [{"label": "Kassa", "ok": False, "diff": 5}]})
     assert len(texts.cut("x\n" * 5000)) <= texts.LIMIT + 2
+    day = {"date": "2026-11-23", "day": {"net": 5, "count": 1, "grossProfit": 2}}
+    assert "Hammasi joyida" in texts.morning_text(day, {}, {"ok": True})
+    assert "ERA'da urilmagan cheklar: 3" in texts.morning_text(
+        day, {"fiscalPending": 2, "fiscalReturnsPending": 1}, None
+    )
+    assert "Hamma" in texts.low_text({"lowStock": []})

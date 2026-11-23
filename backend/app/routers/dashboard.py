@@ -78,7 +78,8 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
     }
 
 
-async def alerts(session) -> dict:
+async def alerts(session, *, full: bool = False) -> dict:
+    """Ogohlantirishlar. ``full`` — ro'yxatlar qisqartirilmaydi (hisobot fayllari uchun)."""
     cfg = await store.get(session, "stock")
     warn = today() + timedelta(days=int(cfg["expiryWarnDays"]))
     expiring = list(
@@ -86,7 +87,7 @@ async def alerts(session) -> dict:
             select(Batch)
             .where(Batch.qty_left > 0, Batch.expiry.is_not(None), Batch.expiry <= warn)
             .order_by(Batch.expiry)
-            .limit(50)
+            .limit(None if full else 50)
         )
     )
     products = list(await session.scalars(select(Product).where(Product.is_active.is_(True), Product.min_stock > 0)))
@@ -108,7 +109,7 @@ async def alerts(session) -> dict:
             select(Customer)
             .where(Customer.debt > 0, Customer.debt_since <= today() - timedelta(days=int(ccfg["overdueDays"])))
             .order_by(Customer.debt.desc())
-            .limit(20)
+            .limit(None if full else 20)
         )
     )
     fiscal_pending = int(
@@ -137,7 +138,7 @@ async def alerts(session) -> dict:
             }
             for b in expiring
         ],
-        "lowStock": sorted(low, key=lambda x: x["have"] - x["min"])[:30],
+        "lowStock": sorted(low, key=lambda x: x["have"] - x["min"])[: None if full else 30],
         "overdueDebts": [
             {"id": c.id, "name": c.name, "phone": c.phone, "debt": c.debt, "days": (today() - c.debt_since).days}
             for c in overdue
@@ -238,6 +239,14 @@ async def whois(telegram_id: int, session: Session):
     if not user or user.role not in ("owner", "manager", "accountant"):
         raise HTTPException(404, "Ruxsat yo'q")
     return {"role": user.role, "name": user.full_name or user.username}
+
+
+@service.get("/recipients")
+async def service_recipients():
+    """Rejali hisobotlar kimga boradi: ega va bildirishnomasi yoqilgan mas'ul xodimlar."""
+    from app import notify
+
+    return {"ids": await notify.recipients()}
 
 
 @service.get("/summary")

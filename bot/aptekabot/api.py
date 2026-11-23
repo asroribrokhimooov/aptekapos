@@ -1,8 +1,12 @@
 """Backend bilan aloqa (xizmat tokeni orqali)."""
 
+from datetime import date
+
 import httpx
 
 from aptekabot.config import get_settings
+
+REPORT_TIMEOUT = 180  # yillik PDF uzoqroq tayyorlanishi mumkin
 
 
 class ApiError(Exception):
@@ -16,54 +20,61 @@ class Api:
             base_url=s.api_url.rstrip("/"), timeout=30, headers={"X-Service-Token": s.service_token}
         )
 
-    async def _raw(self, path: str, **params) -> httpx.Response:
+    async def _get(self, path: str, *, timeout: float = 30, **params) -> httpx.Response:
         try:
-            res = await self.client.get(path, params={k: v for k, v in params.items() if v is not None})
+            res = await self.client.get(
+                path, params={k: v for k, v in params.items() if v is not None}, timeout=timeout
+            )
+        except httpx.TimeoutException as e:
+            raise ApiError("Server javob bermadi (juda uzoq kutildi). Qisqaroq davr tanlab ko'ring") from e
         except httpx.HTTPError as e:
-            raise ApiError("Server bilan aloqa yo'q") from e
+            raise ApiError("Server bilan aloqa yo'q. Aptekadagi kompyuter yoqilganini tekshiring") from e
+        if res.status_code == 422:
+            detail = res.json().get("detail")
+            raise ApiError(detail if isinstance(detail, str) else "So'rov noto'g'ri")
+        if res.status_code == 401:
+            raise ApiError("SERVICE_TOKEN mos emas (bot/.env va backend/.env bir xil bo'lsin)")
         if res.status_code >= 400 and res.status_code != 404:
             raise ApiError(f"Server xatosi ({res.status_code})")
         return res
 
-    async def _get(self, path: str, **params):
-        res = await self._raw(path, **params)
+    async def _json(self, path: str, **params):
+        res = await self._get(path, **params)
         return None if res.status_code == 404 else res.json()
 
     async def whois(self, telegram_id: int) -> dict | None:
-        return await self._get(f"/service/whois/{telegram_id}")
+        return await self._json(f"/service/whois/{telegram_id}")
+
+    async def recipients(self) -> list[int]:
+        return ((await self._json("/service/recipients")) or {}).get("ids") or []
 
     async def summary(self, day: str | None = None) -> dict:
-        return await self._get("/service/summary", day=day)
-
-    async def period(self, date_from: str, date_to: str) -> dict:
-        return await self._get("/service/period", **{"from": date_from, "to": date_to})
+        return await self._json("/service/summary", day=day)
 
     async def alerts(self) -> dict:
-        return await self._get("/service/alerts")
-
-    async def stock(self, q: str) -> list[dict]:
-        return await self._get("/service/stock", q=q) or []
-
-    async def debts(self) -> dict:
-        return await self._get("/service/debts")
-
-    async def shifts(self, limit: int = 8) -> list[dict]:
-        return await self._get("/service/shifts", limit=limit) or []
-
-    async def shift(self, sid: int) -> dict | None:
-        return await self._get(f"/service/shifts/{sid}")
-
-    async def analytics(self, days: int = 30) -> dict:
-        return await self._get("/service/analytics", days=days)
+        return await self._json("/service/alerts")
 
     async def integrity(self) -> dict:
-        return await self._get("/service/integrity")
+        return await self._json("/service/integrity")
 
-    async def xlsx(self, kind: str, date_from: str | None = None, date_to: str | None = None) -> bytes:
-        res = await self._raw("/service/xlsx", kind=kind, **{"from": date_from, "to": date_to})
-        if res.status_code != 200:
+    async def report(self, section: str, d1: date, d2: date) -> dict:
+        """Hisobot matni: {"title", "icon", "period", "text"}."""
+        res = await self._report(section, d1, d2, "text")
+        return res.json()
+
+    async def report_file(self, section: str, d1: date, d2: date, fmt: str) -> bytes:
+        """Xuddi shu hisobot fayl ko'rinishida (fmt: pdf | xlsx)."""
+        res = await self._report(section, d1, d2, fmt)
+        if not res.content.startswith(b"%PDF-" if fmt == "pdf" else b"PK"):
             raise ApiError("Fayl tayyorlanmadi")
         return res.content
+
+    async def _report(self, section: str, d1: date, d2: date, fmt: str) -> httpx.Response:
+        params = {"section": section, "from": d1.isoformat(), "to": d2.isoformat(), "format": fmt}
+        res = await self._get("/service/report", timeout=REPORT_TIMEOUT, **params)
+        if res.status_code != 200:
+            raise ApiError("Server eskirgan — AptekaPOS'ni yangilang")
+        return res
 
     async def close(self) -> None:
         await self.client.aclose()

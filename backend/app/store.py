@@ -47,12 +47,12 @@ DEFAULTS: dict[str, dict] = {
         "dailyReportTime": "21:00",
         "morningReport": True,  # ertalab: kechagi natija, muddat, kam qolgan, qarzlar
         "morningReportTime": "09:00",
-        "weeklyReport": True,  # haftalik: o'tgan 7 kun, top tovarlar, talab
+        "weeklyReport": True,  # haftalik: o'tgan 7 kun
         "weeklyReportDay": 0,  # 0 — dushanba
         "weeklyReportTime": "09:00",
         "monthlyReport": True,  # oy boshida: o'tgan oy natijasi
         "monthlyReportTime": "09:00",
-        "attachExcel": True,  # kunlik hisobotga Excel fayl
+        "attachExcel": True,  # kunlik hisobotga PDF va Excel fayl
         "onShiftOpen": True,
         "onShiftClose": True,
         "bigReturn": 200_000,

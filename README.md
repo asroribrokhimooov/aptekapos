@@ -5,7 +5,7 @@ Bitta veterinariya aptekasi uchun to'liq kassa va boshqaruv tizimi: sotuv (POS),
 ```
 backend/   FastAPI + SQLAlchemy (SQLite yoki Postgres) — barcha hisob-kitob shu yerda
 web/       Next.js 16 panel: kassa ekrani va boshqaruv bo'limlari
-bot/       Telegram bot (aiogram 3): kunlik hisobot, muddat, kam qolgan, qarzlar
+bot/       Telegram hisobot yordamchisi (aiogram 3): tugmalar orqali matn / PDF / Excel
 docs/      dizayn qoidalari
 ```
 
@@ -45,12 +45,18 @@ Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD` (standart `admi
 
 Bot o'zi yuboradi (vaqtlari: Sozlamalar → Telegram bot va hisobotlar):
 - **ertalab** — kechagi natija, muddati 30 kundan kam dorilar, kam qolganlar, muddati o'tgan nasiya, hisobda farq bo'lsa ogohlantirish;
-- **kechqurun** — kunlik hisobot va bugungi savdo Excel fayli;
-- **haftalik** (tanlangan kuni) — oxirgi 7 kun, oldingi hafta bilan solishtirish, talab va buyurtma ro'yxati;
-- **oylik** (1-sanada) — o'tgan oy yakuni va kunlar bo'yicha Excel;
+- **har kuni kechqurun** — kunlik hisobot (kassa, buxgalteriya, soliqlar, ombor, qarzlar): matn + PDF + Excel. O'sha paytda kompyuter yoki internet o'chiq bo'lsa, yonganda yetkaziladi (oxirgi 3 kungacha);
+- **haftalik** (tanlangan kuni) — oxirgi 7 kun, oldingi hafta bilan solishtirish, PDF va Excel;
+- **oylik** (1-sanada) — o'tgan oy yakuni, PDF va Excel;
 - **darhol** — smena ochilganda/yopilganda (sotilgan tovarlar bilan), kamomad, chek bekor qilinishi, katta qaytarish.
 
-Buyruqlar: `/bugun /kecha /hafta /oy /smena /smenalar /kassa /top /talab /buyurtma /muddat /kam /qarzlar /excel /qoldiq nomi`. Dori nomini oddiy yozsangiz ham qoldig'ini aytadi.
+Bot faqat hisobot beradi va hammasi **inline tugmalar** orqali (buyruq yozish shart emas — istalgan xabarga menyu ochiladi):
+
+1. **Bo'lim** — Umumiy, Kassa va savdo, Buxgalteriya, Soliqlar, Ombor qoldiqlari, Tovarlar savdosi, Kirim, Xarajat va ish haqi, Qarzlar, Smenalar.
+2. **Davr** — Bugun, Kecha, 7 kun, Oylik, Choraklik, Yillik (joriy, o'tganlari yoki oxirgi 30 kun / 3 oy / 12 oy) va **Maxsus**: kalendardan tanlanadi yoki yozib yuboriladi (`01.11.2026 - 15.11.2026`).
+3. **Hisobot** matn bo'lib chiqadi, ostidagi **PDF** va **Excel** tugmalari aynan o'sha hisobotni fayl qilib beradi.
+
+Raqamlar paneldagi hisobotlar bilan bir xil funksiyalardan olinadi (`backend/app/routers/service_reports.py`), ko'rinishi `backend/app/reportdoc.py` da.
 
 ### Smenalar va chop etish
 

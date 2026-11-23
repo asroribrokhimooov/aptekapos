@@ -309,7 +309,7 @@ function Notify({ value, onSaved }: { value: Settings["notify"]; onSaved: () => 
   );
   return (
     <Card title="Telegram bot va hisobotlar">
-      <p className="mb-4 text-[13px] text-muted">Bot hisobotlarni shu vaqtlarda oʻzi yuboradi. Xabarlar ega va «Xodimlar» boʻlimida Telegram ID kiritilgan, bildirishnomasi yoqilgan menejerlarga boradi.</p>
+      <p className="mb-4 text-[13px] text-muted">Bot hisobotlarni shu vaqtlarda oʻzi yuboradi. Xabarlar ega va «Xodimlar» boʻlimida Telegram ID kiritilgan, bildirishnomasi yoqilgan menejerlarga boradi. Qolgan istalgan hisobot (matn, PDF, Excel) botdagi tugmalar orqali olinadi.</p>
       <div className="flex flex-col gap-4">
         <p className="text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Jadval boʻyicha</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -317,14 +317,14 @@ function Notify({ value, onSaved }: { value: Settings["notify"]; onSaved: () => 
           {time("morningReportTime", f.morningReport)}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Toggle checked={f.dailyReport} onChange={(v) => set("dailyReport", v)} label="Kunlik hisobot" hint="Bugungi savdo, foyda, toʻlov turlari, top tovarlar" />
+          <Toggle checked={f.dailyReport} onChange={(v) => set("dailyReport", v)} label="Kunlik hisobot" hint="Kassa, buxgalteriya, soliqlar, ombor, qarzlar. Kompyuter oʻchiq boʻlsa — yonganda yetkaziladi" />
           {time("dailyReportTime", f.dailyReport)}
         </div>
         <div className="pl-1">
-          <Toggle checked={f.attachExcel} onChange={(v) => set("attachExcel", v)} label="Kunlik hisobotga Excel fayl qoʻshish" />
+          <Toggle checked={f.attachExcel} onChange={(v) => set("attachExcel", v)} label="Kunlik hisobotga PDF va Excel fayl qoʻshish" />
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Toggle checked={f.weeklyReport} onChange={(v) => set("weeklyReport", v)} label="Haftalik hisobot" hint="Oxirgi 7 kun, oldingi hafta bilan solishtirish, talab va buyurtma" />
+          <Toggle checked={f.weeklyReport} onChange={(v) => set("weeklyReport", v)} label="Haftalik hisobot" hint="Oxirgi 7 kun, oldingi hafta bilan solishtirish, PDF va Excel" />
           <span className="flex gap-2">
             <Select value={String(f.weeklyReportDay)} onChange={(e) => set("weeklyReportDay", Number(e.target.value))} className="h-10 w-40" disabled={!f.weeklyReport} aria-label="Hafta kuni">
               {WEEKDAYS.map((d, i) => (
@@ -337,7 +337,7 @@ function Notify({ value, onSaved }: { value: Settings["notify"]; onSaved: () => 
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Toggle checked={f.monthlyReport} onChange={(v) => set("monthlyReport", v)} label="Oylik hisobot" hint="Har oyning 1-kuni: oʻtgan oy natijasi va Excel" />
+          <Toggle checked={f.monthlyReport} onChange={(v) => set("monthlyReport", v)} label="Oylik hisobot" hint="Har oyning 1-kuni: oʻtgan oy natijasi, PDF va Excel" />
           {time("monthlyReportTime", f.monthlyReport)}
         </div>
         <p className="mt-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Darhol</p>

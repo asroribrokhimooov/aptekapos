@@ -1,26 +1,42 @@
-"""Bot buyruqlari. Faqat ruxsat berilgan Telegram akkauntlar (ega / menejer / buxgalter) ishlata oladi."""
+"""Hisobot yordamchisi: hamma narsa inline tugmalar orqali.
 
-from datetime import date, datetime, timedelta
+Bo'lim → davr → matnli hisobot; ostida PDF va Excel tugmalari xuddi shu hisobotni fayl qilib beradi.
+Faqat ruxsat berilgan Telegram akkauntlar (ega / menejer / buxgalter) ishlata oladi.
+"""
+
+import contextlib
+import logging
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from aiogram import F, Router
-from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram import BaseMiddleware, F, Router
+from aiogram.enums import ChatAction
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
-    InlineKeyboardButton,
+    ErrorEvent,
     InlineKeyboardMarkup,
-    KeyboardButton,
     Message,
-    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
 )
 
-from aptekabot import texts
+from aptekabot import keyboards as kb
+from aptekabot import periods, texts
 from aptekabot.api import Api, ApiError
 from aptekabot.config import get_settings
 
+log = logging.getLogger("aptekabot")
 router = Router()
 api: Api | None = None
+_busy: set[tuple[int, str]] = set()  # (foydalanuvchi, tugma) — ketma-ket bosilganda bir marta tayyorlanadi
+
+
+class Custom(StatesGroup):
+    dates = State()
 
 
 def get_api() -> Api:
@@ -30,261 +46,79 @@ def get_api() -> Api:
     return api
 
 
+def now() -> datetime:
+    return datetime.now(ZoneInfo(get_settings().timezone)).replace(tzinfo=None)
+
+
 def today() -> date:
-    return datetime.now(ZoneInfo(get_settings().timezone)).date()
-
-
-def kb(*rows: list[str]) -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=t) for t in row] for row in rows],
-        resize_keyboard=True,
-        input_field_placeholder="Dori nomini yozing — qoldig'ini aytaman",
-    )
-
-
-MENU = kb(
-    [texts.BTN_TODAY, texts.BTN_WEEK, texts.BTN_MONTH],
-    [texts.BTN_SHIFT, texts.BTN_SHIFTS, texts.BTN_CASH],
-    [texts.BTN_TOP, texts.BTN_DEMAND, texts.BTN_REORDER],
-    [texts.BTN_EXPIRY, texts.BTN_LOW, texts.BTN_DEBTS],
-    [texts.BTN_EXCEL, texts.BTN_HELP],
-)
+    return now().date()
 
 
 async def allowed(user_id: int) -> dict | None:
+    """Ruxsati bo'lsa — kimligi; bo'lmasa None. Server javob bermasa ApiError."""
     if user_id in get_settings().admin_ids:
         return {"role": "owner", "name": "Ega"}
+    return await get_api().whois(user_id)
+
+
+class Access(BaseMiddleware):
+    """Ruxsatsiz foydalanuvchi hech qanday hisobotni ko'ra olmaydi — har bir xabar va tugma shu yerdan o'tadi."""
+
+    async def __call__(self, handler, event, data):
+        user = event.from_user
+        if not user:
+            return None
+        call = isinstance(event, CallbackQuery)
+        chat = event.message.chat if call and event.message else getattr(event, "chat", None)
+        if chat is not None and chat.type != "private":  # guruhga hisobot chiqmasin
+            if call:
+                await event.answer("Faqat shaxsiy chatda ishlaydi", show_alert=True)
+            return None
+        if not call and (event.text or "").split("@")[0].strip() == "/id":
+            return await handler(event, data)
+        try:
+            who = await allowed(user.id)
+        except ApiError:
+            await event.answer(texts.NO_SERVER, **({"show_alert": True} if call else {}))
+            return None
+        if not who:
+            if call:
+                await event.answer("Ruxsat yo'q", show_alert=True)
+            else:
+                await event.answer(texts.NO_ACCESS.format(id=user.id))
+            return None
+        data["who"] = who
+        return await handler(event, data)
+
+
+router.message.outer_middleware(Access())
+router.callback_query.outer_middleware(Access())
+
+
+async def show(call: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
+    """Xabarni o'rnida yangilaydi; eski xabarni tahrirlab bo'lmasa — yangisini yuboradi."""
     try:
-        return await get_api().whois(user_id)
-    except ApiError:
-        return None
+        if isinstance(call.message, Message):
+            await call.message.edit_text(text, reply_markup=markup)
+            return
+    except TelegramBadRequest as e:
+        if "not modified" in str(e):
+            return
+        log.info("Xabar tahrirlanmadi: %s", e)
+    await call.bot.send_message(call.from_user.id, text, reply_markup=markup)
 
 
-async def guard(event: Message | CallbackQuery) -> bool:
-    user = event.from_user
-    if not user:
-        return False
-    if await allowed(user.id):
-        return True
-    text = texts.NO_ACCESS.format(id=user.id)
-    if isinstance(event, CallbackQuery):
-        await event.answer("Ruxsat yo'q", show_alert=True)
-    else:
-        await event.answer(text)
-    return False
+async def send_menu(message: Message) -> None:
+    await message.answer(texts.MENU, reply_markup=kb.menu())
 
 
-async def safe(message: Message, coro, markup=None) -> None:
-    try:
-        text = await coro
-    except ApiError as e:
-        text = f"⚠️ {e}"
-    await message.answer(text, reply_markup=markup or MENU)
+def filename(section: str, d1: date, d2: date, fmt: str) -> str:
+    span = f"{d1:%d.%m.%Y}" + ("" if d1 == d2 else f"-{d2:%d.%m.%Y}")
+    title = kb.SECTIONS[section].split(" ", 1)[1].split(" (")[0].replace(" ", "-").replace("'", "")
+    return f"{title}-{span}.{fmt}"
 
 
-# ---------------------------------------------------------------- matn tayyorlovchilar
-
-
-async def week_text() -> str:
-    t = today()
-    return texts.period_report(
-        await get_api().period((t - timedelta(days=6)).isoformat(), t.isoformat()), "📆 Oxirgi 7 kun"
-    )
-
-
-async def cash_text() -> str:
-    a = get_api()
-    return texts.balances_text(await a.summary(), await a.integrity())
-
-
-async def analytics() -> dict:
-    return await get_api().analytics(30)
-
-
-def shifts_keyboard(items: list[dict]) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=texts.shift_button(s), callback_data=f"shift:{s['id']}")] for s in items]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def excel_keyboard() -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text=f"📎 {label}", callback_data=f"xlsx:{key}")]
-        for key, (label, _, _) in texts.EXCEL_KINDS.items()
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def excel_range(span: str | None) -> tuple[str | None, str | None]:
-    t = today()
-    if span == "today":
-        return t.isoformat(), t.isoformat()
-    if span == "month":
-        return t.replace(day=1).isoformat(), t.isoformat()
-    if span == "30d":
-        return (t - timedelta(days=29)).isoformat(), t.isoformat()
-    return None, None
-
-
-async def excel_file(key: str) -> tuple[BufferedInputFile, str]:
-    label, kind, span = texts.EXCEL_KINDS[key]
-    d1, d2 = excel_range(span)
-    data = await get_api().xlsx(kind, d1, d2)
-    suffix = f"-{d1}" if d1 == d2 and d1 else (f"-{d1}-{d2}" if d1 else f"-{today().isoformat()}")
-    return BufferedInputFile(data, filename=f"{kind}{suffix}.xlsx"), label
-
-
-# ---------------------------------------------------------------- buyruqlar
-
-
-@router.message(CommandStart())
-async def start(message: Message):
-    if not await guard(message):
-        return
-    who = await allowed(message.from_user.id) or {}
-    await message.answer(texts.welcome(message.from_user.first_name or who.get("name", "")), reply_markup=MENU)
-
-
-@router.message(Command("yordam", "help"))
-@router.message(F.text == texts.BTN_HELP)
-async def help_cmd(message: Message):
-    if await guard(message):
-        await message.answer(texts.HELP, reply_markup=MENU)
-
-
-async def _today() -> str:
-    return texts.day_report(await get_api().summary())
-
-
-async def _yesterday() -> str:
-    d = (today() - timedelta(days=1)).isoformat()
-    return texts.day_report(await get_api().summary(d), "📊 Kecha — " + texts.human_date(d))
-
-
-async def _month() -> str:
-    return texts.month_report(await get_api().summary())
-
-
-async def _shift() -> str:
-    return texts.shift_text(await get_api().summary())
-
-
-async def _expiry() -> str:
-    return texts.expiry_text(await get_api().alerts())
-
-
-async def _low() -> str:
-    return texts.low_text(await get_api().alerts())
-
-
-async def _debts() -> str:
-    return texts.debts_text(await get_api().debts())
-
-
-async def _top() -> str:
-    return texts.top_text(await analytics())
-
-
-async def _demand() -> str:
-    return texts.demand_text(await analytics())
-
-
-async def _reorder() -> str:
-    return texts.reorder_text(await analytics())
-
-
-SIMPLE = [
-    (("bugun",), texts.BTN_TODAY, _today),
-    (("kecha",), None, _yesterday),
-    (("hafta",), texts.BTN_WEEK, week_text),
-    (("oy",), texts.BTN_MONTH, _month),
-    (("smena",), texts.BTN_SHIFT, _shift),
-    (("kassa", "tekshir"), texts.BTN_CASH, cash_text),
-    (("top",), texts.BTN_TOP, _top),
-    (("talab",), texts.BTN_DEMAND, _demand),
-    (("buyurtma",), texts.BTN_REORDER, _reorder),
-    (("muddat",), texts.BTN_EXPIRY, _expiry),
-    (("kam",), texts.BTN_LOW, _low),
-    (("qarzlar",), texts.BTN_DEBTS, _debts),
-]
-
-
-def _register(commands: tuple[str, ...], button: str | None, fn) -> None:
-    async def handler(message: Message):
-        if await guard(message):
-            await safe(message, fn())
-
-    handler.__name__ = f"cmd_{commands[0]}"
-    router.message(Command(*commands))(handler)
-    if button:
-        router.message(F.text == button)(handler)
-
-
-for _cmds, _btn, _fn in SIMPLE:
-    _register(_cmds, _btn, _fn)
-
-
-@router.message(Command("smenalar"))
-@router.message(F.text == texts.BTN_SHIFTS)
-async def shifts(message: Message):
-    if not await guard(message):
-        return
-    try:
-        items = await get_api().shifts(10)
-    except ApiError as e:
-        await message.answer(f"⚠️ {e}", reply_markup=MENU)
-        return
-    await message.answer(texts.shifts_text(items), reply_markup=shifts_keyboard(items) if items else MENU)
-
-
-@router.callback_query(F.data.startswith("shift:"))
-async def shift_cb(call: CallbackQuery):
-    if not await guard(call):
-        return
-    try:
-        s = await get_api().shift(int(call.data.split(":", 1)[1]))
-        text = texts.shift_detail(s) if s else "Smena topilmadi"
-    except (ApiError, ValueError) as e:
-        text = f"⚠️ {e}"
-    await call.message.answer(text)
-    await call.answer()
-
-
-@router.message(Command("excel"))
-@router.message(F.text == texts.BTN_EXCEL)
-async def excel(message: Message):
-    if await guard(message):
-        await message.answer("<b>📎 Qaysi hisobot kerak?</b>", reply_markup=excel_keyboard())
-
-
-@router.callback_query(F.data.startswith("xlsx:"))
-async def excel_cb(call: CallbackQuery):
-    if not await guard(call):
-        return
-    key = call.data.split(":", 1)[1]
-    if key not in texts.EXCEL_KINDS:
-        await call.answer("Noma'lum hisobot")
-        return
-    await call.answer("Tayyorlanmoqda…")
-    try:
-        file, label = await excel_file(key)
-        await call.message.answer_document(file, caption=f"📎 {label}")
-    except ApiError as e:
-        await call.message.answer(f"⚠️ {e}")
-
-
-async def _stock(q: str) -> str:
-    return texts.stock_text(q, await get_api().stock(q))
-
-
-@router.message(Command("qoldiq"))
-async def stock_cmd(message: Message, command: CommandObject):
-    if not await guard(message):
-        return
-    q = (command.args or "").strip()
-    if len(q) < 2:
-        await message.answer("Masalan: <code>/qoldiq ivermek</code>", reply_markup=MENU)
-        return
-    await safe(message, _stock(q))
+# ---------------------------------------------------------------- xabarlar
 
 
 @router.message(Command("id"))
@@ -292,11 +126,245 @@ async def my_id(message: Message):
     await message.answer(f"Telegram ID: <code>{message.from_user.id}</code>")
 
 
-@router.message(F.text)
-async def free_text(message: Message):
-    if not await guard(message):
+@router.message(CommandStart())
+async def start(message: Message, state: FSMContext, who: dict):
+    await state.clear()
+    # Eski versiyadagi pastki tugmalar bo'lsa — olib tashlanadi
+    name = message.from_user.first_name or who.get("name", "")
+    await message.answer(texts.welcome(name), reply_markup=ReplyKeyboardRemove())
+    await send_menu(message)
+
+
+@router.message(Custom.dates, F.text, ~F.text.startswith("/"))
+async def typed_dates(message: Message, state: FSMContext):
+    section = (await state.get_data()).get("section")
+    if section not in kb.SECTIONS:
+        await state.clear()
+        await send_menu(message)
         return
-    q = message.text.strip()
-    if len(q) < 2 or q.startswith("/"):
+    try:
+        d1, d2 = periods.parse_range(message.text[:200], today())
+    except ValueError as e:
+        await message.answer(texts.bad_dates(str(e)))
         return
-    await safe(message, _stock(q))
+    await state.clear()
+    await new_report(message, section, d1, d2)
+
+
+@router.message()
+async def anything(message: Message, state: FSMContext):
+    await state.clear()
+    await send_menu(message)
+
+
+async def new_report(message: Message, section: str, d1: date, d2: date) -> None:
+    """Hisobotni yangi xabar qilib yuboradi."""
+    await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    try:
+        data = await get_api().report(section, d1, d2)
+    except ApiError as e:
+        await message.answer(f"⚠️ {texts.escape(e)}", reply_markup=kb.period_menu(section))
+        return
+    await message.answer(texts.stamped(data["text"], now()), reply_markup=kb.report(section, d1, d2))
+
+
+# ---------------------------------------------------------------- tugmalar
+
+
+@router.callback_query(F.data == "x")
+async def noop(call: CallbackQuery):
+    await call.answer()
+
+
+@router.callback_query(F.data == "menu")
+async def menu_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await call.answer()
+    await show(call, texts.MENU, kb.menu())
+
+
+def _section(call: CallbackQuery, index: int = 1) -> str | None:
+    parts = call.data.split(":")
+    s = parts[index] if len(parts) > index else ""
+    return s if s in kb.SECTIONS else None
+
+
+async def _stale(call: CallbackQuery) -> None:
+    await call.answer("Bu tugma eskirgan")
+    await show(call, texts.MENU, kb.menu())
+
+
+@router.callback_query(F.data.startswith("s:"))
+async def section_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    section = _section(call)
+    if not section:
+        return await _stale(call)
+    await call.answer()
+    await show(call, texts.choose_period(kb.SECTIONS[section]), kb.period_menu(section))
+
+
+@router.callback_query(F.data.startswith("g:"))
+async def group_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    section, group = _section(call), call.data.split(":")[-1]
+    if not section or group not in kb.GROUPS:
+        return await _stale(call)
+    await call.answer()
+    text = texts.choose_group(kb.SECTIONS[section], kb.GROUPS[group][0])
+    await show(call, text, kb.group_menu(section, group, today()))
+
+
+@router.callback_query(F.data.startswith("c:"))
+async def calendar_cb(call: CallbackQuery, state: FSMContext):
+    section = _section(call)
+    try:
+        _, _, ym, s = call.data.split(":")
+        month = today().replace(day=1) if ym == "0" else date(int(ym[:4]), int(ym[4:]), 1)
+        begin = None if s == "0" else periods.parse_compact(s)
+    except ValueError:
+        section = None
+    if not section:
+        return await _stale(call)
+    # Kalendar o'rniga davrni yozib yuborish ham mumkin
+    await state.set_state(Custom.dates)
+    await state.update_data(section=section)
+    await call.answer()
+    text = texts.choose_dates(kb.SECTIONS[section], begin)
+    await show(call, text, kb.calendar_kb(section, month, begin, today()))
+
+
+@router.callback_query(F.data.startswith("d:"))
+async def day_cb(call: CallbackQuery, state: FSMContext):
+    section = _section(call)
+    try:
+        _, _, s, d = call.data.split(":")
+        day = periods.parse_compact(d)
+        begin = None if s == "0" else periods.parse_compact(s)
+    except ValueError:
+        section = None
+    if not section:
+        return await _stale(call)
+    if begin is None:
+        await call.answer("Endi tugash sanasini tanlang")
+        text = texts.choose_dates(kb.SECTIONS[section], day)
+        await show(call, text, kb.calendar_kb(section, day.replace(day=1), day, today()))
+        return
+    try:
+        d1, d2 = periods.check(begin, day, today())
+    except ValueError as e:
+        await call.answer(str(e), show_alert=True)
+        return
+    await state.clear()
+    await report_in_place(call, section, d1, d2)
+
+
+@router.callback_query(F.data.startswith("r:"))
+async def report_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    section, span = _section(call), periods.resolve(call.data.split(":")[-1], today())
+    if not section or not span:
+        return await _stale(call)
+    await report_in_place(call, section, *span)
+
+
+async def report_in_place(call: CallbackQuery, section: str, d1: date, d2: date) -> None:
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer("Tayyorlanmoqda…")
+        try:
+            data = await get_api().report(section, d1, d2)
+        except ApiError as e:
+            await show(call, f"⚠️ {texts.escape(e)}", kb.period_menu(section))
+            return
+        await show(call, texts.stamped(data["text"], now()), kb.report(section, d1, d2))
+
+
+@router.callback_query(F.data.startswith("n:"))
+async def report_new_cb(call: CallbackQuery):
+    """O'zi kelgan hisobot ostidagi bo'lim tugmasi: javob yangi xabar bo'lib keladi, hisobotning o'zi joyida qoladi."""
+    section, span = _section(call), periods.resolve(call.data.split(":")[-1], today())
+    if not section or not span:
+        return await _stale(call)
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer("Tayyorlanmoqda…")
+        try:
+            data = await get_api().report(section, *span)
+        except ApiError as e:
+            await call.bot.send_message(call.from_user.id, f"⚠️ {texts.escape(e)}")
+            return
+        text = texts.stamped(data["text"], now())
+        await call.bot.send_message(call.from_user.id, text, reply_markup=kb.report(section, *span))
+
+
+@router.callback_query(F.data.startswith("b:"))
+async def same_period_cb(call: CallbackQuery):
+    span = periods.resolve(call.data.split(":")[-1], today())
+    if not span:
+        return await _stale(call)
+    await call.answer()
+    await show(call, texts.same_period(*span), kb.same_period(*span))
+
+
+@router.callback_query(F.data.startswith("f:"))
+async def file_cb(call: CallbackQuery):
+    parts = call.data.split(":")
+    section, span = _section(call, 2), periods.resolve(parts[-1], today())
+    fmt = parts[1]
+    if fmt not in ("pdf", "xlsx") or not section or not span:
+        return await _stale(call)
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer("Fayl tayyorlanmoqda…")
+        chat = call.from_user.id
+        with contextlib.suppress(TelegramAPIError):
+            await call.bot.send_chat_action(chat, ChatAction.UPLOAD_DOCUMENT)
+        try:
+            data = await get_api().report_file(section, *span, fmt)
+        except ApiError as e:
+            await call.bot.send_message(chat, f"⚠️ {texts.escape(e)}")
+            return
+        await call.bot.send_document(
+            chat, BufferedInputFile(data, filename(section, *span, fmt)), caption=caption(section, *span)
+        )
+
+
+def caption(section: str, d1: date, d2: date) -> str:
+    span = f"{d1:%d.%m.%Y}" if d1 == d2 else f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}"
+    return f"<b>{texts.escape(kb.SECTIONS[section])}</b>\n📅 {span}"
+
+
+@contextlib.asynccontextmanager
+async def once(call: CallbackQuery):
+    key = (call.from_user.id, call.data)
+    if key in _busy:
+        await call.answer("Tayyorlanmoqda, biroz kuting…")
+        yield False
+        return
+    _busy.add(key)
+    try:
+        yield True
+    finally:
+        _busy.discard(key)
+
+
+@router.callback_query()
+async def unknown_cb(call: CallbackQuery):
+    await _stale(call)
+
+
+@router.error()
+async def on_error(event: ErrorEvent):
+    log.error("Botda xato", exc_info=event.exception)
+    call, message = event.update.callback_query, event.update.message
+    with contextlib.suppress(TelegramAPIError):
+        text = "⚠️ Kutilmagan xato. Birozdan keyin qayta urinib ko'ring."
+        if call:
+            await call.bot.send_message(call.from_user.id, text, reply_markup=kb.menu())
+        elif message:
+            await message.answer(text, reply_markup=kb.menu())
+    return True

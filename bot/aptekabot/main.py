@@ -1,14 +1,16 @@
 """Bot va rejalashtiruvchi: hisobotlarni panelda belgilangan vaqtda o'zi yuboradi.
 
+* har kuni kechqurun — kunlik hisobot: matn + PDF + Excel (o'tkazib yuborilgan kunlar kompyuter yonganda yetkaziladi);
 * ertalab — kechagi natija, muddati yaqin / kam qolgan dorilar, eski qarzlar, hisob tekshiruvi;
-* kechqurun — kunlik hisobot (+ Excel fayl);
-* haftada bir marta — oxirgi 7 kun; oy boshida — o'tgan oy.
+* haftada bir marta — oxirgi 7 kun; oy boshida — o'tgan oy (matn + PDF + Excel).
 Smena ochilishi / yopilishi haqidagi xabarlarni backend darhol yuboradi.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,38 +18,118 @@ from zoneinfo import ZoneInfo
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import BotCommand, BufferedInputFile
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
+from aiogram.types import BufferedInputFile
 
+from aptekabot import keyboards as kb
 from aptekabot import texts
 from aptekabot.api import ApiError
 from aptekabot.config import get_settings
-from aptekabot.handlers import get_api, router
+from aptekabot.handlers import caption, filename, get_api, router
 
 log = logging.getLogger("aptekabot")
 
-WINDOW_HOURS = 3  # bot o'chiq bo'lib qolsa, kechikkan hisobot faqat shu oraliqda yuboriladi
+WINDOW_HOURS = 3  # ertalabgi/haftalik/oylik: bot o'chiq bo'lib qolsa, kechikkani faqat shu oraliqda yuboriladi
+MISSED_DAYS = 3  # kunlik hisobot: ko'pi bilan shuncha o'tkazib yuborilgan kun yetkaziladi
+
+
+class Undelivered(Exception):
+    """Hech kimga yetib bormadi (internet yo'q) — keyinroq qayta uriniladi."""
 
 
 def _state() -> dict:
     p = Path(get_settings().state_file)
     try:
-        return json.loads(p.read_text("utf-8"))
+        data = json.loads(p.read_text("utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def _save(state: dict) -> None:
-    Path(get_settings().state_file).write_text(json.dumps(state), "utf-8")
+    p = Path(get_settings().state_file)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(state), "utf-8")
+    os.replace(tmp, p)
 
 
-async def broadcast(bot: Bot, text: str, document: BufferedInputFile | None = None, caption: str = "") -> None:
-    for chat_id in get_settings().admin_ids:
+async def recipients() -> list[int]:
+    ids = set(get_settings().admin_ids)
+    try:
+        ids.update(await get_api().recipients())
+    except ApiError as e:
+        log.warning("Qabul qiluvchilar ro'yxati olinmadi: %s", e)
+    return sorted(ids)
+
+
+async def broadcast(bot: Bot, text: str, files: list[tuple[bytes, str, str]] = (), markup=None) -> None:
+    """Hammaga yuboradi. Internet yo'qligi sababli hech kimga yetmasa — Undelivered."""
+    delivered, offline = 0, 0
+    for chat_id in await recipients():
         try:
-            await bot.send_message(chat_id, text)
-            if document is not None:
-                await bot.send_document(chat_id, document, caption=caption)
-        except Exception as e:  # noqa: BLE001
+            await _retry(lambda c=chat_id: bot.send_message(c, text, reply_markup=markup))
+            delivered += 1
+        except (TelegramForbiddenError, TelegramBadRequest) as e:  # botni bloklagan yoki /start bosmagan
             log.warning("Xabar yuborilmadi %s: %s", chat_id, e)
+            continue
+        except TelegramAPIError as e:
+            log.warning("Xabar yuborilmadi %s: %s", chat_id, e)
+            offline += 1
+            continue
+        for data, name, note in files:
+            try:
+                await _retry(
+                    lambda c=chat_id, d=data, n=name, t=note: bot.send_document(
+                        c, BufferedInputFile(d, filename=n), caption=t
+                    )
+                )
+            except TelegramAPIError as e:
+                log.warning("Fayl yuborilmadi %s: %s", chat_id, e)
+    if offline and not delivered:
+        raise Undelivered
+
+
+async def _retry(send, attempts: int = 3) -> None:
+    for i in range(attempts):
+        try:
+            await send()
+            return
+        except TelegramRetryAfter as e:
+            if i == attempts - 1:
+                raise
+            await asyncio.sleep(min(e.retry_after, 30))
+        except (TelegramNetworkError, TelegramServerError):
+            if i == attempts - 1:
+                raise
+            await asyncio.sleep(2 * (i + 1))
+
+
+async def send_report(bot: Bot, d1: date, d2: date, head: str, *, files: bool = True, tail: str = "") -> None:
+    """Umumiy hisobot: matn (bo'lim tugmalari bilan) + PDF + Excel."""
+    api = get_api()
+    data = await api.report("all", d1, d2)
+    text = f"<b>{head}</b>\n\n{data['text']}"
+    if len(text) > 4090:
+        text = data["text"]
+    attach = []
+    if files:
+        for fmt in ("pdf", "xlsx"):
+            try:
+                content = await api.report_file("all", d1, d2, fmt)
+                attach.append((content, filename("all", d1, d2, fmt), caption("all", d1, d2)))
+            except ApiError as e:  # fayl chiqmasa ham matn yetib borsin; tugma bilan qayta olish mumkin
+                log.warning("%s tayyorlanmadi: %s", fmt, e)
+    await broadcast(bot, text, attach, kb.scheduled(d1, d2))
+    if tail:
+        with contextlib.suppress(Undelivered):
+            await broadcast(bot, tail)
 
 
 def _hm(hhmm: str, default: tuple[int, int]) -> tuple[int, int]:
@@ -67,41 +149,71 @@ def due(now: datetime, hhmm: str, last: str | None, window_hours: int = WINDOW_H
     return start <= now < start + timedelta(hours=window_hours) and last != now.date().isoformat()
 
 
+def daily_days(now: datetime, hhmm: str, last: str | None) -> list[date]:
+    """Kunlik hisobot qaysi kunlar uchun yuborilishi kerak (bugun — vaqti kelgan bo'lsa; o'tkazib yuborilganlar ham)."""
+    h, m = _hm(hhmm, (21, 0))
+    today = now.date()
+    end = today if (now.hour, now.minute) >= (h, m) else today - timedelta(days=1)
+    try:
+        prev = date.fromisoformat(last) if last else None
+    except ValueError:
+        prev = None
+    if prev is None or prev > today:  # birinchi ishga tushish — eskisi yuborilmaydi
+        return [end] if end == today else []
+    first = max(prev + timedelta(days=1), end - timedelta(days=MISSED_DAYS - 1))
+    return [first + timedelta(days=i) for i in range((end - first).days + 1)]
+
+
 def previous_month(d: date) -> tuple[date, date]:
     last = d.replace(day=1) - timedelta(days=1)
     return last.replace(day=1), last
 
 
-async def run_jobs(bot: Bot, now: datetime, state: dict) -> list[str]:
-    """Vaqti kelgan hisobotlarni yuboradi; yuborilganlar nomini qaytaradi (sinov uchun)."""
+async def run_jobs(bot: Bot, now: datetime, state: dict, save=lambda s: None) -> list[str]:
+    """Vaqti kelgan hisobotlarni yuboradi; yuborilganlar nomini qaytaradi (sinov uchun).
+
+    Har bir ish alohida: biri xato bersa, qolganlari baribir ketadi va yuborilgani takrorlanmaydi.
+    """
     api = get_api()
-    summary = await api.summary()
-    cfg = summary.get("settings") or {}
+    cfg = (await api.summary()).get("settings") or {}
     sent: list[str] = []
     today = now.date()
 
-    if cfg.get("morningReport", True) and due(now, cfg.get("morningReportTime", "09:00"), state.get("morning")):
-        yesterday = await api.summary((today - timedelta(days=1)).isoformat())
-        check = await api.integrity()
-        await broadcast(bot, texts.morning_text(yesterday, await api.alerts(), check))
-        state["morning"] = today.isoformat()
-        sent.append("morning")
+    async def job(name: str, mark: date, coro) -> bool:
+        try:
+            await coro
+        except (ApiError, Undelivered) as e:
+            log.warning("%s hisoboti yuborilmadi, keyinroq qayta uriniladi: %s", name, e)
+            return False
+        except Exception:  # noqa: BLE001 - bitta hisobotdagi xato boshqalarini to'xtatmasin
+            log.exception("%s hisobotida xato", name)
+            return False
+        state[name] = mark.isoformat()
+        save(state)
+        sent.append(name)
+        return True
 
-    if cfg.get("dailyReport", True) and due(now, cfg.get("dailyReportTime", "21:00"), state.get("daily")):
-        text = texts.day_report(summary)
-        alerts = await api.alerts()
-        if cfg.get("onLowStock", True) and alerts.get("lowStock"):
-            text += "\n\n" + texts.low_text(alerts)
-        doc = None
-        if cfg.get("attachExcel", True) and summary["day"]["count"]:
-            try:
-                d = today.isoformat()
-                doc = BufferedInputFile(await api.xlsx("products", d, d), filename=f"savdo-{d}.xlsx")
-            except ApiError as e:
-                log.warning("Excel tayyorlanmadi: %s", e)
-        await broadcast(bot, texts.cut(text), doc, "📎 Bugun sotilgan tovarlar")
-        state["daily"] = today.isoformat()
-        sent.append("daily")
+    async def daily(d: date) -> None:
+        head = "📊 Kunlik hisobot" + ("" if d == today else f" ({d:%d.%m.%Y} — kechikib yetkazildi)")
+        tail = ""
+        if d == today and cfg.get("onLowStock", True):
+            alerts = await api.alerts()
+            if alerts.get("lowStock"):
+                tail = texts.low_text(alerts)
+        await send_report(bot, d, d, head, files=cfg.get("attachExcel", True), tail=tail)
+
+    async def morning() -> None:
+        yesterday = await api.summary((today - timedelta(days=1)).isoformat())
+        text = texts.morning_text(yesterday, await api.alerts(), await api.integrity())
+        await broadcast(bot, text, markup=kb.menu())
+
+    if cfg.get("dailyReport", True):
+        for d in daily_days(now, cfg.get("dailyReportTime", "21:00"), state.get("daily")):
+            if not await job("daily", d, daily(d)):
+                break  # tartib buzilmasin — keyingi daqiqada shu kundan davom etadi
+
+    if cfg.get("morningReport", True) and due(now, cfg.get("morningReportTime", "09:00"), state.get("morning")):
+        await job("morning", today, morning())
 
     if (
         cfg.get("weeklyReport", True)
@@ -109,16 +221,7 @@ async def run_jobs(bot: Bot, now: datetime, state: dict) -> list[str]:
         and due(now, cfg.get("weeklyReportTime", "09:00"), state.get("weekly"))
     ):
         d2 = today - timedelta(days=1)
-        d1 = d2 - timedelta(days=6)
-        data = await api.period(d1.isoformat(), d2.isoformat())
-        await broadcast(bot, texts.period_report(data, "📆 Haftalik hisobot"))
-        a = await api.analytics(7)
-        if a.get("growing") or a.get("falling"):
-            await broadcast(bot, texts.demand_text(a))
-        if a.get("reorder"):
-            await broadcast(bot, texts.reorder_text(a))
-        state["weekly"] = today.isoformat()
-        sent.append("weekly")
+        await job("weekly", today, send_report(bot, d2 - timedelta(days=6), d2, "📆 Haftalik hisobot"))
 
     if (
         cfg.get("monthlyReport", True)
@@ -126,18 +229,8 @@ async def run_jobs(bot: Bot, now: datetime, state: dict) -> list[str]:
         and due(now, cfg.get("monthlyReportTime", "09:00"), state.get("monthly"))
     ):
         d1, d2 = previous_month(today)
-        data = await api.period(d1.isoformat(), d2.isoformat())
-        title = f"📅 {texts.MONTHS[d1.month - 1].capitalize()} oyi yakuni"
-        doc = None
-        try:
-            doc = BufferedInputFile(
-                await api.xlsx("days", d1.isoformat(), d2.isoformat()), filename=f"oy-{d1:%Y-%m}.xlsx"
-            )
-        except ApiError as e:
-            log.warning("Excel tayyorlanmadi: %s", e)
-        await broadcast(bot, texts.period_report(data, title), doc, "📎 Oy kunlar bo'yicha")
-        state["monthly"] = today.isoformat()
-        sent.append("monthly")
+        head = f"📅 {texts.MONTHS[d1.month - 1].capitalize()} oyi yakuni"
+        await job("monthly", today, send_report(bot, d1, d2, head))
 
     return sent
 
@@ -146,9 +239,7 @@ async def scheduler(bot: Bot) -> None:
     tz = ZoneInfo(get_settings().timezone)
     while True:
         try:
-            state = _state()
-            if await run_jobs(bot, datetime.now(tz), state):
-                _save(state)
+            await run_jobs(bot, datetime.now(tz).replace(tzinfo=None), _state(), _save)
         except ApiError as e:
             log.warning("Rejalashtiruvchi: %s", e)
         except Exception:  # noqa: BLE001
@@ -156,35 +247,16 @@ async def scheduler(bot: Bot) -> None:
         await asyncio.sleep(60)
 
 
-COMMANDS = [
-    ("bugun", "Bugungi savdo"),
-    ("kecha", "Kechagi savdo"),
-    ("hafta", "Oxirgi 7 kun"),
-    ("oy", "Shu oy"),
-    ("smena", "Ochiq smena va sotilgan tovarlar"),
-    ("smenalar", "Oxirgi smenalar hisoboti"),
-    ("kassa", "Kassa, bank va hisob tekshiruvi"),
-    ("top", "Eng ko'p sotilganlar"),
-    ("talab", "Talabi o'sayotgan / tushayotgan"),
-    ("buyurtma", "Tez orada tugaydiganlar"),
-    ("muddat", "Muddati yaqinlashganlar"),
-    ("kam", "Kam qolgan dorilar"),
-    ("qarzlar", "Nasiya qarzlar"),
-    ("excel", "Hisobot Excel faylda"),
-    ("qoldiq", "Dori qoldig'i: /qoldiq nomi"),
-    ("yordam", "Barcha buyruqlar"),
-]
-
-
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     s = get_settings()
     if not s.bot_token:
         raise SystemExit("BOT_TOKEN berilmagan: bot/.env fayliga @BotFather bergan tokenni yozing")
-    bot = Bot(s.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = Bot(s.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     dp = Dispatcher()
     dp.include_router(router)
-    await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+    with contextlib.suppress(TelegramAPIError):
+        await bot.delete_my_commands()  # buyruqlar yo'q — hammasi tugmalar orqali
     task = asyncio.create_task(scheduler(bot))
     try:
         await dp.start_polling(bot)

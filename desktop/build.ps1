@@ -42,7 +42,8 @@ Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
       --distpath dist --workpath build\pyi --specpath build `
       --collect-submodules app --collect-submodules uvicorn `
       --hidden-import aiosqlite --hidden-import sqlalchemy.dialects.sqlite.aiosqlite `
-      --collect-data tzdata --collect-submodules tzdata desktop_server.py
+      --collect-data tzdata --collect-submodules tzdata --collect-submodules fpdf --collect-data fpdf `
+      --add-data "$root\backend\app\fonts;app\fonts" desktop_server.py
   }
 }
 
@@ -86,8 +87,15 @@ if (-not (Test-Path "$electronDir\dist\electron.exe")) {
   if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected.ToUpper()) { throw "Electron arxivining nazorat yig'indisi mos emas" }
   Remove-Dir "$electronDir\dist"
   New-Item -ItemType Directory -Force "$electronDir\dist" | Out-Null
-  & tar.exe -xf $zip -C "$electronDir\dist"
-  if ($LASTEXITCODE -ne 0) { throw "Electron arxivi ochilmadi" }
+  # Windows'ning o'z tar'i ZIP'ni ochadi (Git Bash'dagi GNU tar ocholmaydi) - shuning uchun aniq yo'l bilan
+  $winTar = Join-Path $env:SystemRoot "System32\tar.exe"
+  if (Test-Path $winTar) {
+    & $winTar -xf $zip -C "$electronDir\dist"
+    if ($LASTEXITCODE -ne 0) { throw "Electron arxivi ochilmadi" }
+  } else {
+    Expand-Archive -Path $zip -DestinationPath "$electronDir\dist" -Force
+  }
+  if (-not (Test-Path "$electronDir\dist\electron.exe")) { throw "Electron arxivi ochilmadi: electron.exe yo'q" }
   Set-Content -Path "$electronDir\path.txt" -Value "electron.exe" -NoNewline -Encoding ascii
 }
 

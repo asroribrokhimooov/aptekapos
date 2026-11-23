@@ -24,6 +24,7 @@ from app.routers import (
     pos,
     purchases,
     reports,
+    service_reports,
     shifts,
     taxes,
 )
@@ -72,6 +73,7 @@ for r in (
     taxes.router,
     dashboard.router,
     dashboard.service,
+    service_reports.router,
     download.router,
 ):
     app.include_router(r)

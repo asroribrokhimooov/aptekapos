@@ -1,7 +1,7 @@
 [project]
 name = "aptekapos-bot"
 version = "1.0.0"
-description = "AptekaPOS egasi uchun Telegram bot: kunlik hisobot, qoldiq, muddat, qarzlar"
+description = "AptekaPOS egasi uchun Telegram hisobot yordamchisi: matn, PDF, Excel"
 requires-python = ">=3.12"
 dependencies = [
     "aiogram>=3.15",

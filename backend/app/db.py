@@ -38,6 +38,9 @@ if engine.dialect.name == "sqlite":
         # (kutish busy_timeout gacha). Kassada bir vaqtda 1-2 foydalanuvchi — sezilmaydi, lekin poyga yo'q.
         if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
             return
+        if conn.get_execution_options().get("read_only"):
+            conn.exec_driver_sql("BEGIN")
+            return
         conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
@@ -51,6 +54,14 @@ def now() -> datetime:
 
 def today() -> date:
     return now().date()
+
+
+async def read_only(session: AsyncSession) -> None:
+    """Uzoq hisobotlar uchun: yozish qulfisiz (WAL) o'qish — hisobot tuzilayotganda kassa kutib qolmaydi.
+
+    Sessiyadagi birinchi so'rovdan OLDIN chaqiriladi; barcha raqamlar bitta lahzadagi holatdan olinadi.
+    """
+    await session.connection(execution_options={"read_only": True})
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
