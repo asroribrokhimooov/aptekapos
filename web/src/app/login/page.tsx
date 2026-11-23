@@ -1,5 +1,7 @@
 "use client";
 
+import { Download } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, auth, type User } from "@/lib/api";
@@ -95,6 +97,9 @@ export default function LoginPage() {
             {busy ? "Tekshirilmoqda…" : "Kirish"}
           </Button>
         </div>
+        <Link href="/download" className="mt-5 flex items-center justify-center gap-1.5 text-[13px] text-muted underline-offset-4 hover:underline">
+          <Download className="size-3.5" /> Windows ilovasini yuklab olish
+        </Link>
       </form>
     </main>
   );

@@ -16,6 +16,7 @@ _web = _tmp / "web"
 (_web / "pos" / "index.html").write_text("<html>kassa</html>", "utf-8")
 (_web / "404.html").write_text("<html>topilmadi</html>", "utf-8")
 os.environ["WEB_DIR"] = str(_web)
+os.environ["DOWNLOADS_DIR"] = str(_tmp / "downloads")
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

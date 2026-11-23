@@ -3,8 +3,9 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import backup, notify
@@ -16,6 +17,7 @@ from app.routers import (
     cash,
     catalog,
     dashboard,
+    download,
     inventory,
     partners,
     payroll,
@@ -70,6 +72,7 @@ for r in (
     taxes.router,
     dashboard.router,
     dashboard.service,
+    download.router,
 ):
     app.include_router(r)
 
@@ -79,11 +82,16 @@ async def health():
     return {"ok": True, "app": "aptekapos"}
 
 
-# Panel (statik) — API marshrutlaridan keyin ulanadi, shuning uchun /api/... ni hech qachon to'sib qo'ymaydi
+# Panel (statik) — hech bir API marshruti mos kelmaganda ishlaydigan "zaxira" ishlovchi sifatida ulanadi.
+# Shunday qilib /api/... hech qachon to'silmaydi: noto'g'ri metod — 405, noma'lum /api manzil — JSON 404.
 if settings.web_dir and Path(settings.web_dir).is_dir():
+    _web = StaticFiles(directory=settings.web_dir, html=True)
 
-    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
-    async def api_not_found(rest: str):
-        raise HTTPException(404, "Not Found")
+    async def _web_fallback(scope, receive, send):
+        path = scope["path"]
+        if scope["type"] == "http" and (path == "/api" or path.startswith("/api/")):
+            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+            return
+        await _web(scope, receive, send)
 
-    app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")
+    app.router.default = _web_fallback

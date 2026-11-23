@@ -95,5 +95,12 @@ Invoke-Step "O'rnatuvchi (Setup.exe)" "$root\desktop" { npm run dist }
 
 $setup = Get-ChildItem "$root\desktop\dist\AptekaPOS-Setup-*.exe" | Select-Object -First 1
 if (-not $setup) { throw "Setup.exe yaratilmadi" }
+
+# Panelning /download sahifasi uchun: server o'rnatuvchini backend\downloads dan beradi (eskilari olib tashlanadi)
+$downloads = "$root\backend\downloads"
+New-Item -ItemType Directory -Force $downloads | Out-Null
+Get-ChildItem "$downloads\AptekaPOS-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
+Copy-Item $setup.FullName $downloads
+Write-Host "Panelda yuklab olish uchun qo'yildi: $downloads\$($setup.Name)  (sahifa: /download)"
 Write-Host ""
 Write-Host ("Tayyor: {0}  ({1:N0} MB)" -f $setup.FullName, ($setup.Length / 1MB)) -ForegroundColor Green

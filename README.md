@@ -70,6 +70,8 @@ Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumi
 
 Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`AptekaPOS-Setup-<versiya>.exe`** ni ishga tushirib o'rnating. Ish stolida «AptekaPOS» belgisi paydo bo'ladi.
 
+**Qayerdan olinadi:** panelning **`/download`** sahifasidan — kirish sahifasida va Sozlamalar → Zaxira nusxa'da «Windows ilovasini yuklab olish» havolasi bor. Sahifa o'rnatuvchini serverdagi `backend\downloads` papkasidan beradi (`desktop\build.ps1` uni o'zi qo'yadi). Boshqa kompyuterlar ham yuklab olishi uchun o'rnatuvchini GitHub Releases (yoki Google Drive) ga qo'yib, havolasini server `.env` dagi `DESKTOP_DOWNLOAD_URL` ga yozing — sahifa o'sha havolaga yo'naltiradi. Yoki faylni fleshka orqali o'tkazing.
+
 - Ilova o'z ichidagi serverni, panelni va (token yozilgan bo'lsa) Telegram botni o'zi ishga tushiradi; kassa alohida oynada ochiladi.
 - **Birinchi ishga tushishda** login va tasodifiy parol ko'rsatiladi — yozib oling, kirgach Sozlamalar → Profil'da almashtiring.
 - Chek **so'rov oynasisiz asosiy (default) printerga** chiqadi (avtomatik chop etish: Sozlamalar → Kassa). Printer topilmasa — printer tanlash oynasi chiqadi.

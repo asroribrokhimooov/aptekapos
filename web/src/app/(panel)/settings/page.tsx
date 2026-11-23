@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DatabaseBackup, Save } from "lucide-react";
+import { DatabaseBackup, MonitorDown, Save } from "lucide-react";
+import Link from "next/link";
 import { api, auth, download, type Settings, type User } from "@/lib/api";
 import { roleLabel, useSession } from "@/lib/session";
-import { Button, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
+import { Button, buttonStyles, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
@@ -409,7 +410,10 @@ function Backup() {
   return (
     <Card title="Zaxira nusxa">
       <p className="text-[13px] text-muted">Butun bazaning (tovarlar, sotuvlar, buxgalteriya) toʻliq nusxasini yuklab oling. Har hafta flesh yoki bulutga saqlab qoʻyish tavsiya etiladi.</p>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <Link href="/download" className={buttonStyles("ghost")}>
+          <MonitorDown /> Windows ilovasini yuklab olish
+        </Link>
         <Button
           variant="soft"
           busy={busy}
