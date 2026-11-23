@@ -25,8 +25,20 @@ if engine.dialect.name == "sqlite":
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA foreign_keys=ON")
-        cur.execute("PRAGMA busy_timeout=5000")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA busy_timeout=20000")
         cur.close()
+        # Drayverning o'z BEGIN'ini o'chiramiz: aks holda SELECT'lar tranzaksiyadan tashqarida bajariladi va
+        # ikki parallel so'rov bir xil qoldiqni o'qib, oxirgi donani ikki marta sotishi mumkin.
+        dbapi_conn.isolation_level = None
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def _sqlite_begin(conn):  # pragma: no cover - ulanish sozlamasi
+        # BEGIN IMMEDIATE: yozish qulfi tranzaksiya boshida olinadi — so'rovlar navbat bilan bajariladi
+        # (kutish busy_timeout gacha). Kassada bir vaqtda 1-2 foydalanuvchi — sezilmaydi, lekin poyga yo'q.
+        if conn.get_execution_options().get("isolation_level") == "AUTOCOMMIT":
+            return
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 TZ = ZoneInfo(_settings.timezone)
@@ -66,6 +78,11 @@ def _add_missing_columns(conn) -> None:
                     value = value.value
                 default = f" DEFAULT {('TRUE' if value else 'FALSE') if isinstance(value, bool) else repr(value)}"
             conn.exec_driver_sql(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {ddl_type}{default}')
+        # Keyin qo'shilgan indekslar (unique ham) — mavjud jadvalga ham yaratiladi
+        have = {i["name"] for i in inspector.get_indexes(table.name)}
+        for index in table.indexes:
+            if index.name and index.name not in have:
+                index.create(conn)
 
 
 async def create_schema() -> None:

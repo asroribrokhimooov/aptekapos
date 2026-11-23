@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Minus, Plus, RotateCcw, Search } from "lucide-react";
-import { api, type Sale, type Shift } from "@/lib/api";
+import { api, type Sale, type SaleReturn, type Shift } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import { EraGuide, FiscalAttach } from "@/components/fiscal";
 import { cn, formatDate, formatNumber, formatPrice, formatTime } from "@/lib/utils";
 import { Badge, Button, ErrorNote, Field, Input, Modal, Segmented, useToast } from "@/components/ui";
 
@@ -15,6 +17,8 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ ret: SaleReturn; sale: Sale } | null>(null);
+  const { settings } = useSession();
 
   const load = (s: Sale) => {
     setSale(s);
@@ -29,6 +33,7 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
     setError(null);
     setReason("");
     setBusy(false);
+    setDone(null);
     if (initial) load(initial);
     else setSale(null);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -46,7 +51,8 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
   const total = sale
     ? sale.lines.reduce((a, l) => {
         const q = qty[l.id] ?? 0;
-        return a + Math.round((l.total * q) / l.qty);
+        // Backend bilan bir xil: jamlangan ulush farqi (qismli qaytarishlar yig'indisi qator summasiga teng)
+        return a + share(l.total, l.returnedQty + q, l.qty) - share(l.total, l.returnedQty, l.qty);
       }, 0)
     : 0;
 
@@ -59,10 +65,14 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
     setBusy(true);
     setError(null);
     try {
-      await run((pin) => api.post(`/api/pos/sales/${sale.id}/return`, { lines, method, reason, approvePin: pin }));
+      const res = await run((pin) => api.post<{ return: SaleReturn; sale: Sale }>(`/api/pos/sales/${sale.id}/return`, { lines, method, reason, approvePin: pin }));
       toast(`Qaytarildi: ${formatPrice(total)}`);
       onDone();
-      onClose();
+      // Asl chek fiskal bo'lsa — qaytarishni ham ERA'da urib, QR-ni biriktirish
+      if (settings?.fiscal.mode !== "off" && (res.return.fiscal.status === "pending" || res.return.fiscal.status === "error")) {
+        setDone({ ret: res.return, sale: res.sale });
+        setBusy(false);
+      } else onClose();
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -76,19 +86,32 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
       title="Tovarni qaytarish"
       wide
       footer={
-        sale && (
-          <>
-            <Button variant="soft" onClick={onClose}>
-              Bekor
-            </Button>
-            <Button variant="danger" busy={busy} disabled={!total} onClick={submit}>
-              <RotateCcw /> {formatPrice(total)} qaytarish
-            </Button>
-          </>
+        done ? (
+          <Button onClick={onClose}>Tayyor</Button>
+        ) : (
+          sale && (
+            <>
+              <Button variant="soft" onClick={onClose}>
+                Bekor
+              </Button>
+              <Button variant="danger" busy={busy} disabled={!total} onClick={submit}>
+                <RotateCcw /> {formatPrice(total)} qaytarish
+              </Button>
+            </>
+          )
         )
       }
     >
-      {!sale && (
+      {done && (
+        <div className="flex flex-col gap-3">
+          <p className="text-[14px]">
+            Qaytarish {done.ret.number} saqlandi. Asl chek fiskal — endi ERA terminalida <b>«Xaridni qaytarish»</b> qiling va chiqqan chekdagi QR-kodni skanerlang.
+          </p>
+          <EraGuide sale={done.sale} ret={done.ret} />
+          <FiscalAttach<SaleReturn> kind="return" id={done.ret.id} fiscal={done.ret.fiscal} autoFocus onDone={(r) => setDone({ ...done, ret: r })} />
+        </div>
+      )}
+      {!sale && !done && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -103,7 +126,7 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
           <Button type="submit">Topish</Button>
         </form>
       )}
-      {sale && (
+      {sale && !done && (
         <>
           <p className="text-[14px] text-muted">
             Chek № {sale.number} · {formatDate(sale.createdAt)} {formatTime(sale.createdAt)} · {formatPrice(sale.total)}
@@ -227,3 +250,7 @@ export function ShiftSummary({ shift }: { shift: Shift }) {
   );
 }
 
+/** total ning part/whole ulushi, butun so'mga yaxlitlangan (backend ops._share bilan bir xil). */
+function share(total: number, part: number, whole: number) {
+  return whole ? Math.floor((2 * total * part + whole) / (2 * whole)) : 0;
+}

@@ -209,7 +209,7 @@ export function ProductSearch({ onPick, placeholder = "Tovar nomi, kod yoki shtr
             const exact = items.find((p) => p.barcodes.some((b) => b.code === term) || p.code === term);
             if (exact) return pick(exact);
             try {
-              const r = await api.get<{ product: Product }>(`/api/pos/scan/${encodeURIComponent(term)}`);
+              const r = await api.get<{ product: Product }>("/api/pos/scan", { code: term });
               pick(r.product);
             } catch {
               if (items[hi]) pick(items[hi]);

@@ -61,9 +61,11 @@ DEFAULTS: dict[str, dict] = {
         "onLowStock": True,
     },
     "fiscal": {
-        # manual — kassir chekni fiskal apparatda alohida uradi; api — integratsiya (apparat modeli aniqlangach)
+        # manual — kassir ERA terminalida (PAX A930) uradi va chekdagi QR-ni skanerlaydi; api — ERA·API (bulut)
         "mode": "manual",
-        "deviceModel": "",
+        "deviceModel": "PAX A930 (ERA)",
+        # Fiskal modul raqami (chekda "FM ID", masalan UZ210317250177). To'ldirilsa — boshqa apparat cheki qabul qilinmaydi
+        "fmId": "",
         "apiUrl": "",
         "apiKey": "",
     },
@@ -82,6 +84,50 @@ async def get_all(session: AsyncSession) -> dict:
     return {g: await get(session, g) for g in DEFAULTS}
 
 
+CHOICES: dict[tuple[str, str], tuple] = {
+    ("tax", "regime"): ("turnover", "vat"),
+    ("fiscal", "mode"): ("off", "manual", "api"),
+    ("pos", "receiptWidth"): (58, 80),
+}
+
+
+def _coerce(group: str, key: str, value):
+    """Qiymatni standart qiymat turiga keltiradi; noto'g'ri bo'lsa ValueError (sabab bilan)."""
+    default = DEFAULTS[group][key]
+    try:
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                raise ValueError
+            out = value
+        elif isinstance(default, int):
+            if isinstance(value, bool) or value in (None, ""):
+                raise ValueError
+            out = int(round(float(value)))
+            if out < 0:
+                raise ValueError
+        elif isinstance(default, float):
+            if isinstance(value, bool) or value in (None, ""):
+                raise ValueError
+            out = float(value)
+            if not 0 <= out <= 100:
+                raise ValueError
+        else:
+            out = "" if value is None else str(value).strip()[:500]
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"«{key}» qiymati noto'g'ri") from e
+    if key.endswith("Time"):
+        hh, _, mm = out.partition(":")
+        if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
+            raise ValueError(f"«{key}»: vaqt SS:DD ko'rinishida bo'lsin (masalan 21:00)")
+        out = f"{int(hh):02d}:{int(mm):02d}"
+    if key == "weeklyReportDay" and out > 6:
+        raise ValueError("Hafta kuni 0 (dushanba) — 6 (yakshanba)")
+    choices = CHOICES.get((group, key))
+    if choices and out not in choices:
+        raise ValueError(f"«{key}»: {', '.join(map(str, choices))} dan biri bo'lsin")
+    return out
+
+
 async def patch(session: AsyncSession, group: str, data: dict) -> dict:
     if group not in DEFAULTS:
         raise KeyError(group)
@@ -90,7 +136,7 @@ async def patch(session: AsyncSession, group: str, data: dict) -> dict:
     current = dict(row.value) if row and isinstance(row.value, dict) else {}
     for k, v in data.items():
         if k in allowed:
-            current[k] = v
+            current[k] = _coerce(group, k, v)
     if row:
         row.value = current
     else:

@@ -39,6 +39,7 @@ type Dashboard = {
     lowStock: { productId: number; product: string; baseUnit: string; have: number; min: number }[];
     overdueDebts: { id: number; name: string; phone: string; debt: number; days: number }[];
     fiscalPending: number;
+    fiscalReturnsPending: number;
   };
   shift: Shift | null;
   balances: { cash: number; bank: number } | null;
@@ -246,9 +247,11 @@ export default function DashboardPage() {
           )}
         </Card>
       </div>
-      {data.alerts.fiscalPending > 0 && (
-        <p className="neu-inset mt-6 flex items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-brass">
-          <AlertTriangle className="size-4" /> {data.alerts.fiscalPending} ta chek fiskal apparatga yuborilmagan.{" "}
+      {(data.alerts.fiscalPending > 0 || data.alerts.fiscalReturnsPending > 0) && (
+        <p className="neu-inset mt-6 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-brass">
+          <AlertTriangle className="size-4" />
+          {data.alerts.fiscalPending > 0 && <>{data.alerts.fiscalPending} ta chek ERA (fiskal) apparatida urilmagan yoki biriktirilmagan.</>}
+          {data.alerts.fiscalReturnsPending > 0 && <>{data.alerts.fiscalReturnsPending} ta qaytarish ERA&apos;da urilmagan.</>}{" "}
           <Link href="/sales?fiscal=pending" className="underline">
             Koʻrish
           </Link>

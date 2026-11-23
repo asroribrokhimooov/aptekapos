@@ -10,6 +10,7 @@ import { Badge, Button, Confirm, ErrorNote, Field, Input, Modal, MoneyInput, Seg
 import { CustomerPicker, useApproval } from "@/components/pickers";
 import { PrintArea, SaleReceipt, ShiftReceipt } from "@/components/receipt";
 import { ReturnModal, ShiftSummary } from "@/components/sale-tools";
+import { EraGuide, FiscalAttach, FiscalScanPicker, fixLayout, isFiscalQr } from "@/components/fiscal";
 
 type CartItem = { key: string; product: Product; unitId: number; qty: number; price: number | null; discount: number; codes: string[] };
 type Held = { id: number; label: string; payload: { items: CartItem[]; customer: Customer | null; discountPct: number; discount: number }; createdAt: string };
@@ -35,6 +36,8 @@ export default function PosPage() {
   const [modal, setModal] = useState<null | "pay" | "customer" | "discount" | "held" | "return" | "close" | "marking" | "cashop">(null);
   const [receipt, setReceipt] = useState<Sale | null>(null);
   const [printShift, setPrintShift] = useState<Shift | null>(null);
+  // Asosiy qidiruvga ERA chekining QR-kodi skanerlansa — qaysi sotuvga biriktirishni so'raymiz
+  const [fiscalScan, setFiscalScan] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
   const loadShift = useCallback(() => api.get<Shift | null>("/api/shifts/current").then(setShift, () => setShift(null)), []);
@@ -75,12 +78,15 @@ export default function PosPage() {
 
   const update = (key: string, patch: Partial<CartItem>) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
   const remove = (key: string) => setItems((list) => list.filter((i) => i.key !== key));
-  const clear = () => {
+  const reset = () => {
     setItems([]);
     setCustomer(null);
     setDiscount(0);
     setDiscountPct(0);
     setHeldId(null);
+  };
+  const clear = () => {
+    reset();
     focusSearch();
   };
 
@@ -108,7 +114,7 @@ export default function PosPage() {
       } else if (e.key === "F8") {
         e.preventDefault();
         hold();
-      } else if (!modal && !receipt && document.activeElement === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      } else if (!modal && !receipt && !fiscalScan && document.activeElement === document.body && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
         // Skaner sahifaga yozsa — qidiruv maydoniga yo'naltiramiz
         search.current?.focus();
       }
@@ -150,7 +156,7 @@ export default function PosPage() {
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
         {/* Chap: qidiruv va savat */}
         <section className="neu flex min-h-[420px] min-w-0 flex-col rounded-[24px] p-3 md:p-4">
-          <ScanBox inputRef={search} onAdd={add} />
+          <ScanBox inputRef={search} onAdd={add} onFiscal={setFiscalScan} />
           <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
             {items.length === 0 ? (
               <div className="grid h-full min-h-60 place-items-center text-center text-muted">
@@ -280,33 +286,37 @@ export default function PosPage() {
         onChange={(codes) => selected && update(selected, { codes })}
       />
 
-      <PayModal
-        open={modal === "pay"}
-        total={total}
-        customer={customer}
-        onClose={() => {
-          setModal(null);
-          focusSearch();
-        }}
-        onPay={async (payments, note) => {
-          const body = (pin?: string) => ({
-            lines: items.map((i) => ({ productId: i.product.id, unitId: i.unitId, qty: i.qty, price: i.price ?? undefined, discount: i.discount, markingCodes: i.codes })),
-            payments,
-            customerId: customer?.id ?? null,
-            discount,
-            discountPct,
-            note,
-            heldId,
-            approvePin: pin,
-          });
-          const sale = await approval.run((pin) => api.post<Sale>("/api/pos/sales", body(pin)));
-          setModal(null);
-          setReceipt(sale);
-          clear();
-          loadShift();
-          if (settings?.pos.autoPrint) window.setTimeout(() => window.print(), 150);
-        }}
-      />
+      {modal === "pay" && (
+        <PayModal
+          open
+          total={total}
+          customer={customer}
+          onClose={() => {
+            setModal(null);
+            focusSearch();
+          }}
+          onPay={async (payments, note, clientRef) => {
+            const body = (pin?: string) => ({
+              lines: items.map((i) => ({ productId: i.product.id, unitId: i.unitId, qty: i.qty, price: i.price ?? undefined, discount: i.discount, markingCodes: i.codes })),
+              payments,
+              customerId: customer?.id ?? null,
+              discount,
+              discountPct,
+              note,
+              heldId,
+              approvePin: pin,
+              clientRef,
+            });
+            const sale = await approval.run((pin) => api.post<Sale>("/api/pos/sales", body(pin)));
+            setModal(null);
+            setReceipt(sale);
+            // Fokusni qidiruvga qaytarmaymiz: chek oynasida QR maydoni (ERA cheki uchun) fokusda turadi
+            reset();
+            loadShift();
+            if (settings?.pos.autoPrint) window.setTimeout(() => window.print(), 150);
+          }}
+        />
+      )}
 
       <HeldModal
         open={modal === "held"}
@@ -343,6 +353,17 @@ export default function PosPage() {
             focusSearch();
           }}
           onUpdate={setReceipt}
+        />
+      )}
+
+      {fiscalScan && (
+        <FiscalScanPicker
+          scan={fiscalScan}
+          shiftId={shift.id}
+          onClose={() => {
+            setFiscalScan(null);
+            focusSearch();
+          }}
         />
       )}
 
@@ -383,7 +404,7 @@ export default function PosPage() {
 
 // ---------------------------------------------------------------- Qidiruv / skaner
 
-function ScanBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (p: Product, unitId?: number | null, code?: string | null) => void }) {
+function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (p: Product, unitId?: number | null, code?: string | null) => void; onFiscal: (scan: string) => void }) {
   const toast = useToast();
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 180);
@@ -426,9 +447,16 @@ function ScanBox({ inputRef, onAdd }: { inputRef: React.RefObject<HTMLInputEleme
   const submit = async () => {
     const term = q.trim();
     if (!term) return;
+    if (isFiscalQr(term)) {
+      // Bu tovar emas — ERA fiskal chekining QR-kodi
+      setQ("");
+      setResults([]);
+      onFiscal(fixLayout(term));
+      return;
+    }
     if (results.length && !/^\d{6,}$/.test(term) && term.length < 40) return pick(results[hi] ?? results[0]);
     try {
-      const r = await api.get<{ product: Product; unitId: number | null; markingCode: string | null }>(`/api/pos/scan/${encodeURIComponent(term)}`);
+      const r = await api.get<{ product: Product; unitId: number | null; markingCode: string | null }>("/api/pos/scan", { code: term });
       pick(r.product, r.unitId, r.markingCode);
     } catch (e) {
       if (results.length) return pick(results[0]);
@@ -777,13 +805,15 @@ function MarkingModal({ open, item, onClose, onChange }: { open: boolean; item: 
 
 type Payments = { cash: number; card: number; transfer: number; credit: number };
 
-function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; total: number; customer: Customer | null; onClose: () => void; onPay: (p: Payments, note: string) => Promise<void> }) {
+function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; total: number; customer: Customer | null; onClose: () => void; onPay: (p: Payments, note: string, clientRef: string) => Promise<void> }) {
   const [mode, setMode] = useState<"cash" | "card" | "transfer" | "credit" | "mixed">("cash");
-  const [p, setP] = useState<Payments>({ cash: 0, card: 0, transfer: 0, credit: 0 });
+  const [p, setP] = useState<Payments>({ cash: total, card: 0, transfer: 0, credit: 0 });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cashRef = useRef<HTMLInputElement>(null);
+  // Har to'lov oynasi uchun bir martalik kalit: javob kelmay qolib qayta bosilsa, server ikkinchi chek yaratmaydi
+  const [clientRef] = useState(newRef);
 
   useEffect(() => {
     if (!open) return;
@@ -821,7 +851,7 @@ function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; to
     setBusy(true);
     setError(null);
     try {
-      await onPay(p, note);
+      await onPay(p, note, clientRef);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -875,7 +905,7 @@ function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; to
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {(mode === "cash" || mode === "mixed") && (
             <Field label="Naqd berildi">
-              <MoneyInput ref={cashRef} value={p.cash} onValue={(v) => setP({ ...p, cash: v })} className="h-14 text-[20px]" />
+              <MoneyInput ref={cashRef} autoFocus value={p.cash} onValue={(v) => setP({ ...p, cash: v })} className="h-14 text-[20px]" />
             </Field>
           )}
           {(mode === "card" || mode === "mixed") && (
@@ -927,9 +957,8 @@ function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; to
 
 function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => void; onUpdate: (s: Sale) => void }) {
   const { settings } = useSession();
-  const [fiscal, setFiscal] = useState("");
-  const toast = useToast();
   const manual = settings?.fiscal.mode === "manual";
+  const needFiscal = sale.fiscal.status === "pending" || sale.fiscal.status === "error";
   return (
     <Modal
       open
@@ -940,7 +969,7 @@ function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => 
           <Button variant="soft" onClick={() => window.print()}>
             <Printer /> Chop etish
           </Button>
-          <Button autoFocus onClick={onClose}>
+          <Button autoFocus={!(manual && needFiscal)} onClick={onClose}>
             Yangi sotuv
           </Button>
         </>
@@ -971,26 +1000,14 @@ function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => 
           Nasiyaga: {formatPrice(sale.paidCredit)} · {sale.customer}ning umumiy qarzi {formatPrice(sale.customerDebt)}
         </p>
       )}
-      {manual && sale.fiscal.status !== "done" && (
-        <form
-          className="mt-5 flex gap-2"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              onUpdate(await api.post<Sale>(`/api/pos/sales/${sale.id}/fiscal`, { number: fiscal }));
-              toast("Fiskal chek raqami saqlandi");
-            } catch (err) {
-              toast((err as Error).message, "bad");
-            }
-          }}
-        >
-          <Input value={fiscal} onChange={(e) => setFiscal(e.target.value)} placeholder="Fiskal apparatdagi chek raqami (ixtiyoriy)" />
-          <Button type="submit" variant="soft" disabled={!fiscal.trim()}>
-            Saqlash
-          </Button>
-        </form>
+      {manual && needFiscal && (
+        <div className="mt-5">
+          <EraGuide sale={sale} />
+        </div>
       )}
-      {sale.fiscal.status === "done" && <p className="mt-4 text-[13px] text-ok">Fiskal chek: {sale.fiscal.number}</p>}
+      <div className="mt-3">
+        <FiscalAttach<Sale> kind="sale" id={sale.id} fiscal={sale.fiscal} onDone={onUpdate} autoFocus={manual && needFiscal} />
+      </div>
     </Modal>
   );
 }
@@ -1214,6 +1231,16 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
         }
       >
         <ShiftSummary shift={s} />
+        {s.report?.fiscalPending && (s.report.fiscalPending.count > 0 || s.report.fiscalPending.returnsCount > 0) && (
+          <p className="neu-inset mt-4 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-brass">
+            <AlertTriangle className="size-4" />
+            ERA’da urilmagan: {s.report.fiscalPending.count} chek ({formatPrice(s.report.fiscalPending.total)})
+            {s.report.fiscalPending.returnsCount > 0 && `, ${s.report.fiscalPending.returnsCount} qaytarish`}. Smenani yopishdan oldin ularni ERA’da urib, QR-kodini biriktiring.{" "}
+            <a href="/sales?fiscal=pending" target="_blank" rel="noreferrer" className="underline">
+              Roʻyxat
+            </a>
+          </p>
+        )}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <Field label="Kassadagi naqd pulni sanab kiriting">
             <MoneyInput autoFocus value={counted} onValue={setCounted} className="h-14 text-[20px]" />
@@ -1245,4 +1272,9 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
       />
     </>
   );
+}
+
+function newRef() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }

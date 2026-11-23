@@ -141,6 +141,7 @@ export function ShiftReceipt({ shift, settings, mode = "summary" }: { shift: Shi
           <Row left="Kassada bo'lishi kerak" right={formatNumber(shift.expectedCash ?? r.expectedCash)} bold />
           {shift.countedCash !== null && <Row left="Sanaldi" right={formatNumber(shift.countedCash)} />}
           {shift.difference ? <Row left={shift.difference < 0 ? "Kamomad" : "Ortiqcha"} right={formatNumber(Math.abs(shift.difference))} bold /> : null}
+          {r.fiscalPending && r.fiscalPending.count > 0 && <Row left={`ERA'da urilmagan (${r.fiscalPending.count} chek)`} right={formatNumber(r.fiscalPending.total)} bold />}
           {mode === "full" && (
             <>
               <Line />

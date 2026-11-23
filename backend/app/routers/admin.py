@@ -1,17 +1,15 @@
 """Xodimlar (foydalanuvchilar), sozlamalar, jurnal, zaxira nusxa."""
 
 from datetime import date
-from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import Field
 from sqlalchemy import func, or_, select
 
+from app import backup as backup_mod
 from app import store
 from app.audit import ACTION_LABELS, record
-from app.config import get_settings
-from app.db import engine, now
 from app.deps import ROLE_LABELS, ROLES, Me, Session, UserDep
 from app.ledger import ACCOUNTS
 from app.models import AuditLog, User
@@ -158,7 +156,10 @@ async def settings_patch(group: str, data: dict, session: Session, request: Requ
         data.pop("apiKey")
     if group == "tax" and data.get("regime") not in (None, "turnover", "vat"):
         raise HTTPException(422, "Soliq rejimi: turnover yoki vat")
-    value = await store.patch(session, group, data)
+    try:
+        value = await store.patch(session, group, data)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     record(session, request, "settings.update", group, {k: v for k, v in data.items() if k != "apiKey"})
     await session.commit()
     return value
@@ -167,21 +168,12 @@ async def settings_patch(group: str, data: dict, session: Session, request: Requ
 @router.get("/settings/backup")
 async def backup(request: Request, session: Session):
     """SQLite bazaning to'liq nusxasini yuklab beradi (faqat ega)."""
-    url = get_settings().database_url
-    if not url.startswith("sqlite"):
+    if not backup_mod.supported():
         raise HTTPException(400, "Zaxira nusxa faqat SQLite uchun; Postgres'da pg_dump ishlating")
-    dest = _backup_target()
-    async with engine.connect() as conn:
-        await conn.exec_driver_sql(f"VACUUM INTO '{dest.as_posix()}'")
+    dest = await backup_mod.make()
     record(session, request, "settings.update", "backup", {"file": dest.name})
     await session.commit()
     return FileResponse(dest, filename=dest.name, media_type="application/octet-stream")
-
-
-def _backup_target() -> Path:
-    folder = Path(get_settings().backup_dir)
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder / f"aptekapos-{now():%Y%m%d-%H%M%S}.db"
 
 
 @router.get("/audit")

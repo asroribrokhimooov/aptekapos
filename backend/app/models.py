@@ -374,6 +374,8 @@ class Sale(Base):
     returned_total: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
     approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Kassa oynasining bir martalik kaliti: javob yo'qolib qayta yuborilsa, ikkinchi chek yaratilmaydi
+    client_ref: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True, index=True)
     # Fiskal
     fiscal_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|done|error
     fiscal_number: Mapped[str] = mapped_column(String(80), default="")
@@ -451,6 +453,12 @@ class SaleReturn(Base):
     method: Mapped[str] = mapped_column(String(12), default="cash")  # cash|card|transfer|credit
     is_void: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[str] = mapped_column(String(300), default="")
+    # Fiskal: asl chek fiskal bo'lsa, qaytarish ham ERA'da "Xaridni qaytarish" bilan urilishi kerak
+    fiscal_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|done|error
+    fiscal_number: Mapped[str] = mapped_column(String(80), default="")
+    fiscal_sign: Mapped[str] = mapped_column(String(120), default="")
+    fiscal_qr: Mapped[str] = mapped_column(String(400), default="")
+    fiscal_error: Mapped[str] = mapped_column(String(400), default="")
     lines: Mapped[list["SaleReturnLine"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
     sale: Mapped[Sale] = relationship(lazy="selectin")
 

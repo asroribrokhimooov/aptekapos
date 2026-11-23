@@ -204,14 +204,22 @@ export function Modal({ open, onClose, title, children, footer, wide, className 
       document.body.style.overflow = prev;
     };
   }, [open, onClose]);
+  useEffect(() => {
+    // Fokus orqadagi maydonda qolmasin (masalan kassa qidiruvi): aks holda yozilgan summa yoki Enter
+    // ochiq oynaga emas, orqadagi sahifaga ketadi. autoFocus'li element bo'lsa — u allaqachon fokusda.
+    if (!open) return;
+    const el = panel.current;
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  }, [open]);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <button type="button" aria-label="Yopish" onClick={onClose} className="absolute inset-0 cursor-default bg-scrim" />
       <div
         ref={panel}
+        tabIndex={-1}
         className={cn(
-          "relative flex max-h-[92dvh] w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg sm:rounded-[28px]",
+          "relative flex max-h-[92dvh] outline-none w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg sm:rounded-[28px]",
           wide === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
           className,
         )}

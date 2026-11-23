@@ -112,7 +112,17 @@ async def alerts(session) -> dict:
         )
     )
     fiscal_pending = int(
-        await session.scalar(select(func.count()).select_from(Sale).where(Sale.fiscal_status.in_(("pending", "error"))))
+        await session.scalar(
+            select(func.count())
+            .select_from(Sale)
+            .where(Sale.fiscal_status.in_(("pending", "error")), Sale.status != "void")
+        )
+        or 0
+    )
+    fiscal_returns = int(
+        await session.scalar(
+            select(func.count()).select_from(SaleReturn).where(SaleReturn.fiscal_status.in_(("pending", "error")))
+        )
         or 0
     )
     return {
@@ -133,6 +143,7 @@ async def alerts(session) -> dict:
             for c in overdue
         ],
         "fiscalPending": fiscal_pending,
+        "fiscalReturnsPending": fiscal_returns,
     }
 
 
@@ -177,6 +188,19 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
             by_day[k]["revenue"] += total
             by_day[k]["profit"] += total - cost
             by_day[k]["count"] += 1
+    # Qaytarish/bekor qilish o'z kunida ayiriladi (yuqoridagi "sof" ko'rsatkich bilan bir xil hisob)
+    back = (
+        await session.execute(
+            select(SaleReturn.created_at, SaleReturn.total, SaleReturn.cost_total).where(
+                SaleReturn.created_at >= series_start
+            )
+        )
+    ).all()
+    for created, total, cost in back:
+        k = created.date().isoformat()
+        if k in by_day:
+            by_day[k]["revenue"] -= total
+            by_day[k]["profit"] -= total - cost
     shift = await ops.open_shift(session)
     finance = me.role in ("owner", "manager", "accountant")
     data = {

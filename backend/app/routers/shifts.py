@@ -125,6 +125,20 @@ async def report(session, shift: Shift) -> dict:
             .group_by(CashMovement.kind)
         )
     ).all()
+    fiscal_sales = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(Sale.total), 0)).where(
+                Sale.shift_id == shift.id, Sale.fiscal_status.in_(("pending", "error")), Sale.status != "void"
+            )
+        )
+    ).one()
+    fiscal_returns = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(SaleReturn.total), 0)).where(
+                SaleReturn.shift_id == shift.id, SaleReturn.fiscal_status.in_(("pending", "error"))
+            )
+        )
+    ).one()
     cash_by_kind = {k: int(v) for k, v in moves}
     expected = shift.opening_cash + sum(cash_by_kind.values())
     returns_total = sum(int(r[2]) for r in rets)
@@ -154,6 +168,13 @@ async def report(session, shift: Shift) -> dict:
             for k, v in cash_by_kind.items()
         ],
         "expectedCash": expected,
+        # ERA (fiskal) apparatida urilmagan / biriktirilmagan cheklar va qaytarishlar
+        "fiscalPending": {
+            "count": int(fiscal_sales[0]),
+            "total": int(fiscal_sales[1]),
+            "returnsCount": int(fiscal_returns[0]),
+            "returnsTotal": int(fiscal_returns[1]),
+        },
         "products": await shift_products(session, shift.id),
     }
 
@@ -248,6 +269,12 @@ async def close_shift(data: CloseIn, session: Session, me: Me, request: Request)
     ]
     if diff:
         lines.append(f"{'⚠️ Kamomad' if diff < 0 else 'Ortiqcha'}: {notify.money(abs(diff))}")
+    fp = rep["fiscalPending"]
+    if fp["count"] or fp["returnsCount"]:
+        lines.append(
+            f"⚠️ ERA'da urilmagan: {fp['count']} chek ({notify.money(fp['total'])})"
+            + (f", {fp['returnsCount']} qaytarish" if fp["returnsCount"] else "")
+        )
     top = [p for p in rep["products"] if p["netQty"] > 0][:10]
     if top:
         lines += ["", "<b>Sotilgan tovarlar:</b>"]

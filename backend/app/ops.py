@@ -42,6 +42,11 @@ from app.models import (
 from app.stock import allocate, change_cost, move
 
 
+def _share(total: int, part: int, whole: int) -> int:
+    """total ning part/whole ulushi (butun so'm, yarmi yuqoriga) — jamlangan hisob uchun."""
+    return (2 * total * part + whole) // (2 * whole) if whole else 0
+
+
 def round_price(value: float, step: int) -> int:
     if step <= 1:
         return int(math.ceil(value))
@@ -272,14 +277,21 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
         supplier = await session.get(Supplier, p.supplier_id)
         supplier.debt -= p.total
     else:
-        credit = CASH
+        # Pul qaysi usulda to'langan bo'lsa (naqd/karta/o'tkazma) — o'sha hisobga qaytadi
+        paid = await session.scalar(
+            select(CashMovement).where(
+                CashMovement.ref_type == "purchase", CashMovement.ref_id == p.id, CashMovement.amount < 0
+            )
+        )
+        method = paid.method if paid else "cash"
+        credit = money_account(method)
         shift = await open_shift(session)
         cash_move(
             session,
-            method="cash",
+            method=method,
             amount=p.total,
             kind="purchase",
-            shift_id=shift.id if shift else None,
+            shift_id=shift.id if shift and method == "cash" else None,
             user_id=user.id,
             ref_type="purchase",
             ref_id=p.id,
@@ -549,12 +561,8 @@ async def create_return(
             raise HTTPException(404, "Chek qatori topilmadi")
         if qty <= 0 or qty > line.qty - line.returned_qty:
             raise HTTPException(422, f"«{line.name}»: qaytariladigan miqdor noto'g'ri")
-        if qty == line.qty - line.returned_qty:
-            # Oxirgi qaytarish — yaxlitlash qoldig'i qolmasin
-            already = round(line.total * line.returned_qty / line.qty)
-            amount = line.total - already
-        else:
-            amount = round(line.total * qty / line.qty)
+        # Jamlangan ulush farqi: bir necha qismli qaytarish yig'indisi har doim qator summasiga teng chiqadi
+        amount = _share(line.total, line.returned_qty + qty, line.qty) - _share(line.total, line.returned_qty, line.qty)
         vat = split_vat(amount, line.vat_rate)
         base_left = qty * line.factor
         cost = 0
@@ -574,11 +582,16 @@ async def create_return(
             move(session, batch, back, c, "return", "return", ret.id, user.id)
         line.returned_qty += qty
         if line.marking_codes:
-            codes = line.marking_codes[:qty] if line.returned_qty < line.qty else line.marking_codes
-            for code in codes:
-                mc = await session.scalar(select(MarkingCode).where(MarkingCode.code == code))
-                if mc:
-                    mc.status = "returned"
+            # Hali qaytarilmagan kodlardan (oldingi qisman qaytarishda belgilanganlarini qayta olmaslik)
+            sold = list(
+                await session.scalars(
+                    select(MarkingCode).where(MarkingCode.code.in_(line.marking_codes), MarkingCode.status == "sold")
+                )
+            )
+            order = {c: i for i, c in enumerate(line.marking_codes)}
+            sold.sort(key=lambda m: order.get(m.code, 0))
+            for mc in sold if line.returned_qty >= line.qty else sold[:qty]:
+                mc.status = "returned"
         ret.lines.append(
             SaleReturnLine(
                 line_id=line.id, name=line.name, unit_name=line.unit_name, qty=qty, total=amount, vat=vat, cost=cost
@@ -591,6 +604,12 @@ async def create_return(
     sale.returned_total += total
     fully = all(line.returned_qty >= line.qty for line in sale.lines)
     sale.status = "void" if void and fully else "returned" if fully else "partial_return"
+    # Fiskal: asl chek fiskal apparatda urilgan bo'lsa — qaytarish ham urilishi kerak.
+    # Urilmagan chek bekor qilinsa — fiskal apparatda qilinadigan ish yo'q.
+    if sale.fiscal_status == "done":
+        ret.fiscal_status = "pending"
+    elif void and sale.fiscal_status in ("pending", "error"):
+        sale.fiscal_status, sale.fiscal_error = "none", ""
 
     if method == "credit":
         if not sale.customer_id:

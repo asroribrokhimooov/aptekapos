@@ -363,29 +363,39 @@ function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => 
         value={f.mode}
         onChange={(v) => set("mode", v)}
         options={[
-          { value: "manual", label: "Alohida apparat" },
-          { value: "api", label: "Integratsiya" },
+          { value: "manual", label: "ERA terminali (QR skaner)" },
+          ...(f.mode === "api" ? [{ value: "api" as const, label: "ERA·API" }] : []),
           { value: "off", label: "Oʻchiq" },
         ]}
       />
-      <p className="mt-3 text-[13px] text-muted">
-        {f.mode === "manual" && "Kassir sotuvni fiskal apparatda ham uradi va xohlasa chek raqamini tizimga kiritadi."}
-        {f.mode === "api" && "Sotuv avtomatik fiskal apparatga yuboriladi. Ulanish apparat modeli aniqlangandan soʻng sozlanadi."}
-        {f.mode === "off" && "Fiskal chek bilan bogʻlanmaydi (faqat sinov uchun)."}
-      </p>
-      <div className="mt-4 flex flex-col gap-3">
+      <div className="mt-3 text-[13px] text-muted">
+        {f.mode === "manual" && (
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>Sotuvni kassada yakunlang — ekranda ERA uchun roʻyxat (tovar, MXIK, toʻlov turi) chiqadi.</li>
+            <li>PAX A930 dagi ERA ilovasida «Savdo» qilib, xuddi shu tovar va summani uring.</li>
+            <li>ERA chiqargan chekdagi QR-kodni skaner bilan oʻqiting — chek raqami va fiskal imzo avtomatik biriktiriladi.</li>
+            <li>Qaytarishda ham xuddi shunday: ERA’da «Xaridni qaytarish», keyin QR.</li>
+          </ol>
+        )}
+        {f.mode === "api" && "ERA·API: sotuv avtomatik ERA serveriga yuboriladi (ERA hujjati asosida sozlanadi)."}
+        {f.mode === "off" && "Fiskal chek bilan bogʻlanmaydi (faqat sinov uchun — haqiqiy savdoda ishlatmang)."}
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <Field label="Apparat modeli">
-          <Input value={f.deviceModel} onChange={(e) => set("deviceModel", e.target.value)} placeholder="Masalan: … (modelini kiriting)" />
+          <Input value={f.deviceModel} onChange={(e) => set("deviceModel", e.target.value)} placeholder="PAX A930 (ERA)" />
+        </Field>
+        <Field label="FM ID (chekdagi fiskal modul raqami)" hint="Toʻldirilsa, boshqa apparat cheki biriktirilmaydi">
+          <Input value={f.fmId} onChange={(e) => set("fmId", e.target.value.trim().toUpperCase())} placeholder="UZ210317250177" />
         </Field>
         {f.mode === "api" && (
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="API manzili">
-              <Input value={f.apiUrl} onChange={(e) => set("apiUrl", e.target.value)} placeholder="http://192.168.1.50:8080" />
+          <>
+            <Field label="ERA API manzili">
+              <Input value={f.apiUrl} onChange={(e) => set("apiUrl", e.target.value)} placeholder="https://…" />
             </Field>
-            <Field label="API kaliti">
+            <Field label="API token / kalit">
               <Input type="password" value={f.apiKey} onChange={(e) => set("apiKey", e.target.value)} autoComplete="off" />
             </Field>
-          </div>
+          </>
         )}
       </div>
       {footer}

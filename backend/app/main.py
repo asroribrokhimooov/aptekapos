@@ -1,10 +1,11 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app import notify
+from app import backup, notify
 from app.config import get_settings
 from app.routers import (
     accounting,
@@ -33,7 +34,9 @@ async def lifespan(_: FastAPI):
     if not s.debug and ("dev-" in s.secret_key or s.admin_password == "apteka-admin" or "dev-" in s.service_token):
         raise RuntimeError("Production rejimida SECRET_KEY, ADMIN_PASSWORD va SERVICE_TOKEN almashtirilishi shart")
     await bootstrap()
+    task = asyncio.create_task(backup.loop())
     yield
+    task.cancel()
     await notify.close()
 
 

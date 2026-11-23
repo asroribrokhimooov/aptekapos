@@ -14,6 +14,8 @@ ACTION_LABELS = {
     "sale.return": "Qaytarish",
     "sale.void": "Chekni bekor qildi",
     "sale.price_override": "Narxni o'zgartirib sotdi",
+    "sale.fiscal": "Fiskal chekni biriktirdi",
+    "return.fiscal": "Qaytarish fiskal chekini biriktirdi",
     "shift.open": "Smena ochdi",
     "shift.close": "Smena yopdi",
     "product.create": "Tovar qo'shdi",

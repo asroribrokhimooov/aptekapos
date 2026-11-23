@@ -205,8 +205,11 @@ export type SaleReturn = {
   method: string;
   isVoid: boolean;
   reason: string;
-  lines: { name: string; unitName: string; qty: number; total: number }[];
+  fiscal: FiscalInfo;
+  lines: { lineId: number; name: string; unitName: string; qty: number; total: number }[];
 };
+
+export type FiscalInfo = { status: "none" | "pending" | "done" | "error"; number: string; sign: string; qr: string; error: string };
 
 export type Sale = {
   id: number;
@@ -234,7 +237,7 @@ export type Sale = {
   returnedTotal: number;
   note: string;
   approvedBy: string | null;
-  fiscal: { status: "none" | "pending" | "done" | "error"; number: string; sign: string; qr: string; error: string };
+  fiscal: FiscalInfo;
   lines: SaleLine[];
   linesCount?: number;
   returns?: SaleReturn[];
@@ -275,6 +278,7 @@ export type ShiftReport = {
   grossProfit: number;
   cashMoves: { kind: string; label: string; amount: number }[];
   expectedCash: number;
+  fiscalPending?: { count: number; total: number; returnsCount: number; returnsTotal: number };
   products?: ShiftProduct[];
 };
 
@@ -320,7 +324,7 @@ export type Settings = {
     onShiftDiff: boolean;
     onLowStock: boolean;
   };
-  fiscal: { mode: "off" | "manual" | "api"; deviceModel: string; apiUrl: string; apiKey: string };
+  fiscal: { mode: "off" | "manual" | "api"; deviceModel: string; fmId: string; apiUrl: string; apiKey: string };
 };
 
 export type Paged<T> = { total: number; items: T[] };

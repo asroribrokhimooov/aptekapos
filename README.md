@@ -79,9 +79,38 @@ Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumi
 
 Har bir operatsiya ikki joyga yoziladi: operatsiyaning o'zi (pul harakati, partiya qoldig'i, qarz) va buxgalteriya provodkasi. **Buxgalteriya → Tekshiruv** (va bosh sahifadagi belgi) kassa, bank, ombor qiymati, mijoz va yetkazib beruvchi qarzlari, ish haqi qarzini jurnal bilan tiyinigacha solishtiradi. Tannarx kasr bo'lsa ham farq chiqmaydi: har bir harakat qiymati "oldingi qoldiq qiymati − keyingi qoldiq qiymati" sifatida hisoblanadi. Qoldiqni qo'lda o'zgartirish faqat sabab bilan bo'ladi va jurnalga "kim, qachon, nechtadan nechtaga" bo'lib yoziladi.
 
-## Fiskal apparat
+## Fiskal apparat: PAX A930 + ERA
 
-Hozircha `manual` rejim: kassir chekni alohida fiskal apparatda uradi, xohlasa raqamini tizimga kiritadi. Apparat modeli ma'lum bo'lgach, `backend/app/fiscal.py` dagi `ApiFiscal` adapteri yoziladi va `api` rejimi yoqiladi.
+Aptekadagi fiskal kassa — **PAX A930** (Android smart-terminal) va unda **ERA** virtual kassa ilovasi (chekda «FM ID», «Fiskal imzo» va soliq.uz QR-kodi bor). Ikki rejim bor (Sozlamalar → Fiskal apparat):
+
+**1. ERA terminali (QR skaner) — hozir ishlaydi, standart.**
+1. Kassada sotuvni yakunlang — oynada ERA uchun ro'yxat chiqadi: tovarlar, **MXIK kodlari**, narx, to'lov turi (naqd/karta).
+2. A930 dagi ERA'da «Savdo» qilib, shu tovarlar va summani uring.
+3. ERA chiqargan chekdagi **QR-kodni** kassa skaneri bilan o'qiting (kursor «QR-kodni skanerlang» maydonida turadi) — chek raqami, fiskal imzo va FM ID sotuvga avtomatik biriktiriladi. QR o'qilmasa, chek raqamini qo'lda yozing.
+4. Qaytarishda: tizim qaytarishdan keyin xuddi shunday oyna ochadi — ERA'da «Xaridni qaytarish», so'ng QR.
+
+Himoyalar:
+- QR-kod tasodifan **tovar qidiruv maydoniga** skanerlansa ham tizim uni taniydi va «qaysi chekka biriktiramiz?» deb shu smenadagi urilmagan cheklarni ko'rsatadi.
+- Bitta fiskal chekni ikki sotuvga biriktirib bo'lmaydi. ERA cheki sotuvdan 30 daqiqadan ko'p oldin urilgan bo'lsa (boshqa xaridorning cheki bo'lishi mumkin) — tasdiq so'raladi.
+- Sozlamalar → Fiskal apparat → **FM ID** ga chekdagi «FM ID» ni (masalan `UZ210317250177`) yozing — boshqa apparat cheki qabul qilinmaydi.
+- Urilmagan chek bekor qilinsa, fiskal talab qilinmaydi. Fiskal chek qaytarilsa — qaytarish ham ERA'da urilishi so'raladi.
+- Urilmagan cheklar: bosh sahifada ogohlantirish, **Cheklar → «ERA'da urilmagan»** filtri, smena yopish oynasida, Z-hisobotda va Telegram xabarida.
+
+> Skaner QR-kodni o'qiy olishi uchun **2D skaner** kerak (1D lazer skaner faqat shtrix-kod o'qiydi). Windows klaviaturasi rus yoki o'zbek kirill tartibida bo'lsa ham skaner matni avtomatik to'g'rilanadi.
+
+**2. ERA·API integratsiya — keyinroq (ERA'dan hujjat va token olingach).**
+ERA (Arca) 1C/ERP tizimlari uchun HTTPS API beradi (token yoki API-kalit bilan). Ulanganda har bir sotuv va qaytarish kassirsiz avtomatik fiskallanadi. Tizimda bu uchun hamma narsa tayyor (`backend/app/fiscal.py` → `ApiFiscal`): navbat, xato bo'lsa «Qayta yuborish», qaytarishda asl chekka havola. ERA'dan API hujjati olingach faqat so'rov/javob maydonlari moslanadi.
+ERA qo'llab-quvvatlash: +998 78 120-23-23, info@era.uz, Telegram: t.me/eramarkingsupport.
+
+Har bir tovarda **MXIK (IKPU) kodi** va o'lchov birligi kodi to'ldirilgan bo'lishi kerak (tasnif.soliq.uz) — ERA ham shu kodni talab qiladi.
+
+## Zaxira nusxa
+
+Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BACKUP_DIR` ni boshqa diskka yoki Google Drive/OneDrive papkasiga yo'naltiring. Qo'lda: Sozlamalar → «Zaxira nusxani yuklab olish».
+
+## Yangilash
+
+Barcha AptekaPOS oynalarini yoping va `Yangilash.bat` ni ishga tushiring: bazaning nusxasini oladi, yangi kodni tortadi, kutubxonalarni o'rnatadi va panelni qayta yig'adi.
 
 ## Testlar
 
@@ -90,7 +119,3 @@ cd backend && uv run pytest && uv run ruff check .
 cd bot && uv run pytest
 cd web && pnpm lint && pnpm build
 ```
-
-## Zaxira
-
-Sozlamalar → «Zaxira nusxani yuklab olish» (faqat ega). Har hafta tashqi diskka saqlang.

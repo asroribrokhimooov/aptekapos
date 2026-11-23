@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Ban, Printer, RotateCcw, Search } from "lucide-react";
 import { api, type Paged, type Sale, type SaleReturn } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -10,13 +11,25 @@ import { Badge, Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, 
 import { useApproval } from "@/components/pickers";
 import { PrintArea, SaleReceipt, paymentSummary } from "@/components/receipt";
 import { ReturnModal } from "@/components/sale-tools";
+import { EraGuide, FiscalAttach, fiscalLabel } from "@/components/fiscal";
 
 type SalesOut = Paged<Sale> & { sum: number; returned: number };
 
 const statusTone = { completed: "ok", returned: "bad", partial_return: "warn", void: "bad" } as const;
 
 export default function SalesPage() {
+  return (
+    <Suspense>
+      <SalesContent />
+    </Suspense>
+  );
+}
+
+function SalesContent() {
+  const search = useSearchParams();
   const [tab, setTab] = useState<"sales" | "returns">("sales");
+  // Bosh sahifadagi "fiskal urilmagan" havolasi: /sales?fiscal=pending — barcha davr bo'yicha
+  const [fiscal, setFiscal] = useState(search.get("fiscal") === "pending" ? "pending" : "");
   const [range, setRange] = useState<Range>({ from: isoDate(), to: isoDate() });
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 300);
@@ -25,9 +38,10 @@ export default function SalesPage() {
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<number | null>(null);
 
-  const params = { from: range.from, to: range.to, q: dq, payment, status };
-  const sales = useData(() => (tab === "sales" ? api.get<SalesOut>("/api/sales", { ...params, page, size: 50 }) : Promise.resolve(null)), [tab, range.from, range.to, dq, payment, status, page]);
-  const returns = useData(() => (tab === "returns" ? api.get<SaleReturn[]>("/api/sales/returns", { from: range.from, to: range.to }) : Promise.resolve(null)), [tab, range.from, range.to]);
+  const dates = fiscal ? {} : { from: range.from, to: range.to };
+  const params = { ...dates, q: dq, payment, status, fiscal };
+  const sales = useData(() => (tab === "sales" ? api.get<SalesOut>("/api/sales", { ...params, page, size: 50 }) : Promise.resolve(null)), [tab, range.from, range.to, dq, payment, status, fiscal, page]);
+  const returns = useData(() => (tab === "returns" ? api.get<SaleReturn[]>("/api/sales/returns", { ...dates, fiscal }) : Promise.resolve(null)), [tab, range.from, range.to, fiscal]);
 
   return (
     <>
@@ -45,12 +59,26 @@ export default function SalesPage() {
             { value: "returns", label: "Qaytarishlar" },
           ]}
         />
-        <DateRange
-          value={range}
-          onChange={(r) => {
-            setRange(r);
+        {!fiscal && (
+          <DateRange
+            value={range}
+            onChange={(r) => {
+              setRange(r);
+              setPage(1);
+            }}
+          />
+        )}
+        <Segmented
+          label="Fiskal"
+          value={fiscal}
+          onChange={(v) => {
+            setFiscal(v);
             setPage(1);
           }}
+          options={[
+            { value: "", label: "Hammasi" },
+            { value: "pending", label: "ERA'da urilmagan" },
+          ]}
         />
       </div>
 
@@ -125,6 +153,7 @@ export default function SalesPage() {
                         </Td>
                         <Td>
                           <Badge tone={statusTone[s.status]}>{saleStatusLabel[s.status]}</Badge>
+                          {(s.fiscal.status === "pending" || s.fiscal.status === "error") && s.status !== "void" && <span className="mt-1 block text-[11px] text-brass">fiskal: {fiscalLabel(s.fiscal)}</span>}
                         </Td>
                       </tr>
                     ))}
@@ -152,6 +181,7 @@ export default function SalesPage() {
                   <Th>Tovarlar</Th>
                   <Th>Sabab</Th>
                   <Th>Usul</Th>
+                  <Th>Fiskal</Th>
                   <Th right>Summa</Th>
                 </tr>
               </thead>
@@ -166,6 +196,7 @@ export default function SalesPage() {
                     <Td className="max-w-72 truncate text-[13px]">{r.lines.map((l) => `${l.name} ×${l.qty}`).join(", ")}</Td>
                     <Td className="text-muted">{r.reason || "—"}</Td>
                     <Td>{({ cash: "Naqd", card: "Karta", transfer: "Oʻtkazma", credit: "Qarzdan" } as Record<string, string>)[r.method] ?? r.method}</Td>
+                    <Td className={r.fiscal.status === "pending" || r.fiscal.status === "error" ? "text-brass" : "text-muted"}>{fiscalLabel(r.fiscal)}</Td>
                     <Td right className="text-sale">
                       −{formatNumber(r.total)}
                     </Td>
@@ -200,7 +231,11 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const [fiscal, setFiscal] = useState("");
+
+  const refresh = () => {
+    reload();
+    onChanged();
+  };
 
   const voidSale = async () => {
     if (!sale) return;
@@ -302,41 +337,31 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
               {sale.paidCard > 0 && <Row k="Karta" v={formatPrice(sale.paidCard)} />}
               {sale.paidTransfer > 0 && <Row k="Oʻtkazma" v={formatPrice(sale.paidTransfer)} />}
               {sale.paidCredit > 0 && <Row k="Nasiya" v={formatPrice(sale.paidCredit)} />}
-              <Row k="Fiskal" v={sale.fiscal.status === "done" ? sale.fiscal.number || "urilgan" : sale.fiscal.status === "error" ? "xato" : sale.fiscal.status === "pending" ? "kutilmoqda" : "—"} />
+              <Row k="Fiskal (ERA)" v={fiscalLabel(sale.fiscal)} />
               {sale.note && <p className="mt-2 text-[13px] text-muted">{sale.note}</p>}
             </div>
           </div>
-          {settings?.fiscal.mode === "manual" && sale.fiscal.status !== "done" && sale.status !== "void" && (
-            <form
-              className="mt-4 flex gap-2"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                try {
-                  await api.post(`/api/pos/sales/${sale.id}/fiscal`, { number: fiscal });
-                  toast("Fiskal chek raqami saqlandi");
-                  reload();
-                } catch (err) {
-                  toast((err as Error).message, "bad");
-                }
-              }}
-            >
-              <Input value={fiscal} onChange={(e) => setFiscal(e.target.value)} placeholder="Fiskal chek raqami" />
-              <Button type="submit" variant="soft" disabled={!fiscal.trim()}>
-                Biriktirish
-              </Button>
-            </form>
+          {sale.status !== "void" && (
+            <div className="mt-4 flex flex-col gap-3">
+              {settings?.fiscal.mode === "manual" && (sale.fiscal.status === "pending" || sale.fiscal.status === "error") && <EraGuide sale={sale} />}
+              <FiscalAttach<Sale> kind="sale" id={sale.id} fiscal={sale.fiscal} onDone={refresh} />
+            </div>
           )}
           {sale.returns && sale.returns.length > 0 && (
             <div className="mt-5">
               <p className="mb-2 text-[13px] font-medium text-muted">Qaytarishlar</p>
               <ul className="flex flex-col gap-1.5">
                 {sale.returns.map((r) => (
-                  <li key={r.id} className="neu-inset flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-[13px]">
-                    <span className="min-w-0">
-                      {r.number} · {formatDateTime(r.createdAt)} · {r.lines.map((l) => `${l.name} ×${l.qty}`).join(", ")}
-                      {r.reason && <span className="text-muted"> · {r.reason}</span>}
-                    </span>
-                    <Money value={-r.total} className="text-sale" />
+                  <li key={r.id} className="neu-inset flex flex-col gap-2 rounded-2xl px-4 py-2.5 text-[13px]">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="min-w-0">
+                        {r.number} · {formatDateTime(r.createdAt)} · {r.lines.map((l) => `${l.name} ×${l.qty}`).join(", ")}
+                        {r.reason && <span className="text-muted"> · {r.reason}</span>}
+                      </span>
+                      <Money value={-r.total} className="text-sale" />
+                    </div>
+                    {settings?.fiscal.mode === "manual" && (r.fiscal.status === "pending" || r.fiscal.status === "error") && <EraGuide sale={sale} ret={r} />}
+                    <FiscalAttach<SaleReturn> kind="return" id={r.id} fiscal={r.fiscal} onDone={refresh} />
                   </li>
                 ))}
               </ul>

@@ -41,6 +41,7 @@ ROLE_RULES: list[tuple[str, set[str] | None, set[str]]] = [
     ("/api/payroll", None, {"owner", "accountant"}),
     ("/api/reports", None, FINANCE),
     ("/api/dashboard", None, FINANCE | {"storekeeper", "cashier"}),
+    ("/api/pos/scan", {"GET"}, SELL | STOCK | {"accountant"}),  # kirim oynasida shtrix-kod skanerlash
     ("/api/pos", None, SELL),
     ("/api/shifts", WRITE, SELL),
     ("/api/cash", WRITE, FINANCE | {"cashier"}),  # kassir faqat ruxsat etilgan turlar (endpoint ichida)
