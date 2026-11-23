@@ -1,9 +1,11 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app import backup, notify
 from app.config import get_settings
@@ -74,4 +76,14 @@ for r in (
 
 @app.get("/health", tags=["system"])
 async def health():
-    return {"ok": True}
+    return {"ok": True, "app": "aptekapos"}
+
+
+# Panel (statik) — API marshrutlaridan keyin ulanadi, shuning uchun /api/... ni hech qachon to'sib qo'ymaydi
+if settings.web_dir and Path(settings.web_dir).is_dir():
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+    async def api_not_found(rest: str):
+        raise HTTPException(404, "Not Found")
+
+    app.mount("/", StaticFiles(directory=settings.web_dir, html=True), name="web")

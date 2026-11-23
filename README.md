@@ -60,11 +60,32 @@ Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumi
 - **Tovarlar ro'yxati** — faqat sotilgan tovarlar;
 - **Chek** — bitta chekning nusxasi; **Barcha cheklar** — smenadagi hamma cheklar ketma-ket.
 
-### Kassa kompyuterida (har kuni)
+### Kassa kompyuterida (har kuni, ilovasiz usul)
 
 `Ishga-tushirish.bat` ni ikki marta bosing: server va panel fonda ishga tushadi, keyin kassa alohida oynada ochiladi. Faqat kassa oynasini qayta ochish uchun `Kassa.bat` yetarli.
 
 `Kassa.bat` Chrome yoki Edge'ni `--kiosk-printing` bilan ochadi, shuning uchun chek so'rov oynasisiz to'g'ridan-to'g'ri **asosiy (default) printerga** chiqadi. Termoprinterni Windows'da asosiy printer qilib belgilang. Chek kengligi (58/80 mm) Sozlamalar → Kassa'da.
+
+## Windows ilovasi (o'rnatiladigan .exe) — tavsiya etiladi
+
+Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`AptekaPOS-Setup-<versiya>.exe`** ni ishga tushirib o'rnating. Ish stolida «AptekaPOS» belgisi paydo bo'ladi.
+
+- Ilova o'z ichidagi serverni, panelni va (token yozilgan bo'lsa) Telegram botni o'zi ishga tushiradi; kassa alohida oynada ochiladi.
+- **Birinchi ishga tushishda** login va tasodifiy parol ko'rsatiladi — yozib oling, kirgach Sozlamalar → Profil'da almashtiring.
+- Chek **so'rov oynasisiz asosiy (default) printerga** chiqadi (avtomatik chop etish: Sozlamalar → Kassa). Printer topilmasa — printer tanlash oynasi chiqadi.
+- Ma'lumotlar: `%APPDATA%\AptekaPOS` — baza (`data\aptekapos.db`), zaxiralar (`backups`), sozlamalar (`.env`), loglar. Ilovani o'chirib qayta o'rnatsangiz ham saqlanib qoladi.
+- Menyu (**Alt** tugmasi): *Fayl → Sozlamalar faylini ochish* (Telegram bot tokeni, zaxira papkasi), *Serverni qayta ishga tushirish*, *Zaxira nusxadan tiklash / eski bazani olib kelish*, *Windows yoqilganda avtomatik ochilsin*.
+- Ilova ikkinchi marta ochilmaydi (bitta bazaga ikkita server tushmasligi uchun) — mavjud oyna oldinga chiqadi. Yopishda tasdiq so'raladi.
+- **Yangilash**: yangi `AptekaPOS-Setup` ni ustidan o'rnating — ma'lumotlar joyida qoladi, baza tuzilmasi o'zi yangilanadi.
+- Avval `Ishga-tushirish.bat` bilan ishlagan bo'lsangiz: ilovada *Fayl → Zaxira nusxadan tiklash* orqali `backend\aptekapos.db` ni tanlang.
+
+Talab: Windows 10/11 (64-bit). O'rnatuvchi raqamli imzolanmagan, shuning uchun Windows «Kompyuteringiz himoyalangan» deb ogohlantirishi mumkin: *Qo'shimcha ma'lumot → Baribir ishga tushirish*.
+
+O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\AptekaPOS-Setup-<versiya>.exe
+```
 
 ## Ishni boshlash tartibi
 

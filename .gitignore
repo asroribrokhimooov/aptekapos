@@ -27,3 +27,12 @@ web/.next/
 .DS_Store
 # shaxsiy eslatmalar (token)
 kerakli.md
+
+# Windows ilovasi yig'ish natijalari (desktop\build.ps1)
+web/out/
+web/.next-desktop/
+backend/dist/
+backend/build/
+bot/dist/
+bot/build/
+desktop/dist/

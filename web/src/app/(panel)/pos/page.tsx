@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Barcode, Clock3, CreditCard, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
 import { api, ApiError, type Customer, type Paged, type Product, type Sale, type Shift } from "@/lib/api";
+import { printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
@@ -313,7 +314,7 @@ export default function PosPage() {
             // Fokusni qidiruvga qaytarmaymiz: chek oynasida QR maydoni (ERA cheki uchun) fokusda turadi
             reset();
             loadShift();
-            if (settings?.pos.autoPrint) window.setTimeout(() => window.print(), 150);
+            if (settings?.pos.autoPrint) window.setTimeout(printPage, 150);
           }}
         />
       )}
@@ -377,7 +378,7 @@ export default function PosPage() {
           title={`Smena #${printShift.number} yopildi`}
           footer={
             <>
-              <Button variant="soft" onClick={() => window.print()}>
+              <Button variant="soft" onClick={printPage}>
                 <Printer /> Z-hisobotni chop etish
               </Button>
               <Button
@@ -966,7 +967,7 @@ function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => 
       title={`Chek № ${sale.number}`}
       footer={
         <>
-          <Button variant="soft" onClick={() => window.print()}>
+          <Button variant="soft" onClick={printPage}>
             <Printer /> Chop etish
           </Button>
           <Button autoFocus={!(manual && needFiscal)} onClick={onClose}>
@@ -1223,7 +1224,7 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
         wide
         footer={
           <>
-            <Button variant="soft" onClick={() => window.print()}>
+            <Button variant="soft" onClick={printPage}>
               <Printer /> X-hisobot
             </Button>
             <Button onClick={() => setConfirm(true)}>Smenani yopish</Button>

@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ListOrdered, Printer, ReceiptText, ScrollText } from "lucide-react";
 import { api, type Paged, type Sale, type Shift } from "@/lib/api";
+import { printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, formatTime } from "@/lib/utils";
@@ -93,7 +94,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
 
   const print = (next: PrintJob) => {
     setJob(next);
-    window.setTimeout(() => window.print(), 200);
+    window.setTimeout(printPage, 200);
   };
 
   return (

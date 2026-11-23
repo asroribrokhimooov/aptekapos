@@ -5,7 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # env_ignore_empty: .env dagi "OWNER_TELEGRAM_ID=" kabi bo'sh qatorlar standart qiymatni oladi (xato bermaydi)
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True)
 
     bot_token: str = ""
     api_url: str = "http://127.0.0.1:8000"

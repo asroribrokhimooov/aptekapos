@@ -9,6 +9,13 @@ os.environ["SERVICE_TOKEN"] = "svc"
 os.environ["OWNER_TELEGRAM_ID"] = "111"
 os.environ["BACKUP_DIR"] = str(_tmp / "backups")
 os.environ["DEMO_DATA"] = "false"
+# Windows ilovasidagidek: panel statik fayllari ham ulangan (API marshrutlari ustun turishini tekshirish uchun)
+_web = _tmp / "web"
+(_web / "pos").mkdir(parents=True)
+(_web / "index.html").write_text("<html>bosh</html>", "utf-8")
+(_web / "pos" / "index.html").write_text("<html>kassa</html>", "utf-8")
+(_web / "404.html").write_text("<html>topilmadi</html>", "utf-8")
+os.environ["WEB_DIR"] = str(_web)
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

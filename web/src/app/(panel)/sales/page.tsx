@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Ban, Printer, RotateCcw, Search } from "lucide-react";
 import { api, type Paged, type Sale, type SaleReturn } from "@/lib/api";
+import { printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { formatDateTime, formatNumber, formatPrice, isoDate, saleStatusLabel } from "@/lib/utils";
@@ -262,7 +263,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
       footer={
         sale && (
           <>
-            <Button variant="soft" onClick={() => window.print()}>
+            <Button variant="soft" onClick={printPage}>
               <Printer /> Chop etish
             </Button>
             {can("pos") && sale.status !== "void" && sale.status !== "returned" && (

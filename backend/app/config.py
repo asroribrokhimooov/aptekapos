@@ -5,7 +5,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    # env_ignore_empty: .env dagi "OWNER_TELEGRAM_ID=" kabi bo'sh qatorlar standart qiymatni oladi (xato bermaydi)
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", env_ignore_empty=True)
 
     debug: bool = True
     # Bitta apteka uchun SQLite yetarli va ishonchli (server apteka kompyuterida ishlaydi).
@@ -29,6 +30,9 @@ class Settings(BaseSettings):
     demo_data: bool = False
 
     backup_dir: str = "./backups"
+
+    # Yig'ilgan panel (web/out) papkasi. Berilsa, server panelni ham o'zi beradi — Windows ilovasi shunday ishlaydi.
+    web_dir: str = ""
 
 
 @lru_cache

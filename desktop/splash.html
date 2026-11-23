@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="uz">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+    <title>AptekaPOS</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #efece6;
+        color: #1c1b19;
+        font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+      }
+      body {
+        display: grid;
+        place-items: center;
+      }
+      .box {
+        text-align: center;
+      }
+      .logo {
+        display: inline-grid;
+        place-items: center;
+        width: 64px;
+        height: 64px;
+        border-radius: 20px;
+        background: #1c1b19;
+        color: #efece6;
+        font-weight: 700;
+        font-size: 22px;
+        margin-bottom: 18px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 6px;
+      }
+      p {
+        margin: 0;
+        color: #6f6b63;
+      }
+      .bar {
+        width: 180px;
+        height: 4px;
+        margin: 22px auto 0;
+        border-radius: 4px;
+        background: #dcd7ce;
+        overflow: hidden;
+      }
+      .bar::after {
+        content: "";
+        display: block;
+        width: 40%;
+        height: 100%;
+        background: #1c1b19;
+        border-radius: 4px;
+        animation: go 1.2s ease-in-out infinite;
+      }
+      @keyframes go {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(250%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <div class="logo">AP</div>
+      <h1>AptekaPOS</h1>
+      <p>Server ishga tushmoqda…</p>
+      <div class="bar"></div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,63 @@
+{
+  "name": "aptekapos-desktop",
+  "productName": "AptekaPOS",
+  "version": "1.0.0",
+  "description": "AptekaPOS — apteka kassasi va boshqaruvi (Windows ilovasi)",
+  "author": "AptekaPOS",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "uz.aptekapos.desktop",
+    "productName": "AptekaPOS",
+    "copyright": "AptekaPOS",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend/dist/aptekapos-server",
+        "to": "server"
+      },
+      {
+        "from": "../bot/dist/aptekapos-bot",
+        "to": "bot"
+      },
+      {
+        "from": "../web/out",
+        "to": "web"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png",
+      "executableName": "AptekaPOS"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "AptekaPOS",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "AptekaPOS-Setup-${version}.${ext}"
+    },
+    "electronDist": "node_modules/electron/dist"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
+  }
+}
