@@ -1,7 +1,7 @@
 {
   "name": "aptekapos-desktop",
   "productName": "Ubox POS",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Ubox POS — apteka kassasi va boshqaruvi (Windows ilovasi)",
   "author": "Ubox POS",
   "private": true,
@@ -58,7 +58,14 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     },
-    "electronDist": "node_modules/electron/dist"
+    "electronDist": "node_modules/electron/dist",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    }
   },
   "devDependencies": {
     "electron": "^45.4.1",

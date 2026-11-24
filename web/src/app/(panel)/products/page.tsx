@@ -389,7 +389,8 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
           <div className="grid grid-cols-2 gap-3">
             <Field label="QQS stavkasi, %" hint={settings?.tax.regime === "turnover" ? "Aylanma soliq rejimida odatda 0" : undefined}>
               <select value={f.vatRate} onChange={(e) => set("vatRate", Number(e.target.value))} className="neu-inset h-12 w-full rounded-2xl px-4 text-[15px]">
-                {[0, 12].map((v) => (
+                {/* Joriy qiymat ro'yxatda bo'lmasa ham ko'rinsin (aks holda "QQSsiz" ko'rinib, boshqa stavka saqlanib ketardi) */}
+                {[...new Set([0, 12, settings?.tax.vatRate ?? 12, f.vatRate])].sort((x, y) => x - y).map((v) => (
                   <option key={v} value={v}>
                     {v ? `${v}%` : "QQSsiz"}
                   </option>
@@ -640,8 +641,8 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
           {result.openingPurchase && <p className="mt-1 text-muted">Boshlangʻich qoldiq kirimi: № {result.openingPurchase} — omborga qoʻshildi</p>}
           {result.errors.length > 0 && (
             <ul className="mt-2 max-h-40 overflow-y-auto text-[12px] text-sale">
-              {result.errors.map((e) => (
-                <li key={e}>{e}</li>
+              {result.errors.map((e, i) => (
+                <li key={i}>{e}</li>
               ))}
             </ul>
           )}

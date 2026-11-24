@@ -4,6 +4,18 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
+# Yig'ish vositalari aniq versiyada (har safar bir xil natija; yangi versiya kutilmaganda buzmasin)
+$PyInstaller = "pyinstaller==6.22.3"
+$PyHooks = "pyinstaller-hooks-contrib==2026.10"
+
+# Raqamli imzo (ixtiyoriy). Sertifikat bo'lsa, electron-builder Setup.exe va ichidagi barcha .exe larni o'zi imzolaydi:
+#   $env:CSC_LINK = "C:\yo'l\sertifikat.pfx"   (yoki base64 matni)
+#   $env:CSC_KEY_PASSWORD = "<pfx paroli>"
+# Imzosiz yig'ilsa ham ishlaydi, faqat Windows SmartScreen "noma'lum nashriyotchi" deb ogohlantiradi.
+if (-not $env:CSC_LINK -and -not $env:WIN_CSC_LINK) {
+  Write-Host "Eslatma: CSC_LINK berilmagan - o'rnatuvchi imzosiz yig'iladi." -ForegroundColor Yellow
+}
+
 function Invoke-Step([string]$title, [string]$dir, [scriptblock]$cmd) {
   Write-Host ""
   Write-Host "==> $title" -ForegroundColor Cyan
@@ -38,7 +50,7 @@ Remove-Dir "$root\backend\build"
 Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
   uv sync --frozen
   if ($LASTEXITCODE -eq 0) {
-    uv run --with pyinstaller pyinstaller --noconfirm --clean --log-level WARN --name aptekapos-server `
+    uv run --with $PyInstaller --with $PyHooks pyinstaller --noconfirm --clean --log-level WARN --name aptekapos-server `
       --distpath dist --workpath build\pyi --specpath build `
       --collect-submodules app --collect-submodules uvicorn `
       --hidden-import aiosqlite --hidden-import sqlalchemy.dialects.sqlite.aiosqlite `
@@ -53,7 +65,7 @@ Remove-Dir "$root\bot\build"
 Invoke-Step "Telegram bot (aptekapos-bot.exe)" "$root\bot" {
   uv sync --frozen
   if ($LASTEXITCODE -eq 0) {
-    uv run --with pyinstaller pyinstaller --noconfirm --clean --log-level WARN --name aptekapos-bot `
+    uv run --with $PyInstaller --with $PyHooks pyinstaller --noconfirm --clean --log-level WARN --name aptekapos-bot `
       --distpath dist --workpath build\pyi --specpath build `
       --collect-submodules aptekabot --collect-submodules aiogram `
       --collect-data tzdata --collect-submodules tzdata desktop_bot.py

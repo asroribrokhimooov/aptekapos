@@ -4,7 +4,14 @@ import { useRef, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { cn, formatPrice, formatShort } from "@/lib/utils";
 
-const dayMonth = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
+const dayMonthFmt = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" });
+/** "2026-11-24" mahalliy sana sifatida (new Date("YYYY-MM-DD") UTC bo'lib, ba'zi vaqt mintaqalarida bir kun oldingi sanani ko'rsatardi) */
+const dayMonth = {
+  format(d: string) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+    return dayMonthFmt.format(m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(d));
+  },
+};
 
 /** O'zgarish belgisi: rang + strelka + ishora, faqat rangga tayanmaydi. */
 export function Delta({ value, invert, className }: { value: number | null | undefined; invert?: boolean; className?: string }) {
@@ -34,12 +41,14 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
   const [hover, setHover] = useState<number | null>(null);
   const W = 1000;
   const H = 100;
+  // Qiymat manfiy bo'lishi mumkin (qaytarishlar sotuvdan ko'p bo'lgan kun, zarar) — shkala noldan pastga ham kengayadi
   const max = Math.max(1, ...points.map((p) => p.value)) * 1.08;
+  const min = Math.min(0, ...points.map((p) => p.value)) * 1.08;
   const x = (i: number) => (points.length <= 1 ? W / 2 : (i / (points.length - 1)) * W);
-  const y = (v: number) => H - (v / max) * H;
+  const y = (v: number) => H - ((v - min) / (max - min)) * H;
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(2)}`).join("");
-  const area = `${line}L${W},${H}L0,${H}Z`;
-  const ticks = [max, max / 2, 0];
+  const area = points.length ? `${line}L${x(points.length - 1).toFixed(1)},${y(0).toFixed(2)}L${x(0).toFixed(1)},${y(0).toFixed(2)}Z` : "";
+  const ticks = [max, (max + min) / 2, min];
   const labelEvery = Math.max(1, Math.ceil(points.length / 7));
 
   const onMove = (e: React.PointerEvent) => {
@@ -81,7 +90,7 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
                 className="neu pointer-events-none absolute top-1 z-10 rounded-2xl px-3 py-2 text-[12px] whitespace-nowrap"
                 style={{ left: `${(x(hover) / W) * 100}%`, transform: `translateX(${hover > points.length / 2 ? "calc(-100% - 10px)" : "10px"})` }}
               >
-                <span className="block text-muted">{dayMonth.format(new Date(active.date))}</span>
+                <span className="block text-muted">{dayMonth.format(active.date)}</span>
                 <span className="text-price block font-medium">{format(active.value)}</span>
                 {active.sub && <span className="block text-muted">{active.sub}</span>}
               </div>
@@ -93,7 +102,7 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
           {points.map((p, i) =>
             i % labelEvery === 0 || i === points.length - 1 ? (
               <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11px] text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
-                {dayMonth.format(new Date(p.date))}
+                {dayMonth.format(p.date)}
               </span>
             ) : null,
           )}
@@ -125,7 +134,7 @@ export function ShareBars({
           </div>
           <div className="mt-1.5 flex items-center gap-2">
             <span className="neu-inset h-2 flex-1 overflow-hidden rounded-full">
-              <span className="block h-full rounded-full bg-ink" style={{ width: `${(r.revenue / max) * 100}%` }} />
+              <span className="block h-full rounded-full bg-ink" style={{ width: `${(Math.max(0, r.revenue) / max) * 100}%` }} />
             </span>
             <span className="text-price w-11 text-right text-[12px] text-muted">{r.share.toFixed(1)}%</span>
           </div>
