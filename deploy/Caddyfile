@@ -1,0 +1,12 @@
+# __DOMAIN__ ni deploy/install.sh almashtiradi. HTTPS sertifikatini Caddy avtomatik oladi.
+__DOMAIN__ {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 13MB
+	}
+	# Botning ichki manzillari internetdan yopiq (bot serverning o'zidan murojaat qiladi)
+	@internal path /service /service/*
+	respond @internal 404
+	reverse_proxy 127.0.0.1:8000
+}

@@ -607,6 +607,20 @@ IMPORT_COLUMNS = [
     "IKPU", "Qadoq kodi", "QQS %", "Min qoldiq", "Qoldiq", "Kirim narxi (asosiy birlik)", "Yaroqlilik muddati", "Partiya",
 ]  # fmt: skip
 
+# Shablonda namunaviy qator yo'q (adashib bazaga import bo'lib qolmasin) — format sarlavha izohlarida yoziladi
+IMPORT_NOTES = {
+    "Nomi": "Majburiy ustun.",
+    "Hayvonlar": "Vergul bilan: qoramol, qo'y, parranda.",
+    "Asosiy birlik": "Eng kichik sotiladigan birlik: dona, ml, tabletka.",
+    "Narx (asosiy birlik)": "Bitta asosiy birlikning sotish narxi, so'm.",
+    "Qadoq nomi": "Ixtiyoriy: flakon, quti.",
+    "Qadoqdagi soni": "Bitta qadoqda nechta asosiy birlik bor.",
+    "IKPU": "17 xonali MXIK kodi (tasnif.soliq.uz).",
+    "Qoldiq": "Hozirgi qoldiq, asosiy birlikda.",
+    "Kirim narxi (asosiy birlik)": "Bitta asosiy birlikning tan narxi, so'm.",
+    "Yaroqlilik muddati": "kk.oo.yyyy ko'rinishida.",
+}
+
 MAX_IMPORT_FILE = 10 * 1024 * 1024
 
 
@@ -669,11 +683,7 @@ def _date(v, label: str = "Yaroqlilik muddati") -> date | None:
 
 @router.get("/products-template.xlsx")
 async def import_template():
-    example = [
-        "Ivermek 1% 50 ml", "IV-50", "4780000000017", "Parazitga qarshi", "Nita-Farm", "Ivermektin", "qoramol, qo'y",
-        "ml", 900, "flakon", 50, 42000, "03004001001000000", "1503", 0, 5, 500, 650, "31.12.2027", "A-123",
-    ]  # fmt: skip
-    return await xlsx.download("tovarlar-shablon.xlsx", "Tovarlar", IMPORT_COLUMNS, [example])
+    return await xlsx.download("tovarlar-shablon.xlsx", "Tovarlar", IMPORT_COLUMNS, [], notes=IMPORT_NOTES)
 
 
 def _cells(row: dict):

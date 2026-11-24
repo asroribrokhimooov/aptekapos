@@ -30,7 +30,7 @@ const WEB_DIR = app.isPackaged ? path.join(process.resourcesPath, "web") : path.
 const ICON = path.join(__dirname, "build", "icon.png");
 
 // Ilova muhitidan serverga o'tib ketmasligi kerak bo'lgan sozlamalar (faqat .env va biz beradigan qiymatlar amal qiladi)
-const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "DEMO_DATA", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE"];
+const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE"];
 
 let win = null;
 let server = null;
@@ -104,8 +104,6 @@ function ensureEnv() {
     "# Kompyuter buzilsa yo'qolmasligi uchun boshqa diskka yoki Google Drive/OneDrive papkasiga qo'ying:",
     "# BACKUP_DIR=D:/AptekaZaxira",
     "BACKUP_DIR=",
-    "",
-    "DEMO_DATA=false",
     "",
   ].join("\r\n");
   fs.writeFileSync(ENV_FILE, text, "utf8");

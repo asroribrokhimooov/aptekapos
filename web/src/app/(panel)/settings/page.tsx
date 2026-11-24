@@ -386,7 +386,7 @@ function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => 
           <Input value={f.deviceModel} onChange={(e) => set("deviceModel", e.target.value)} placeholder="PAX A930 (ERA)" />
         </Field>
         <Field label="FM ID (chekdagi fiskal modul raqami)" hint="Toʻldirilsa, boshqa apparat cheki biriktirilmaydi">
-          <Input value={f.fmId} onChange={(e) => set("fmId", e.target.value.trim().toUpperCase())} placeholder="UZ210317250177" />
+          <Input value={f.fmId} onChange={(e) => set("fmId", e.target.value.trim().toUpperCase())} placeholder="UZ…" />
         </Field>
         {f.mode === "api" && (
           <>

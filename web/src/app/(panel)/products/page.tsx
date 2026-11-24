@@ -339,7 +339,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
       <fieldset disabled={readOnly} className="grid gap-6 lg:grid-cols-2">
         <div className="flex flex-col gap-3">
           <Field label="Nomi">
-            <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Masalan: Ivermek 1% 50 ml" />
+            <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
           </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Ichki kod (artikul)">

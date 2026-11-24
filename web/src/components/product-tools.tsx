@@ -219,7 +219,7 @@ export function QuickProduct({ categories, onClose, onSaved, onAdvanced }: { cat
         <Section n={1} title="Tovar" hint="Faqat nomi majburiy. Shtrix-kodni skaner bilan oʻqiting">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Nomi *" className="sm:col-span-2">
-              <Input ref={nameRef} autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Masalan: Ivermek 1% 50 ml" />
+              <Input ref={nameRef} autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
             </Field>
             <Field label="Shtrix-kod">
               <div className="relative">

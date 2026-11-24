@@ -35,7 +35,7 @@ uv run python -m aptekabot.main
 
 Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Parol bo'sh qoldirilsa, tasodifiy parol yaratilib server logida bir marta ko'rsatiladi; `apteka-admin` kabi namunaviy parollar ish rejimida (`DEBUG=false`) qabul qilinmaydi. **Darhol** Sozlamalar → Profil'da parolni almashtiring va PIN o'rnating.
 
-`DEMO_DATA=true` bo'lsa, sinov uchun 8 ta namunaviy tovar qo'shiladi. Haqiqiy ishda `false` qiling va bazani (`backend/aptekapos.db`) o'chirib qayta ishga tushiring.
+Yangi baza bo'sh ochiladi: faqat ega hisobi, standart kategoriyalar va xarajat turlari yaratiladi. Namunaviy (demo) ma'lumot yo'q.
 
 ### Telegram bot
 
@@ -94,6 +94,23 @@ O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
 ```powershell
 powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
 ```
+
+## Serverga qo'yish (Ubuntu VPS)
+
+Bitta jarayon API va panelni birga beradi (`127.0.0.1:8000`), oldida HTTPS uchun Caddy turadi. Kerak: Ubuntu 22.04/24.04, 2 GB RAM, serverga yo'naltirilgan domen, ochiq 80 va 443-portlar.
+
+```bash
+sudo git clone https://github.com/asroribrokhimooov/aptekapos.git /opt/uboxpos
+cd /opt/uboxpos && sudo bash deploy/install.sh pos.sizning-domen.uz
+```
+
+Skript maxfiy kalitlarni va ega parolini o'zi yaratadi (parol oxirida bir marta ko'rsatiladi). Baza bo'sh ochiladi va `/var/lib/uboxpos` da turadi. **Kompyuterdagi `.env` va `.db` fayllarini serverga ko'chirmang.**
+
+- **Telegram bot:** `/opt/uboxpos/backend/.env` va `bot/.env` ga `BOT_TOKEN`, backend'ga `OWNER_TELEGRAM_ID`, botga `ADMIN_IDS` ni yozib, skriptni qayta ishga tushiring. Bir token bilan faqat bitta bot ishlaydi — kompyuterdagisini o'chiring.
+- **Windows o'rnatuvchi** (`/download`): `UboxPOS-Setup-*.exe` ni `/var/lib/uboxpos/downloads` ga qo'ying.
+- **Yangilash:** `cd /opt/uboxpos && sudo git pull --ff-only && sudo bash deploy/install.sh <domen>` (oldin bazaning nusxasi olinadi).
+- **Loglar:** `journalctl -u uboxpos-server -f`, `journalctl -u uboxpos-bot -f`.
+- **Zaxira:** har kuni `/var/lib/uboxpos/backups` ga olinadi; uni boshqa joyga ham ko'chirib turing.
 
 ## Ishni boshlash tartibi
 

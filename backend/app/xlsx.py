@@ -12,6 +12,7 @@ from urllib.parse import quote
 from fastapi.responses import Response
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.comments import Comment
 from openpyxl.drawing.image import Image as XlImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
@@ -77,7 +78,13 @@ def brand_row(ws) -> None:
 
 
 def workbook(
-    title: str, columns: Sequence[str], rows: Iterable[Sequence], *, subtitle: str = "", totals: Sequence | None = None
+    title: str,
+    columns: Sequence[str],
+    rows: Iterable[Sequence],
+    *,
+    subtitle: str = "",
+    totals: Sequence | None = None,
+    notes: dict[str, str] | None = None,
 ) -> bytes:
     wb = Workbook()
     wb.properties.creator = wb.properties.lastModifiedBy = BRAND
@@ -100,6 +107,8 @@ def workbook(
         cell.font = Font(bold=True)
         cell.fill = HEAD_FILL
         cell.alignment = Alignment(wrap_text=True, vertical="center")
+        if notes and name in notes:
+            cell.comment = Comment(notes[name], BRAND, height=70, width=220)
     header_row = r
     widths = [len(str(c)) for c in columns]
     for row in rows:

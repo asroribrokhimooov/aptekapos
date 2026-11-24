@@ -8,7 +8,6 @@ os.environ["BOT_TOKEN"] = ""
 os.environ["SERVICE_TOKEN"] = "svc"
 os.environ["OWNER_TELEGRAM_ID"] = "111"
 os.environ["BACKUP_DIR"] = str(_tmp / "backups")
-os.environ["DEMO_DATA"] = "false"
 os.environ["DEBUG"] = "true"
 os.environ["ADMIN_PASSWORD"] = "apteka-admin"
 os.environ["ALLOWED_HOSTS"] = "test,localhost,127.0.0.1"

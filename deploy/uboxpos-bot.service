@@ -1,0 +1,21 @@
+[Unit]
+Description=Ubox POS Telegram bot
+After=network-online.target uboxpos-server.service
+Wants=network-online.target
+
+[Service]
+User=uboxpos
+Group=uboxpos
+WorkingDirectory=/opt/uboxpos/bot
+ExecStart=/opt/uboxpos/bot/.venv/bin/python -m aptekabot.main
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/uboxpos
+
+[Install]
+WantedBy=multi-user.target

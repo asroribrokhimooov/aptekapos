@@ -64,7 +64,7 @@ DEFAULTS: dict[str, dict] = {
         # manual — kassir ERA terminalida (PAX A930) uradi va chekdagi QR-ni skanerlaydi; api — ERA·API (bulut)
         "mode": "manual",
         "deviceModel": "PAX A930 (ERA)",
-        # Fiskal modul raqami (chekda "FM ID", masalan UZ210317250177). To'ldirilsa — boshqa apparat cheki qabul qilinmaydi
+        # Fiskal modul raqami (chekda "FM ID", UZ bilan boshlanadi). To'ldirilsa — boshqa apparat cheki qabul qilinmaydi
         "fmId": "",
         "apiUrl": "",
         "apiKey": "",

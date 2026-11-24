@@ -1,0 +1,23 @@
+[Unit]
+Description=Ubox POS server (API + panel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=uboxpos
+Group=uboxpos
+WorkingDirectory=/opt/uboxpos/backend
+# Bitta jarayon: PIN cheklovi hisoblagichi shunga mo'ljallangan (--workers qo'shmang).
+# X-Forwarded-For faqat shu serverdagi Caddy'dan qabul qilinadi; 8000-port tashqariga ochilmaydi.
+ExecStart=/opt/uboxpos/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/uboxpos
+
+[Install]
+WantedBy=multi-user.target

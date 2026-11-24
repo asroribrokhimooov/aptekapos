@@ -1,6 +1,9 @@
 """To'liq ish kuni: kirim -> smena -> sotuv -> qaytarish -> pul -> smena yopish -> buxgalteriya va soliq."""
 
+import io
+
 from conftest import fund, make_product, make_user, receive
+from openpyxl import load_workbook
 
 
 async def trial_ok(client, h):
@@ -359,11 +362,18 @@ async def test_payroll_and_vat_regime(client, owner):
 async def test_import_and_service(client, owner):
     tpl = await client.get("/api/products-template.xlsx", headers=owner)
     assert tpl.status_code == 200
-    res = await client.post(
-        "/api/products/import",
-        files={"file": ("t.xlsx", tpl.content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-        headers=owner,
+    # Shablonda namunaviy tovar yo'q: to'ldirilmagan holda yuklansa, bazaga hech narsa qo'shilmaydi
+    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    await client.post("/api/products/import", files={"file": ("t.xlsx", tpl.content, mime)}, headers=owner)
+    assert (await client.get("/api/products", headers=owner)).json()["total"] == 0
+    wb = load_workbook(io.BytesIO(tpl.content))
+    wb.active.append(
+        ["Ivermek 1% 50 ml", "IV-50", "4780000000017", "Parazitga qarshi", "Nita-Farm", "Ivermektin", "qoramol, qo'y"]
+        + ["ml", 900, "flakon", 50, 42000, "03004001001000000", "1503", 0, 5, 500, 650, "31.12.2030", "A-123"]
     )
+    buf = io.BytesIO()
+    wb.save(buf)
+    res = await client.post("/api/products/import", files={"file": ("t.xlsx", buf.getvalue(), mime)}, headers=owner)
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["created"] == 1 and body["openingPurchase"]

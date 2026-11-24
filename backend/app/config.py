@@ -46,9 +46,6 @@ class Settings(BaseSettings):
     service_token: str = ""
     admin_chat_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
 
-    # Bo'sh bazaga namunaviy vet-dorilarni qo'shish (faqat sinov uchun)
-    demo_data: bool = False
-
     backup_dir: str = "./backups"
 
     # Yig'ilgan panel (web/out) papkasi. Berilsa, server panelni ham o'zi beradi — Windows ilovasi shunday ishlaydi.
