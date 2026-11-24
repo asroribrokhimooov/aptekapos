@@ -42,7 +42,18 @@ def main() -> None:
     from app.main import app
 
     port = int(os.environ.get("APTEKA_PORT") or 8765)
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info", access_log=False)
+    # proxy_headers=False: X-Forwarded-For bilan IP ni soxtalashtirib, PIN cheklovini aylanib o'tib bo'lmaydi
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="info",
+        access_log=False,
+        proxy_headers=False,
+        server_header=False,
+        ws="none",
+        timeout_keep_alive=15,
+    )
 
 
 if __name__ == "__main__":

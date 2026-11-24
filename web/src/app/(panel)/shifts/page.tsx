@@ -133,6 +133,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
             {s.note && ` · ${s.note}`}
           </p>
           <ShiftSummary shift={s} />
+          {finance && s.status === "closed" && !!s.difference && <DifferencePost shift={s} onDone={shift.reload} />}
           <Segmented
             className="mt-5 mb-3"
             label="Boʻlim"
@@ -170,7 +171,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
                         {formatNumber(p.netQty)} {p.unit}
                       </Td>
                       <Td right>{formatNumber(p.net)}</Td>
-                      {finance && <Td right className={p.profit < 0 ? "text-sale" : "text-muted"}>{formatNumber(p.profit)}</Td>}
+                      {finance && <Td right className={(p.profit ?? 0) < 0 ? "text-sale" : "text-muted"}>{p.profit === null ? "—" : formatNumber(p.profit)}</Td>}
                     </tr>
                   ))}
                   <tr>
@@ -181,7 +182,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
                     <Td right className="font-semibold">
                       {formatNumber(products.reduce((a, p) => a + p.net, 0))}
                     </Td>
-                    {finance && <Td right className="font-semibold">{formatNumber(products.reduce((a, p) => a + p.profit, 0))}</Td>}
+                    {finance && <Td right className="font-semibold">{formatNumber(products.reduce((a, p) => a + (p.profit ?? 0), 0))}</Td>}
                   </tr>
                 </tbody>
               </Table>
@@ -247,5 +248,40 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/** Smena kamomadi/ortiqchasini buxgalteriyaga o'tkazish: shundan keyin tizimdagi naqd pul sanalganiga teng bo'ladi. */
+function DifferencePost({ shift, onDone }: { shift: Shift; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const diff = shift.difference ?? 0;
+  if (shift.differencePosted)
+    return <p className="mt-3 text-[13px] text-muted">Smena farqi ({formatPrice(diff)}) buxgalteriyaga oʻtkazilgan.</p>;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-sunken px-4 py-3 text-[13px]">
+      <span className="flex-1">
+        {diff < 0 ? "Kamomad" : "Ortiqcha"} <b>{formatPrice(Math.abs(diff))}</b> hali hisobga oʻtkazilmagan — kassadagi qoldiq tizimda {diff < 0 ? "koʻproq" : "kamroq"} koʻrinadi.
+      </span>
+      <Button
+        variant="soft"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await api.post(`/api/shifts/${shift.id}/post-difference`, {});
+            onDone();
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {diff < 0 ? "Kamomadni xarajatga oʻtkazish" : "Ortiqchani daromadga oʻtkazish"}
+      </Button>
+      <ErrorNote message={error} />
+    </div>
   );
 }

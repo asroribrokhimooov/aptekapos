@@ -1,6 +1,6 @@
 """Ish haqi: xodimlar, oylik hisob-kitob (JShDS, ijtimoiy soliq), vedomost."""
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
@@ -10,20 +10,21 @@ from app import ledger, store, xlsx
 from app.audit import record
 from app.db import now
 from app.deps import Me, Session, UserDep
-from app.models import CashMovement, Employee, PayrollLine, PayrollRun
-from app.schemas import In, iso, month_bounds
+from app.models import CashMovement, Employee, PayrollLine, PayrollRun, User
+from app.ops import percent
+from app.schemas import Day, Id, In, Money, Phone, iso, month_bounds
 
 router = APIRouter(prefix="/api/payroll", tags=["payroll"], dependencies=[UserDep])
 
 
 class EmployeeIn(In):
     full_name: str = Field(min_length=1, max_length=160)
-    position: str = ""
-    salary: int = Field(default=0, ge=0)
-    pinfl: str = ""
-    phone: str = ""
-    user_id: int | None = None
-    hired_at: str | None = None
+    position: str = Field(default="", max_length=120)
+    salary: Money = 0
+    pinfl: str = Field(default="", max_length=20)
+    phone: Phone = ""
+    user_id: Id | None = None
+    hired_at: Day | None = None
     is_active: bool = True
 
 
@@ -31,8 +32,15 @@ class RunIn(In):
     period: str = Field(pattern=r"^\d{4}-\d{2}$")
 
 
+class RunLineIn(In):
+    id: Id
+    base: Money | None = None
+    bonus: Money | None = None
+    deduction: Money | None = None
+
+
 class RunLinesIn(In):
-    lines: list[dict]  # [{id, bonus, deduction, base}]
+    lines: list[RunLineIn] = Field(max_length=2000)
 
 
 def employee_out(e: Employee) -> dict:
@@ -56,8 +64,9 @@ def run_out(r: PayrollRun) -> dict:
 
 def _calc(line: PayrollLine, tax: dict) -> None:
     line.gross = max(0, line.base + line.bonus - line.deduction)
-    line.pit = round(line.gross * float(tax["pitRate"]) / 100)
-    line.social = round(line.gross * float(tax["socialRate"]) / 100)
+    # Yarmi yuqoriga yaxlitlanadi (Python round() 0.5 ni juftga yaxlitlaydi — soliqda bunday bo'lmaydi)
+    line.pit = percent(line.gross, float(tax["pitRate"]))
+    line.social = percent(line.gross, float(tax["socialRate"]))
     line.net = line.gross - line.pit
 
 
@@ -76,24 +85,37 @@ async def employees(session: Session):
     ]
 
 
+async def _check_user(session, user_id: int | None) -> None:
+    if user_id and not await session.get(User, user_id):
+        raise HTTPException(404, "Bog'langan foydalanuvchi topilmadi")
+
+
 @router.post("/employees", status_code=201)
-async def employee_create(data: EmployeeIn, session: Session):
-    e = Employee(
-        **data.model_dump(exclude={"hired_at"}), hired_at=date.fromisoformat(data.hired_at) if data.hired_at else None
-    )
+async def employee_create(data: EmployeeIn, session: Session, request: Request):
+    await _check_user(session, data.user_id)
+    e = Employee(**data.model_dump())
     session.add(e)
+    record(session, request, "employee.create", data.full_name, {"salary": data.salary})
     await session.commit()
     return employee_out(e)
 
 
 @router.patch("/employees/{eid}")
-async def employee_update(eid: int, data: EmployeeIn, session: Session):
+async def employee_update(eid: int, data: EmployeeIn, session: Session, request: Request):
     e = await session.get(Employee, eid)
     if not e:
         raise HTTPException(404, "Topilmadi")
-    for k, v in data.model_dump(exclude={"hired_at"}).items():
-        setattr(e, k, v)
-    e.hired_at = date.fromisoformat(data.hired_at) if data.hired_at else None
+    await _check_user(session, data.user_id)
+    changes = {}
+    for k, v in data.model_dump().items():
+        if getattr(e, k) != v:
+            changes[k] = {
+                "from": iso(getattr(e, k)) if k == "hired_at" else getattr(e, k),
+                "to": iso(v) if k == "hired_at" else v,
+            }
+            setattr(e, k, v)
+    if changes:
+        record(session, request, "employee.update", e.full_name, {"changes": changes})
     await session.commit()
     return employee_out(e)
 
@@ -103,16 +125,20 @@ async def employee_get(eid: int, session: Session):
     e = await session.get(Employee, eid)
     if not e:
         raise HTTPException(404, "Topilmadi")
-    lines = await session.scalars(
-        select(PayrollLine)
+    lines = await session.execute(
+        select(PayrollLine.net, PayrollLine.gross, PayrollRun.period, PayrollRun.posted_at)
         .join(PayrollRun)
         .where(PayrollLine.employee_id == eid, PayrollRun.status == "posted")
         .order_by(PayrollRun.period.desc())
+        .limit(500)
     )
     paid = await session.scalars(
-        select(CashMovement).where(CashMovement.employee_id == eid).order_by(CashMovement.id.desc())
+        select(CashMovement).where(CashMovement.employee_id == eid).order_by(CashMovement.id.desc()).limit(500)
     )
-    history = [{"date": None, "label": "Hisoblandi", "amount": x.net, "gross": x.gross} for x in lines]
+    history = [
+        {"date": iso(at), "label": f"Hisoblandi ({p})", "amount": net, "gross": gross}
+        for net, gross, p, at in lines.all()
+    ]
     return {
         **employee_out(e),
         "accruals": history,
@@ -128,7 +154,7 @@ async def runs(session: Session):
 
 
 @router.post("/runs", status_code=201)
-async def run_create(data: RunIn, session: Session):
+async def run_create(data: RunIn, session: Session, request: Request):
     month_bounds(data.period)
     if await session.scalar(select(PayrollRun).where(PayrollRun.period == data.period)):
         raise HTTPException(409, "Bu oy uchun vedomost bor")
@@ -140,26 +166,28 @@ async def run_create(data: RunIn, session: Session):
         r.lines.append(line)
     _totals(r)
     session.add(r)
+    record(session, request, "payroll.create", data.period, {"lines": len(r.lines)})
     await session.commit()
     return run_out(await session.get(PayrollRun, r.id, populate_existing=True))
 
 
 @router.patch("/runs/{rid}")
-async def run_update(rid: int, data: RunLinesIn, session: Session):
+async def run_update(rid: int, data: RunLinesIn, session: Session, request: Request):
     r = await session.get(PayrollRun, rid)
     if not r or r.status != "draft":
         raise HTTPException(409, "Faqat qoralamani o'zgartirish mumkin")
     tax = await store.get(session, "tax")
     by_id = {x.id: x for x in r.lines}
     for item in data.lines:
-        line = by_id.get(int(item.get("id", 0)))
+        line = by_id.get(item.id)
         if not line:
             continue
         for key in ("base", "bonus", "deduction"):
-            if key in item and item[key] is not None:
-                setattr(line, key, max(0, int(item[key])))
+            if (v := getattr(item, key)) is not None:
+                setattr(line, key, v)
         _calc(line, tax)
     _totals(r)
+    record(session, request, "payroll.update", r.period, {"gross": r.gross_total})
     await session.commit()
     return run_out(r)
 
@@ -189,10 +217,11 @@ async def run_post(rid: int, session: Session, me: Me, request: Request):
 
 
 @router.delete("/runs/{rid}", status_code=204)
-async def run_delete(rid: int, session: Session):
+async def run_delete(rid: int, session: Session, request: Request):
     r = await session.get(PayrollRun, rid)
     if not r or r.status != "draft":
         raise HTTPException(409, "Faqat qoralamani o'chirish mumkin")
+    record(session, request, "payroll.delete", r.period)
     await session.delete(r)
     await session.commit()
 

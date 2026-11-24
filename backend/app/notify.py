@@ -5,6 +5,7 @@ Xabar fon vazifasida yuboriladi: Telegram javob bermasa ham kassa to'xtab qolmay
 
 import asyncio
 import logging
+from html import escape
 
 import httpx
 from sqlalchemy import select
@@ -49,19 +50,27 @@ async def _send(text: str) -> None:
         return
     for chat_id in await recipients():
         try:
-            await client().post(
+            res = await client().post(
                 f"https://api.telegram.org/bot{token}/sendMessage",
                 json={"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
             )
+            if res.status_code != 200:
+                log.warning("Telegram xabarni qabul qilmadi: %s", res.status_code)
         except httpx.HTTPError as e:  # pragma: no cover - tarmoq
-            log.warning("Telegram xabari yuborilmadi: %s", e)
+            # Faqat xato turi: xato matnida so'rov manzili (bot tokeni bilan) bo'lishi mumkin
+            log.warning("Telegram xabari yuborilmadi: %s", type(e).__name__)
+
+
+def esc(text: object) -> str:
+    """Xabarga qo'yiladigan begona matn (ism, izoh, tovar nomi): HTML teglari xabarni buzmasin."""
+    return escape(str(text or ""), quote=False)
 
 
 def send(text: str) -> None:
     """Fon vazifasi sifatida yuboradi (javobni kutmaydi)."""
     if not get_settings().bot_token:
         return
-    task = asyncio.get_event_loop().create_task(_send(text))
+    task = asyncio.get_running_loop().create_task(_send(text[:4000]))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
 

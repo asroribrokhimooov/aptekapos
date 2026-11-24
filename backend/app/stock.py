@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from datetime import date
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import lazyload
 
 from app.db import today
 from app.models import Batch, StockMove
@@ -45,6 +46,7 @@ async def allocate(session: AsyncSession, product_id: int, qty: int, *, name: st
             select(Batch)
             .where(Batch.product_id == product_id, sellable())
             .order_by(Batch.expiry.is_(None), Batch.expiry, Batch.received_at, Batch.id)
+            .options(lazyload(Batch.product))  # tovar kartochkasi bu yerda kerak emas
             .with_for_update()
         )
     ).all()
@@ -95,7 +97,8 @@ async def quantities(session: AsyncSession, product_ids: list[int] | None = None
     if product_ids is not None:
         if not product_ids:
             return {}
-        stmt = stmt.where(Batch.product_id.in_(product_ids))
+        if len(product_ids) <= 1000:  # juda uzun ro'yxat — SQLite cheklovi; bunda hammasini olish ham tezroq
+            stmt = stmt.where(Batch.product_id.in_(product_ids))
     out: dict[int, dict] = {}
     for pid, left, cost, exp in (await session.execute(stmt)).all():
         row = out.setdefault(pid, {"total": 0, "sellable": 0, "expired": 0, "value": 0, "nearestExpiry": None})
@@ -110,10 +113,16 @@ async def quantities(session: AsyncSession, product_ids: list[int] | None = None
     return out
 
 
-def last_cost_query(product_id: int):
+def levels(on: date | None = None):
+    """Tovar bo'yicha qoldiq (SQL): product_id, sellable — sotiladigan, expired — muddati o'tgan."""
+    d = on or today()
     return (
-        select(Batch.unit_cost)
-        .where(Batch.product_id == product_id)
-        .order_by(Batch.received_at.desc(), Batch.id.desc())
-        .limit(1)
+        select(
+            Batch.product_id.label("product_id"),
+            func.sum(case((or_(Batch.expiry.is_(None), Batch.expiry >= d), Batch.qty_left), else_=0)).label("sellable"),
+            func.sum(case((Batch.expiry < d, Batch.qty_left), else_=0)).label("expired"),
+        )
+        .where(Batch.qty_left > 0)
+        .group_by(Batch.product_id)
+        .subquery()
     )

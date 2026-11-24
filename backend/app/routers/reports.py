@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Query
 from sqlalchemy import func, select
@@ -28,9 +29,26 @@ from app.models import (
 )
 from app.routers.cash import KIND_LABELS
 from app.schemas import iso, period
-from app.stock import quantities
+from app.stock import quantities, value_of
 
 router = APIRouter(prefix="/api/reports", tags=["reports"], dependencies=[UserDep])
+
+
+async def _products(session) -> dict[int, SimpleNamespace]:
+    """Tovar nomi, birligi, kategoriyasi va asosiy birlik narxi — ustunlar bo'yicha (ORM obyektlarisiz, tez)."""
+    out = {
+        pid: SimpleNamespace(name=name, base_unit=unit, category_id=cat, base_price=0)
+        for pid, name, unit, cat in (
+            await session.execute(select(Product.id, Product.name, Product.base_unit, Product.category_id))
+        ).all()
+    }
+    for pid, price in (
+        await session.execute(select(ProductUnit.product_id, ProductUnit.price).where(ProductUnit.factor == 1))
+    ).all():
+        if pid in out:
+            out[pid].base_price = price or 0
+    return out
+
 
 GROUPS = {
     "day": "Kun",
@@ -54,90 +72,106 @@ async def sales_report(
     format: str = "json",
 ):
     start, end, d1, d2 = period(date_from, date_to, 30)
-    sales = list(await session.scalars(select(Sale).where(Sale.created_at >= start, Sale.created_at < end)))
-    returns = list(
-        await session.scalars(select(SaleReturn).where(SaleReturn.created_at >= start, SaleReturn.created_at < end))
+    if group not in GROUPS:
+        group = "day"
+    in_sales = (Sale.created_at >= start, Sale.created_at < end)
+    in_returns = (SaleReturn.created_at >= start, SaleReturn.created_at < end)
+    users = dict(
+        (await session.execute(select(User.id, func.coalesce(func.nullif(User.full_name, ""), User.username)))).all()
     )
-    users = {u.id: u.full_name or u.username for u in await session.scalars(select(User))}
-    cats = dict((await session.execute(select(Category.id, Category.name))).all())
-    prod_cat = dict((await session.execute(select(Product.id, Product.category_id))).all())
-    line_product = {}
     rows: dict[str, dict] = defaultdict(
         lambda: {"count": 0, "qty": 0, "revenue": 0, "discount": 0, "returns": 0, "cost": 0}
     )
-
-    def key_for(s: Sale | SaleReturn, line: SaleLine | None = None) -> str:
-        if group == "day":
-            return s.created_at.strftime("%Y-%m-%d")
-        if group == "hour":
-            return f"{s.created_at.hour:02d}:00"
-        if group == "weekday":
-            return WEEKDAYS[s.created_at.weekday()]
-        if group == "cashier":
-            return users.get(s.user_id or 0, "—")
-        if group == "customer":
-            customer = s.customer if isinstance(s, Sale) else (s.sale.customer if s.sale else None)
-            return customer.name if customer else "Oddiy xaridor"
-        if group == "product" and line:
-            return f"{line.name} ({line.unit_name})"
-        if group == "category" and line:
-            return cats.get(prod_cat.get(line.product_id) or 0, "Kategoriyasiz")
-        return "—"
-
+    # Qaytarish (va bekor qilish) o'z sanasida, uni rasmiylashtirgan xodim bo'yicha ayiriladi — bosh sahifa,
+    # smena hisoboti va buxgalteriya bilan bir xil hisob.
     if group == "payment":
-        for s in sales:
-            for name, v in (
-                ("Naqd", s.paid_cash),
-                ("Karta", s.paid_card),
-                ("O'tkazma", s.paid_transfer),
-                ("Nasiya", s.paid_credit),
-            ):
-                if v:
-                    rows[name]["count"] += 1
-                    rows[name]["revenue"] += v
-        for r in returns:
-            name = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma", "credit": "Nasiya"}[r.method]
-            rows[name]["returns"] += r.total
+        labels = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma", "credit": "Nasiya"}
+        for m, name in labels.items():
+            col = getattr(Sale, f"paid_{m}")
+            count, total = (
+                await session.execute(select(func.count(), func.coalesce(func.sum(col), 0)).where(*in_sales, col > 0))
+            ).one()
+            back = await session.scalar(
+                select(func.coalesce(func.sum(getattr(SaleReturn, f"paid_{m}")), 0)).where(*in_returns)
+            )
+            if count or back:
+                rows[name]["count"] += int(count)
+                rows[name]["revenue"] += int(total)
+                rows[name]["returns"] += int(back or 0)
     elif group in ("product", "category"):
-        for s in sales:
-            for line in s.lines:
-                k = key_for(s, line)
-                line_product[line.id] = k
-                rows[k]["count"] += 1
-                rows[k]["qty"] += line.qty
-                rows[k]["revenue"] += line.total
-                rows[k]["discount"] += line.discount
-                rows[k]["cost"] += line.cost
-        if returns:
-            missing = [rl.line_id for r in returns for rl in r.lines if rl.line_id not in line_product]
-            if missing:
-                for line in await session.scalars(select(SaleLine).where(SaleLine.id.in_(missing))):
-                    line_product[line.id] = (
-                        f"{line.name} ({line.unit_name})"
-                        if group == "product"
-                        else cats.get(prod_cat.get(line.product_id) or 0, "Kategoriyasiz")
-                    )
-            for r in returns:
-                for rl in r.lines:
-                    k = line_product.get(rl.line_id, rl.name)
-                    rows[k]["returns"] += rl.total
-                    rows[k]["cost"] -= rl.cost
-                    rows[k]["qty"] -= rl.qty
+        cats = dict((await session.execute(select(Category.id, Category.name))).all())
+        prod_cat = dict((await session.execute(select(Product.id, Product.category_id))).all())
+
+        def line_key(pid: int, name: str, unit: str) -> str:
+            if group == "product":
+                return f"{name} ({unit})"
+            return cats.get(prod_cat.get(pid) or 0, "Kategoriyasiz")
+
+        sold = await session.execute(
+            select(
+                SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total,
+                SaleLine.discount, SaleLine.cost,
+            )
+            .join(Sale, Sale.id == SaleLine.sale_id)
+            .where(*in_sales)
+        )  # fmt: skip
+        for pid, name, unit, qty, total, disc, cost in sold.all():
+            r = rows[line_key(pid, name, unit)]
+            r["count"] += 1
+            r["qty"] += qty
+            r["revenue"] += total
+            r["discount"] += disc
+            r["cost"] += cost
+        back = await session.execute(
+            select(
+                SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleReturnLine.qty, SaleReturnLine.total,
+                SaleReturnLine.cost,
+            )
+            .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+            .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+            .where(*in_returns)
+        )  # fmt: skip
+        for pid, name, unit, qty, total, cost in back.all():
+            r = rows[line_key(pid, name, unit)]
+            r["returns"] += total
+            r["cost"] -= cost
+            r["qty"] -= qty
     else:
-        sale_key = {}
-        for s in sales:
-            k = key_for(s)
-            sale_key[s.id] = k
-            rows[k]["count"] += 1
-            rows[k]["revenue"] += s.total
-            rows[k]["discount"] += s.discount
-            rows[k]["cost"] += s.cost_total
-        for r in returns:
-            k = sale_key.get(r.sale_id)
-            if k is None:  # davrdan oldingi chek qaytarildi — qaytarish sanasi/kassiri bo'yicha
-                k = key_for(r)
-            rows[k]["returns"] += r.total
-            rows[k]["cost"] -= r.cost_total
+        customers: dict[int, str] = {}
+        if group == "customer":
+            customers = dict((await session.execute(select(Customer.id, Customer.name))).all())
+
+        def key_for(created: datetime, user_id: int | None, customer_id: int | None) -> str:
+            if group == "day":
+                return created.strftime("%Y-%m-%d")
+            if group == "hour":
+                return f"{created.hour:02d}:00"
+            if group == "weekday":
+                return WEEKDAYS[created.weekday()]
+            if group == "cashier":
+                return users.get(user_id or 0, "—")
+            return customers.get(customer_id or 0, "Oddiy xaridor")
+
+        sold = await session.execute(
+            select(Sale.created_at, Sale.user_id, Sale.customer_id, Sale.total, Sale.discount, Sale.cost_total).where(
+                *in_sales
+            )
+        )
+        for created, uid, cid, total, disc, cost in sold.all():
+            r = rows[key_for(created, uid, cid)]
+            r["count"] += 1
+            r["revenue"] += total
+            r["discount"] += disc
+            r["cost"] += cost
+        back = await session.execute(
+            select(SaleReturn.created_at, SaleReturn.user_id, Sale.customer_id, SaleReturn.total, SaleReturn.cost_total)
+            .join(Sale, Sale.id == SaleReturn.sale_id)
+            .where(*in_returns)
+        )
+        for created, uid, cid, total, cost in back.all():
+            r = rows[key_for(created, uid, cid)]
+            r["returns"] += total
+            r["cost"] -= cost
 
     items = []
     for k, v in rows.items():
@@ -241,7 +275,7 @@ async def stock_turnover(
         else:
             row["outQty"] -= q
             row["outCost"] -= c
-    products = {p.id: p for p in await session.scalars(select(Product))}
+    products = await _products(session)
     items = []
     for pid in sorted(set(before) | set(during), key=lambda i: products[i].name if i in products else ""):
         bq, bc = before.get(pid, (0, 0))
@@ -313,6 +347,8 @@ async def cashbook(
     format: str = "json",
 ):
     """Kassa kitobi: har kun uchun boshlang'ich qoldiq, kirim, chiqim, oxirgi qoldiq."""
+    if account not in ("cash", "bank"):
+        account = "cash"
     start, end, d1, d2 = period(date_from, date_to, 30)
     opening = int(
         await session.scalar(
@@ -322,13 +358,13 @@ async def cashbook(
         )
         or 0
     )
-    moves = list(
-        await session.scalars(
-            select(CashMovement)
+    moves = (
+        await session.execute(
+            select(CashMovement.created_at, CashMovement.amount, CashMovement.kind)
             .where(CashMovement.account == account, CashMovement.created_at >= start, CashMovement.created_at < end)
             .order_by(CashMovement.created_at, CashMovement.id)
         )
-    )
+    ).all()
     days: dict[str, dict] = {}
     running = opening
     d = d1
@@ -401,8 +437,10 @@ async def debts(session: Session, format: str = "json"):
     return {
         "customers": c_items,
         "suppliers": s_items,
-        "receivable": sum(c["debt"] for c in c_items),
-        "payable": sum(s["debt"] for s in s_items),
+        # Jami qarz — faqat musbatlari (oldindan to'langan / ortiqcha to'lov qarzni "kamaytirmaydi"),
+        # bosh sahifa va Telegram bot bilan bir xil hisob
+        "receivable": sum(c["debt"] for c in c_items if c["debt"] > 0),
+        "payable": sum(s["debt"] for s in s_items if s["debt"] > 0),
     }
 
 
@@ -417,7 +455,7 @@ async def dead_stock(session: Session, days: int = Query(90, ge=14, le=730), for
         ).all()
     )
     q = await quantities(session)
-    products = {p.id: p for p in await session.scalars(select(Product))}
+    products = await _products(session)
     items = []
     for pid, s in q.items():
         if s["total"] <= 0:
@@ -480,7 +518,31 @@ async def abc(
             .group_by(SaleLine.product_id)
         )
     ).all()
-    products = {p.id: p for p in await session.scalars(select(Product))}
+    # Shu davrdagi qaytarishlar ayiriladi — sinf sof tushum bo'yicha
+    back = {
+        pid: (int(t), int(c), int(q))
+        for pid, t, c, q in (
+            await session.execute(
+                select(
+                    SaleLine.product_id,
+                    func.sum(SaleReturnLine.total),
+                    func.sum(SaleReturnLine.cost),
+                    func.sum(SaleReturnLine.qty * SaleLine.factor),
+                )
+                .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+                .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+                .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
+                .group_by(SaleLine.product_id)
+            )
+        ).all()
+    }
+    net_rows = []
+    for pid, revenue, cost, qty in rows:
+        bt, bc, bq = back.get(pid, (0, 0, 0))
+        if int(revenue) - bt > 0:
+            net_rows.append((pid, int(revenue) - bt, int(cost) - bc, int(qty) - bq))
+    rows = net_rows
+    products = await _products(session)
     total = sum(int(r[1]) for r in rows) or 1
     acc = 0
     items = []
@@ -563,15 +625,14 @@ async def expenses(
 async def batches_value(session: Session, format: str = "json"):
     """Ombor qiymati (tannarxda va sotuv narxida) — kategoriya bo'yicha."""
     q = await quantities(session)
-    products = {p.id: p for p in await session.scalars(select(Product))}
+    products = await _products(session)
     cats = dict((await session.execute(select(Category.id, Category.name))).all())
     by_cat: dict[str, dict] = defaultdict(lambda: {"cost": 0, "retail": 0, "products": 0})
     for pid, s in q.items():
         p = products.get(pid)
         if not p:
             continue
-        base = next((u for u in p.units if u.factor == 1), None)
-        retail = s["total"] * (base.price if base and base.price else 0)
+        retail = s["total"] * p.base_price
         row = by_cat[cats.get(p.category_id or 0, "Kategoriyasiz")]
         row["cost"] += s["value"]
         row["retail"] += retail
@@ -579,13 +640,13 @@ async def batches_value(session: Session, format: str = "json"):
     items = sorted(
         ({"category": k, **v, "markup": v["retail"] - v["cost"]} for k, v in by_cat.items()), key=lambda x: -x["cost"]
     )
-    expired = int(
-        await session.scalar(
-            select(func.coalesce(func.sum(Batch.qty_left * Batch.unit_cost), 0)).where(
-                Batch.qty_left > 0, Batch.expiry < today()
+    expired = sum(
+        value_of(q, c)
+        for q, c in (
+            await session.execute(
+                select(Batch.qty_left, Batch.unit_cost).where(Batch.qty_left > 0, Batch.expiry < today())
             )
-        )
-        or 0
+        ).all()
     )
     if format == "xlsx":
         data = xlsx.workbook(
@@ -687,7 +748,7 @@ async def products_analytics(
     cur = await _sold(session, start, end)
     prev = await _sold(session, start - timedelta(days=days), start)
     stock = await quantities(session)
-    products = {p.id: p for p in await session.scalars(select(Product))}
+    products = await _products(session)
     cats = dict((await session.execute(select(Category.id, Category.name))).all())
     defaults = {
         pid: (name, factor)

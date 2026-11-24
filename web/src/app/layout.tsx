@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "AptekaPOS — veterinariya aptekasi", template: "%s · AptekaPOS" },
+  title: { default: "Ubox POS — veterinariya aptekasi", template: "%s · Ubox POS" },
   robots: { index: false, follow: false },
 };
 

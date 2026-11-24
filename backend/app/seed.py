@@ -1,5 +1,7 @@
 """Bo'sh bazani tayyorlash: ega hisobi, xarajat turlari, kategoriyalar (+ ixtiyoriy namunaviy tovarlar)."""
 
+import logging
+import secrets
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -145,15 +147,26 @@ DEMO = [
 ]
 
 
+log = logging.getLogger("aptekapos")
+
+
 async def bootstrap() -> None:
     await create_schema()
     s = get_settings()
     async with SessionLocal() as session:
         if not await session.scalar(select(func.count()).select_from(User)):
+            password = s.admin_password
+            if not password:
+                password = secrets.token_urlsafe(9)
+                log.warning(
+                    "Birinchi kirish: login «%s», parol «%s» — kirgach Sozlamalar → Profil'da almashtiring",
+                    s.admin_username,
+                    password,
+                )
             session.add(
                 User(
                     username=s.admin_username,
-                    password_hash=hash_password(s.admin_password),
+                    password_hash=hash_password(password),
                     full_name="Apteka egasi",
                     role="owner",
                     telegram_id=s.owner_telegram_id,

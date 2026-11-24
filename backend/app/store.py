@@ -90,6 +90,19 @@ CHOICES: dict[tuple[str, str], tuple] = {
     ("pos", "receiptWidth"): (58, 80),
 }
 
+# Butun sonli sozlamalarning yuqori chegarasi (berilmagani — 1 trln)
+LIMITS: dict[tuple[str, str], int] = {
+    ("tax", "vatRate"): 50,
+    ("pos", "cashierMaxDiscountPct"): 100,
+    ("pos", "returnDays"): 3650,
+    ("stock", "expiryWarnDays"): 3650,
+    ("stock", "defaultMarkupPct"): 1000,
+    ("stock", "priceRound"): 1_000_000,
+    ("customers", "overdueDays"): 3650,
+    ("notify", "weeklyReportDay"): 6,
+}
+MASK = "••••"  # panelga maxfiy kalit o'rnida shu ko'rinadi; qaytib kelsa — "o'zgarmagan"
+
 
 def _coerce(group: str, key: str, value):
     """Qiymatni standart qiymat turiga keltiradi; noto'g'ri bo'lsa ValueError (sabab bilan)."""
@@ -103,7 +116,7 @@ def _coerce(group: str, key: str, value):
             if isinstance(value, bool) or value in (None, ""):
                 raise ValueError
             out = int(round(float(value)))
-            if out < 0:
+            if not 0 <= out <= LIMITS.get((group, key), 1_000_000_000_000):
                 raise ValueError
         elif isinstance(default, float):
             if isinstance(value, bool) or value in (None, ""):
@@ -113,15 +126,16 @@ def _coerce(group: str, key: str, value):
                 raise ValueError
         else:
             out = "" if value is None else str(value).strip()[:500]
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:
         raise ValueError(f"«{key}» qiymati noto'g'ri") from e
     if key.endswith("Time"):
         hh, _, mm = out.partition(":")
         if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
             raise ValueError(f"«{key}»: vaqt SS:DD ko'rinishida bo'lsin (masalan 21:00)")
         out = f"{int(hh):02d}:{int(mm):02d}"
-    if key == "weeklyReportDay" and out > 6:
-        raise ValueError("Hafta kuni 0 (dushanba) — 6 (yakshanba)")
+    if key == "apiUrl" and out and not out.startswith(("https://", "http://localhost", "http://127.0.0.1")):
+        # Kalit (token) ochiq tarmoqda ko'rinib qolmasin
+        raise ValueError("Fiskal API manzili https:// bilan boshlansin")
     choices = CHOICES.get((group, key))
     if choices and out not in choices:
         raise ValueError(f"«{key}»: {', '.join(map(str, choices))} dan biri bo'lsin")

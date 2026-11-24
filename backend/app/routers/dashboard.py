@@ -3,16 +3,16 @@
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 
 from app import ops, store
-from app.db import today
-from app.deps import Me, ServiceDep, Session, UserDep
-from app.models import Batch, CashMovement, Customer, Product, Sale, SaleLine, SaleReturn, User
+from app.db import search_words, today
+from app.deps import FINANCE, Me, ServiceDep, Session, UserDep
+from app.models import Batch, CashMovement, Customer, Product, Sale, SaleLine, SaleReturn, SaleReturnLine, User
 from app.routers.cash import balances
-from app.routers.shifts import report, shift_out
-from app.schemas import iso
-from app.stock import quantities
+from app.routers.shifts import _strip, report, shift_out
+from app.schemas import check_day, iso
+from app.stock import levels, quantities
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"], dependencies=[UserDep])
 service = APIRouter(prefix="/service", tags=["service"], dependencies=[ServiceDep])
@@ -90,18 +90,21 @@ async def alerts(session, *, full: bool = False) -> dict:
             .limit(None if full else 50)
         )
     )
-    products = list(await session.scalars(select(Product).where(Product.is_active.is_(True), Product.min_stock > 0)))
-    q = await quantities(session, [p.id for p in products])
+    # Kam qolgan tovarlar — bitta SQL so'rovda (barcha tovar va partiyalarni xotiraga yuklamasdan)
+    lv = levels()
+    have = func.coalesce(lv.c.sellable, 0)
+    low_rows = (
+        await session.execute(
+            select(Product.id, Product.name, Product.base_unit, have, Product.min_stock)
+            .outerjoin(lv, lv.c.product_id == Product.id)
+            .where(Product.is_active.is_(True), Product.min_stock > 0, have < Product.min_stock)
+            .order_by(have - Product.min_stock, Product.name)
+            .limit(None if full else 30)
+        )
+    ).all()
     low = [
-        {
-            "productId": p.id,
-            "product": p.name,
-            "baseUnit": p.base_unit,
-            "have": q.get(p.id, {}).get("sellable", 0),
-            "min": p.min_stock,
-        }
-        for p in products
-        if q.get(p.id, {}).get("sellable", 0) < p.min_stock
+        {"productId": pid, "product": name, "baseUnit": unit, "have": int(h), "min": m}
+        for pid, name, unit, h, m in low_rows
     ]
     ccfg = await store.get(session, "customers")
     overdue = list(
@@ -138,7 +141,7 @@ async def alerts(session, *, full: bool = False) -> dict:
             }
             for b in expiring
         ],
-        "lowStock": sorted(low, key=lambda x: x["have"] - x["min"])[: None if full else 30],
+        "lowStock": low,
         "overdueDebts": [
             {"id": c.id, "name": c.name, "phone": c.phone, "debt": c.debt, "days": (today() - c.debt_since).days}
             for c in overdue
@@ -149,17 +152,31 @@ async def alerts(session, *, full: bool = False) -> dict:
 
 
 async def top_products(session, start: datetime, end: datetime, limit: int = 8) -> list[dict]:
-    rows = (
+    """Eng ko'p sotilganlar — shu davrdagi qaytarishlar ayirilgan holda (sof tushum)."""
+    sold = (
         await session.execute(
-            select(SaleLine.name, func.sum(SaleLine.total), func.sum(SaleLine.qty), SaleLine.unit_name)
+            select(SaleLine.name, SaleLine.unit_name, func.sum(SaleLine.total), func.sum(SaleLine.qty))
             .join(Sale)
             .where(Sale.created_at >= start, Sale.created_at < end)
             .group_by(SaleLine.name, SaleLine.unit_name)
-            .order_by(func.sum(SaleLine.total).desc())
-            .limit(limit)
         )
     ).all()
-    return [{"name": n, "revenue": int(t), "qty": int(q), "unit": u} for n, t, q, u in rows]
+    back = (
+        await session.execute(
+            select(SaleLine.name, SaleLine.unit_name, func.sum(SaleReturnLine.total), func.sum(SaleReturnLine.qty))
+            .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+            .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+            .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
+            .group_by(SaleLine.name, SaleLine.unit_name)
+        )
+    ).all()
+    acc: dict[tuple[str, str], list[int]] = {(n, u): [int(t), int(q)] for n, u, t, q in sold}
+    for n, u, t, q in back:
+        if (n, u) in acc:
+            acc[(n, u)][0] -= int(t)
+            acc[(n, u)][1] -= int(q)
+    rows = sorted(((k, v) for k, v in acc.items() if v[1] > 0), key=lambda kv: (-kv[1][0], kv[0][0]))[:limit]
+    return [{"name": n, "revenue": t, "qty": q, "unit": u} for (n, u), (t, q) in rows]
 
 
 def _bounds(d: date) -> tuple[datetime, datetime]:
@@ -203,7 +220,7 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
             by_day[k]["revenue"] -= total
             by_day[k]["profit"] -= total - cost
     shift = await ops.open_shift(session)
-    finance = me.role in ("owner", "manager", "accountant")
+    finance = me.role in FINANCE
     data = {
         "today": s_today,
         "yesterday": s_yday,
@@ -211,7 +228,7 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
         "series": [{"date": k, **v} for k, v in sorted(by_day.items())],
         "top": await top_products(session, *_bounds(t)),
         "alerts": await alerts(session),
-        "shift": ({**shift_out(shift), "report": await report(session, shift)} if shift else None),
+        "shift": ({**shift_out(shift), "report": _strip(await report(session, shift), me.role)} if shift else None),
         "balances": await balances(session) if finance else None,
         "debts": {
             "receivable": int(
@@ -220,8 +237,11 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
         },
     }
     if not finance:
+        # Foyda va pul qoldiqlari — faqat ega, menejer va buxgalterga
         for key in ("today", "yesterday", "month"):
             data[key].pop("grossProfit", None)
+        for point in data["series"]:
+            point.pop("profit", None)
     return data
 
 
@@ -272,13 +292,12 @@ async def service_alerts(session: Session):
 
 
 @service.get("/stock")
-async def service_stock(session: Session, q: str = Query(min_length=2)):
-    like = f"%{q}%"
+async def service_stock(session: Session, q: str = Query(min_length=2, max_length=100)):
     rows = list(
         await session.scalars(
             select(Product)
-            .where(Product.is_active.is_(True), or_(Product.name.ilike(like), Product.active_substance.ilike(like)))
-            .order_by(Product.name)
+            .where(Product.is_active.is_(True), search_words(Product.search_text, q))
+            .order_by(Product.search_text)
             .limit(15)
         )
     )
@@ -318,7 +337,8 @@ async def service_debts(session: Session):
 @service.get("/period")
 async def service_period(session: Session, date_from: date = Query(alias="from"), date_to: date = Query(alias="to")):
     """Ixtiyoriy davr natijasi va undan oldingi xuddi shunday davr bilan solishtirish (haftalik/oylik hisobot)."""
-    if date_from > date_to:
+    check_day(date_from, date_to)
+    if date_from > date_to or (date_to - date_from).days > 3660:
         raise HTTPException(422, "Sana noto'g'ri")
     start, end = _bounds(date_from)[0], _bounds(date_to)[1]
     length = end - start

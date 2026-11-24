@@ -161,7 +161,9 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
       note: p.note,
       lines: (p.lines ?? []).map((l) => {
         const prod = byId.get(l.productId)!;
-        const unit = prod.units.find((u) => u.name === l.unitName && u.factor === l.factor) ?? prod.units[0];
+        // Birlik nomi o'zgargan bo'lsa — koeffitsiyent bo'yicha; boshqa koeffitsiyentga jimgina o'tib ketilmasin (miqdor buziladi)
+        const unit = prod.units.find((u) => u.name === l.unitName && u.factor === l.factor) ?? prod.units.find((u) => u.factor === l.factor);
+        if (!unit) throw new Error(`«${prod.name}»: «${l.unitName}» birligi (×${l.factor}) endi yoʻq — tovar kartasida birlikni tiklang`);
         return { ...l, unitId: unit.id, units: prod.units };
       }),
     });

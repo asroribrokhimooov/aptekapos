@@ -1,6 +1,6 @@
-# AptekaPOS Windows o'rnatuvchisini (Setup.exe) yig'adi.
+# Ubox POS Windows o'rnatuvchisini (Setup.exe) yig'adi.
 # Ishga tushirish (repo ildizidan yoki istalgan joydan):  powershell -ExecutionPolicy Bypass -File desktop\build.ps1
-# Kerak: uv, pnpm, Node.js. Natija: desktop\dist\AptekaPOS-Setup-<versiya>.exe
+# Kerak: uv, pnpm, Node.js. Natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -43,7 +43,7 @@ Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
       --collect-submodules app --collect-submodules uvicorn `
       --hidden-import aiosqlite --hidden-import sqlalchemy.dialects.sqlite.aiosqlite `
       --collect-data tzdata --collect-submodules tzdata --collect-submodules fpdf --collect-data fpdf `
-      --add-data "$root\backend\app\fonts;app\fonts" desktop_server.py
+      --add-data "$root\backend\app\fonts;app\fonts" --add-data "$root\backend\app\assets;app\assets" desktop_server.py
   }
 }
 
@@ -60,7 +60,7 @@ Invoke-Step "Telegram bot (aptekapos-bot.exe)" "$root\bot" {
   }
 }
 
-# 4. Ilova va o'rnatuvchi -> desktop\dist\AptekaPOS-Setup-<versiya>.exe
+# 4. Ilova va o'rnatuvchi -> desktop\dist\UboxPOS-Setup-<versiya>.exe
 Remove-Dir "$root\desktop\dist"
 Invoke-Step "Ilova kutubxonalari (npm ci)" "$root\desktop" { npm ci }
 
@@ -101,13 +101,13 @@ if (-not (Test-Path "$electronDir\dist\electron.exe")) {
 
 Invoke-Step "O'rnatuvchi (Setup.exe)" "$root\desktop" { npm run dist }
 
-$setup = Get-ChildItem "$root\desktop\dist\AptekaPOS-Setup-*.exe" | Select-Object -First 1
+$setup = Get-ChildItem "$root\desktop\dist\UboxPOS-Setup-*.exe" | Select-Object -First 1
 if (-not $setup) { throw "Setup.exe yaratilmadi" }
 
 # Panelning /download sahifasi uchun: server o'rnatuvchini backend\downloads dan beradi (eskilari olib tashlanadi)
 $downloads = "$root\backend\downloads"
 New-Item -ItemType Directory -Force $downloads | Out-Null
-Get-ChildItem "$downloads\AptekaPOS-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem "$downloads\*POS-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
 Copy-Item $setup.FullName $downloads
 Write-Host "Panelda yuklab olish uchun qo'yildi: $downloads\$($setup.Name)  (sahifa: /download)"
 Write-Host ""

@@ -129,7 +129,7 @@ export type User = {
 
 export type Unit = { id: number; name: string; factor: number; price: number; isDefault: boolean };
 
-export type Stock = { total: number; sellable: number; expired: number; value: number; nearestExpiry: string | null };
+export type Stock = { total: number; sellable: number; expired: number; /** kassirga berilmaydi */ value?: number; nearestExpiry: string | null };
 
 export type Product = {
   id: number;
@@ -171,8 +171,9 @@ export type Batch = {
   expired: boolean;
   qtyIn: number;
   qtyLeft: number;
-  unitCost: number;
-  value: number;
+  /** Kassirga berilmaydi (null) */
+  unitCost: number | null;
+  value: number | null;
   supplier: string | null;
   receivedAt: string;
 };
@@ -189,7 +190,8 @@ export type SaleLine = {
   total: number;
   vatRate: number;
   vat: number;
-  cost: number;
+  /** Tannarx — faqat moliya/ombor xodimlariga (boshqalarga null) */
+  cost: number | null;
   ikpuCode: string;
   markingCodes: string[];
   returnedQty: number;
@@ -202,7 +204,13 @@ export type SaleReturn = {
   saleNumber: string | null;
   createdAt: string;
   total: number;
+  /** cash | card | transfer | credit | mixed */
   method: string;
+  paidCash: number;
+  paidCard: number;
+  paidTransfer: number;
+  /** Mijoz qarzidan ayirilgan qism */
+  paidCredit: number;
   isVoid: boolean;
   reason: string;
   fiscal: FiscalInfo;
@@ -226,8 +234,8 @@ export type Sale = {
   discount: number;
   total: number;
   vatTotal: number;
-  costTotal: number;
-  profit: number;
+  costTotal: number | null;
+  profit: number | null;
   paidCash: number;
   receivedCash: number;
   change: number;
@@ -270,19 +278,21 @@ export type ShiftReport = {
   transfer: number;
   credit: number;
   discount: number;
-  cost: number;
+  cost: number | null;
   vat: number;
+  /** To'lov yo'li bo'yicha (bitta qaytarish naqd + nasiyaga bo'lingan bo'lishi mumkin) */
   returns: Record<string, { count: number; total: number }>;
+  returnsCount?: number;
   returnsTotal: number;
   net: number;
-  grossProfit: number;
+  grossProfit: number | null;
   cashMoves: { kind: string; label: string; amount: number }[];
   expectedCash: number;
   fiscalPending?: { count: number; total: number; returnsCount: number; returnsTotal: number };
   products?: ShiftProduct[];
 };
 
-export type ShiftProduct = { productId: number; name: string; unit: string; qty: number; total: number; returnedQty: number; returned: number; netQty: number; net: number; cost: number; profit: number; receipts: number };
+export type ShiftProduct = { productId: number; name: string; unit: string; qty: number; total: number; returnedQty: number; returned: number; netQty: number; net: number; cost: number | null; profit: number | null; receipts: number };
 
 export type Shift = {
   id: number;
@@ -295,6 +305,7 @@ export type Shift = {
   expectedCash: number | null;
   countedCash: number | null;
   difference: number | null;
+  differencePosted?: boolean;
   note: string;
   report?: ShiftReport;
   salesNet?: number;

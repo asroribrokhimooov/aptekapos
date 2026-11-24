@@ -9,6 +9,10 @@ os.environ["SERVICE_TOKEN"] = "svc"
 os.environ["OWNER_TELEGRAM_ID"] = "111"
 os.environ["BACKUP_DIR"] = str(_tmp / "backups")
 os.environ["DEMO_DATA"] = "false"
+os.environ["DEBUG"] = "true"
+os.environ["ADMIN_PASSWORD"] = "apteka-admin"
+os.environ["ALLOWED_HOSTS"] = "test,localhost,127.0.0.1"
+os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdef0123456789"
 # Windows ilovasidagidek: panel statik fayllari ham ulangan (API marshrutlari ustun turishini tekshirish uchun)
 _web = _tmp / "web"
 (_web / "pos").mkdir(parents=True)
@@ -21,10 +25,12 @@ os.environ["DOWNLOADS_DIR"] = str(_tmp / "downloads")
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 
-from app import throttle  # noqa: E402
+from app import security, throttle  # noqa: E402
 from app.db import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import bootstrap  # noqa: E402
+
+security.ITERATIONS = 1_000  # sinovlarni tezlatish (ish rejimida 600 000)
 
 
 @pytest.fixture

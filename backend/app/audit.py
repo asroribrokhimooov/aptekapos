@@ -18,30 +18,44 @@ ACTION_LABELS = {
     "return.fiscal": "Qaytarish fiskal chekini biriktirdi",
     "shift.open": "Smena ochdi",
     "shift.close": "Smena yopdi",
+    "shift.difference": "Smena farqini hisobga o'tkazdi",
     "product.create": "Tovar qo'shdi",
     "product.update": "Tovarni o'zgartirdi",
     "product.import": "Tovarlarni import qildi",
-    "product.delete": "Tovarni o'chirdi",
+    "product.delete": "Tovarni o'chirdi / arxivladi",
+    "category.create": "Kategoriya qo'shdi",
+    "category.update": "Kategoriyani o'zgartirdi",
+    "category.delete": "Kategoriyani o'chirdi",
     "stock.receive": "Omborga tovar qo'shdi",
     "stock.adjust": "Qoldiqni o'zgartirdi",
     "purchase.create": "Kirim hujjati yaratdi",
+    "purchase.update": "Kirim qoralamasini o'zgartirdi",
     "purchase.delete": "Kirim hujjatini o'chirdi",
     "count.create": "Inventarizatsiya boshladi",
+    "count.cancel": "Inventarizatsiyani bekor qildi",
     "customer.create": "Mijoz qo'shdi",
     "customer.update": "Mijozni o'zgartirdi",
     "supplier.create": "Yetkazib beruvchi qo'shdi",
     "supplier.update": "Yetkazib beruvchini o'zgartirdi",
     "payroll.create": "Ish haqi vedomosti yaratdi",
+    "payroll.update": "Ish haqi vedomostini o'zgartirdi",
+    "payroll.delete": "Ish haqi vedomostini o'chirdi",
+    "employee.create": "Ish haqi xodimini qo'shdi",
+    "employee.update": "Ish haqi xodimini o'zgartirdi",
     "purchase.post": "Kirimni o'tkazdi",
     "purchase.cancel": "Kirimni bekor qildi",
     "writeoff.create": "Hisobdan chiqardi",
     "count.close": "Inventarizatsiyani yopdi",
     "cash.operation": "Pul operatsiyasi",
+    "cash.category": "Xarajat turini o'zgartirdi",
     "payroll.post": "Ish haqini hisobladi",
     "tax.accrue": "Soliqni hisobladi",
     "staff.create": "Xodim qo'shdi",
     "staff.update": "Xodimni o'zgartirdi",
     "settings.update": "Sozlamalarni o'zgartirdi",
+    "settings.backup": "Zaxira nusxa oldi",
+    "profile.password": "Parolini almashtirdi",
+    "profile.pin": "PIN kodini almashtirdi",
 }
 
 
@@ -52,12 +66,10 @@ def _clean(details: dict | None) -> dict | None:
 
 
 def client_ip(request: Request | None) -> str | None:
+    """Ulanishning haqiqiy manzili. X-Forwarded-For ga ishonilmaydi: uni istalgan odam o'zi yozib yuborishi mumkin."""
     if request is None or request.client is None:
         return None
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
-    return request.client.host
+    return request.client.host[:64]
 
 
 def record(
@@ -74,7 +86,7 @@ def record(
     session.add(
         AuditLog(
             user_id=user.id if user else None,
-            actor=(user.full_name or user.username) if user else "tizim",
+            actor=((user.full_name or user.username) if user else "tizim")[:60],
             action=action,
             target=str(target)[:120] if target is not None else None,
             details=_clean(details),

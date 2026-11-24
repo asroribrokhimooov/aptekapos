@@ -191,19 +191,40 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
 
 // ---------------------------------------------------------------- Modal
 
-export function Modal({ open, onClose, title, children, footer, wide, className }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean | "xl"; className?: string }) {
+// Ochiq oynalar navbati: Escape faqat eng ustidagini yopadi (PIN oynasi ostidagi qaytarish oynasi yopilib ketmasin)
+const modalStack: object[] = [];
+
+/** Biror oyna ochiqmi — kassaning F4/F8 kabi tezkor tugmalari oyna ustidan ishlamasligi uchun */
+export const anyModalOpen = () => modalStack.length > 0;
+
+export function Modal({ open, onClose, title, children, footer, wide, className, busy }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean | "xl"; className?: string; busy?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  const isBusy = useRef(busy);
+  useEffect(() => {
+    close.current = onClose;
+    isBusy.current = busy;
+  });
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const me = {};
+    modalStack.push(me);
+    const onKey = (e: KeyboardEvent) => {
+      // So'rov ketayotganda (saqlash, to'lov) oyna yopilmaydi — natija yo'qolib qolmasin
+      if (e.key === "Escape" && modalStack[modalStack.length - 1] === me && !isBusy.current) close.current();
+    };
     window.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
+      modalStack.splice(modalStack.indexOf(me), 1);
       document.body.style.overflow = prev;
     };
-  }, [open, onClose]);
+  }, [open]);
+  const requestClose = () => {
+    if (!busy) onClose();
+  };
   useEffect(() => {
     // Fokus orqadagi maydonda qolmasin (masalan kassa qidiruvi): aks holda yozilgan summa yoki Enter
     // ochiq oynaga emas, orqadagi sahifaga ketadi. autoFocus'li element bo'lsa — u allaqachon fokusda.
@@ -214,7 +235,7 @@ export function Modal({ open, onClose, title, children, footer, wide, className 
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
-      <button type="button" aria-label="Yopish" onClick={onClose} className="absolute inset-0 cursor-default bg-scrim" />
+      <button type="button" aria-label="Yopish" onClick={requestClose} className="absolute inset-0 cursor-default bg-scrim" />
       <div
         ref={panel}
         tabIndex={-1}
@@ -226,7 +247,7 @@ export function Modal({ open, onClose, title, children, footer, wide, className 
       >
         <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 md:px-6">
           <h2 className="text-title min-w-0 truncate text-[19px]">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Yopish" className="neu-press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full">
+          <button type="button" onClick={requestClose} disabled={busy} aria-label="Yopish" className="neu-press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full disabled:opacity-40">
             <X className="size-4" />
           </button>
         </div>

@@ -196,7 +196,7 @@ function SalesContent() {
                     <Td className="text-price">{r.saleNumber}</Td>
                     <Td className="max-w-72 truncate text-[13px]">{r.lines.map((l) => `${l.name} ×${l.qty}`).join(", ")}</Td>
                     <Td className="text-muted">{r.reason || "—"}</Td>
-                    <Td>{({ cash: "Naqd", card: "Karta", transfer: "Oʻtkazma", credit: "Qarzdan" } as Record<string, string>)[r.method] ?? r.method}</Td>
+                    <Td>{refundLabel(r)}</Td>
                     <Td className={r.fiscal.status === "pending" || r.fiscal.status === "error" ? "text-brass" : "text-muted"}>{fiscalLabel(r.fiscal)}</Td>
                     <Td right className="text-sale">
                       −{formatNumber(r.total)}
@@ -415,4 +415,15 @@ function Row({ k, v, bold }: { k: string; v: React.ReactNode; bold?: boolean }) 
       <span className="text-price">{v}</span>
     </div>
   );
+}
+
+const REFUND_LABELS: Record<string, string> = { cash: "Naqd", card: "Karta", transfer: "Oʻtkazma", credit: "Qarzdan" };
+
+/** Qaytarish qanday bo'lingani: "Naqd 20 000 + Qarzdan 22 000" */
+function refundLabel(r: SaleReturn) {
+  const parts = (["cash", "card", "transfer", "credit"] as const)
+    .map((m) => [m, m === "cash" ? r.paidCash : m === "card" ? r.paidCard : m === "transfer" ? r.paidTransfer : r.paidCredit] as const)
+    .filter(([, v]) => v > 0);
+  if (parts.length <= 1) return REFUND_LABELS[parts[0]?.[0] ?? r.method] ?? r.method;
+  return parts.map(([m, v]) => `${REFUND_LABELS[m]} ${formatNumber(v)}`).join(" + ");
 }

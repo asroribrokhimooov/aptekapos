@@ -262,20 +262,25 @@ function ManualTax({ period, onClose, onDone }: { period: string; onClose: () =>
   const [amount, setAmount] = useState(0);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   return (
     <Modal
       open
       onClose={onClose}
+      busy={busy}
       title="Qoʻlda hisoblanadigan soliq"
       footer={
         <Button
-          disabled={!amount}
+          disabled={!amount || busy}
           onClick={async () => {
+            setBusy(true);
             try {
               await api.post("/api/taxes/accrue", { period, taxType: type, amount, note });
               onDone();
             } catch (e) {
               setError((e as Error).message);
+            } finally {
+              setBusy(false);
             }
           }}
         >

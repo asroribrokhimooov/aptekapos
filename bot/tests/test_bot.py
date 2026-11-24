@@ -84,6 +84,7 @@ class Chatting:
 
 @pytest.fixture
 async def chat(monkeypatch):
+    handlers._denied.clear()
     api, session = FakeApi(), FakeSession()
     monkeypatch.setattr(handlers, "api", api)
     monkeypatch.setattr(handlers.get_settings(), "admin_ids", [])

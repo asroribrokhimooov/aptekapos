@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Download } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -41,7 +42,8 @@ export default function LoginPage() {
   return (
     <main className="grid min-h-dvh place-items-center px-4 py-8">
       <form onSubmit={submit} className="neu w-full max-w-sm rounded-[28px] p-7">
-        <p className="text-display text-[24px] tracking-[-0.03em]">AptekaPOS</p>
+        <Image src="/logo.png" alt="" width={64} height={64} priority className="mx-auto mb-2 size-16 object-contain" />
+        <p className="text-display text-[24px] tracking-[-0.03em]">Ubox POS</p>
         <h1 className="text-title mt-5 text-[20px]">Veterinariya aptekasi</h1>
         <p className="mt-1 text-[14px] text-muted">Davom etish uchun kiring</p>
         <Segmented

@@ -119,8 +119,8 @@ function BatchTable({ rows }: { rows: Batch[] }) {
             <Td right>
               {formatNumber(b.qtyLeft)} <span className="text-[12px] text-muted">{b.baseUnit}</span>
             </Td>
-            <Td right>{formatNumber(Math.round(b.unitCost))}</Td>
-            <Td right>{formatNumber(b.value)}</Td>
+            <Td right>{b.unitCost === null ? "—" : formatNumber(Math.round(b.unitCost))}</Td>
+            <Td right>{b.value === null ? "—" : formatNumber(b.value)}</Td>
             <Td className="text-muted">{b.supplier ?? "—"}</Td>
           </tr>
         ))}

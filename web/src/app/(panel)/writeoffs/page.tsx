@@ -163,7 +163,7 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
   const expired = useData(() => (reason === "expired" ? api.get<{ items: Batch[] }>("/api/stock/expiring", { expired: true }) : Promise.resolve(null)), [reason]);
 
   const add = (b: Batch) => !lines.some((l) => l.batch.id === b.id) && setLines([...lines, { batch: b, qty: b.qtyLeft }]);
-  const cost = lines.reduce((a, l) => a + l.qty * l.batch.unitCost, 0);
+  const cost = lines.reduce((a, l) => a + l.qty * (l.batch.unitCost ?? 0), 0);
 
   const submit = async () => {
     setBusy(true);
@@ -265,7 +265,7 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
                   <div className="min-w-0 flex-1 text-[13px]">
                     <p className="truncate font-medium">{l.batch.product}</p>
                     <p className="text-muted">
-                      {l.batch.batchNo || "—"} · {formatDate(l.batch.expiry)} · {formatNumber(Math.round(l.qty * l.batch.unitCost))} soʻm
+                      {l.batch.batchNo || "—"} · {formatDate(l.batch.expiry)} · {formatNumber(Math.round(l.qty * (l.batch.unitCost ?? 0)))} soʻm
                     </p>
                   </div>
                   <Input

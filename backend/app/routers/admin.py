@@ -1,6 +1,7 @@
 """Xodimlar (foydalanuvchilar), sozlamalar, jurnal, zaxira nusxa."""
 
 from datetime import date
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -10,41 +11,55 @@ from sqlalchemy import func, or_, select
 from app import backup as backup_mod
 from app import store
 from app.audit import ACTION_LABELS, record
+from app.config import WEAK_PASSWORDS
+from app.db import search
 from app.deps import ROLE_LABELS, ROLES, Me, Session, UserDep
 from app.ledger import ACCOUNTS
 from app.models import AuditLog, User
-from app.routers.auth import ensure_pin_unique, user_out
+from app.routers.auth import MIN_PASSWORD, check_pin, ensure_pin_unique, user_out
 from app.schemas import In, iso, period
-from app.security import hash_password
+from app.security import hash_async
 
 router = APIRouter(prefix="/api", tags=["admin"], dependencies=[UserDep])
 
 
+Role = Literal["owner", "manager", "accountant", "storekeeper", "cashier"]
+TelegramId = Annotated[int, Field(gt=0, le=2**52)]
+
+
 class StaffIn(In):
     username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
-    password: str = Field(min_length=6, max_length=200)
+    password: str = Field(min_length=MIN_PASSWORD, max_length=200)
     full_name: str = Field(default="", max_length=120)
-    role: str = "cashier"
-    phone: str = ""
+    role: Role = "cashier"
+    phone: str = Field(default="", max_length=30)
     pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
-    telegram_id: int | None = None
+    telegram_id: TelegramId | None = None
 
 
 class StaffPatch(In):
-    full_name: str | None = None
-    role: str | None = None
-    phone: str | None = None
-    password: str | None = Field(default=None, min_length=6)
+    full_name: str | None = Field(default=None, max_length=120)
+    role: Role | None = None
+    phone: str | None = Field(default=None, max_length=30)
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD, max_length=200)
     pin: str | None = Field(default=None, pattern=r"^(\d{4,8})?$")
-    telegram_id: int | None = None
+    telegram_id: TelegramId | None = None
     clear_telegram: bool = False
     notify: bool | None = None
     is_active: bool | None = None
 
 
-def _check_role(role: str) -> None:
-    if role not in ROLES:
-        raise HTTPException(422, "Noma'lum rol")
+def _check_password(password: str | None) -> None:
+    if password and password.lower() in WEAK_PASSWORDS:
+        raise HTTPException(422, "Bu parol juda oddiy — boshqasini tanlang")
+
+
+async def _check_telegram(session, telegram_id: int | None, exclude: int = 0) -> None:
+    """Bitta Telegram akkaunt — bitta xodim: aks holda bot kimning huquqi bilan javob berishini bilmaydi."""
+    if telegram_id and await session.scalar(
+        select(User.id).where(User.telegram_id == telegram_id, User.id != exclude, User.is_active.is_(True))
+    ):
+        raise HTTPException(409, "Bu Telegram ID boshqa xodimga biriktirilgan")
 
 
 async def _owners_left(session, exclude: int) -> int:
@@ -74,18 +89,23 @@ async def staff_list(session: Session):
 
 @router.post("/staff", status_code=201)
 async def staff_create(data: StaffIn, session: Session, request: Request):
-    _check_role(data.role)
-    if await session.scalar(select(User).where(func.lower(User.username) == data.username.lower())):
-        raise HTTPException(409, "Bu login band")
+    _check_password(data.password)
     if data.pin:
+        check_pin(data.pin, data.role)
         await ensure_pin_unique(session, data.pin, None)
+    await session.commit()  # xeshlash paytida baza qulfi bo'sh
+    password_hash = await hash_async(data.password)
+    pin_hash = await hash_async(data.pin) if data.pin else None
+    if await session.scalar(select(User.id).where(func.lower(User.username) == data.username.lower())):
+        raise HTTPException(409, "Bu login band")
+    await _check_telegram(session, data.telegram_id)
     user = User(
         username=data.username,
-        password_hash=hash_password(data.password),
+        password_hash=password_hash,
         full_name=data.full_name,
         role=data.role,
         phone=data.phone,
-        pin_hash=hash_password(data.pin) if data.pin else None,
+        pin_hash=pin_hash,
         telegram_id=data.telegram_id,
     )
     session.add(user)
@@ -100,13 +120,22 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
     user = await session.get(User, user_id)
     if not user:
         raise HTTPException(404, "Xodim topilmadi")
+    _check_password(data.password)
+    if data.pin:
+        check_pin(data.pin, data.role or user.role)
+        await ensure_pin_unique(session, data.pin, user.id)
+    await session.commit()  # xeshlash paytida baza qulfi bo'sh
+    password_hash = await hash_async(data.password) if data.password else None
+    pin_hash = await hash_async(data.pin) if data.pin else None
+    user = await session.get(User, user_id, populate_existing=True)
     changes: dict = {}
     losing_owner = (data.role is not None and data.role != "owner") or data.is_active is False
     if user.role == "owner" and losing_owner and await _owners_left(session, user.id) == 0:
         raise HTTPException(409, "Kamida bitta faol ega qolishi shart")
-    if data.role is not None:
-        _check_role(data.role)
-        changes["role"] = data.role
+    if not data.clear_telegram:
+        await _check_telegram(session, data.telegram_id, user.id)
+    if data.role is not None and data.role != user.role:
+        changes["role"] = f"{ROLE_LABELS[user.role]} → {ROLE_LABELS[data.role]}"
         user.role = data.role
     if data.full_name is not None:
         user.full_name = data.full_name
@@ -114,16 +143,12 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
         user.phone = data.phone
     if data.notify is not None:
         user.notify = data.notify
-    if data.password:
-        user.password_hash = hash_password(data.password)
+    if password_hash:
+        user.password_hash = password_hash
         user.token_version += 1
-        changes["password"] = "yangilandi"
+        changes["passwordChanged"] = True
     if data.pin is not None:
-        if data.pin == "":
-            user.pin_hash = None
-        else:
-            await ensure_pin_unique(session, data.pin, user.id)
-            user.pin_hash = hash_password(data.pin)
+        user.pin_hash = pin_hash
         changes["pinChanged"] = True
     if data.clear_telegram:
         user.telegram_id = None
@@ -141,28 +166,45 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
     return user_out(user)
 
 
+def _settings_out(group: str, value: dict, me: User) -> dict:
+    """Maxfiy kalit hech kimga ochiq berilmaydi; egadan boshqalarga faqat ishiga kerakli sozlamalar."""
+    if group == "fiscal":
+        if me.role != "owner":
+            return {"mode": value["mode"]}
+        return {**value, "apiKey": store.MASK if value.get("apiKey") else ""}
+    return value
+
+
 @router.get("/settings")
-async def settings_get(session: Session):
+async def settings_get(session: Session, me: Me):
     data = await store.get_all(session)
-    data["fiscal"] = {**data["fiscal"], "apiKey": "••••" if data["fiscal"].get("apiKey") else ""}
-    return data
+    if me.role != "owner":
+        data.pop("notify")
+    return {group: _settings_out(group, value, me) for group, value in data.items()}
 
 
 @router.patch("/settings/{group}")
-async def settings_patch(group: str, data: dict, session: Session, request: Request):
+async def settings_patch(group: str, data: dict, session: Session, request: Request, me: Me):
     if group not in store.DEFAULTS:
         raise HTTPException(404, "Bunday bo'lim yo'q")
-    if group == "fiscal" and data.get("apiKey") == "••••":
+    if data.get("apiKey") == store.MASK:
         data.pop("apiKey")
-    if group == "tax" and data.get("regime") not in (None, "turnover", "vat"):
-        raise HTTPException(422, "Soliq rejimi: turnover yoki vat")
+    before = await store.get(session, group)
     try:
         value = await store.patch(session, group, data)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    record(session, request, "settings.update", group, {k: v for k, v in data.items() if k != "apiKey"})
+    changes = [
+        {"field": k, "from": before.get(k), "to": v}
+        if k != "apiKey"
+        else {"field": k, "from": "•", "to": "yangi kalit"}
+        for k, v in value.items()
+        if before.get(k) != v
+    ]
+    if changes:
+        record(session, request, "settings.update", group, {"changes": changes})
     await session.commit()
-    return value
+    return _settings_out(group, value, me)
 
 
 @router.get("/settings/backup")
@@ -170,8 +212,10 @@ async def backup(request: Request, session: Session):
     """SQLite bazaning to'liq nusxasini yuklab beradi (faqat ega)."""
     if not backup_mod.supported():
         raise HTTPException(400, "Zaxira nusxa faqat SQLite uchun; Postgres'da pg_dump ishlating")
+    await session.commit()  # GET sessiyasi faqat o'qish uchun: jurnalga yozish yangi tranzaksiyada
     dest = await backup_mod.make()
-    record(session, request, "settings.update", "backup", {"file": dest.name})
+    backup_mod.prune()
+    record(session, request, "settings.backup", dest.name)
     await session.commit()
     return FileResponse(dest, filename=dest.name, media_type="application/octet-stream")
 
@@ -195,8 +239,7 @@ async def audit_list(
     if user_id:
         stmt = stmt.where(AuditLog.user_id == user_id)
     if q:
-        like = f"%{q}%"
-        stmt = stmt.where(AuditLog.target.ilike(like) | AuditLog.actor.ilike(like))
+        stmt = stmt.where(or_(search(AuditLog.target, q), search(AuditLog.actor, q)))
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = await session.scalars(stmt.order_by(AuditLog.id.desc()).offset((page - 1) * size).limit(size))
     return {

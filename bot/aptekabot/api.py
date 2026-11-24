@@ -30,7 +30,10 @@ class Api:
         except httpx.HTTPError as e:
             raise ApiError("Server bilan aloqa yo'q. Aptekadagi kompyuter yoqilganini tekshiring") from e
         if res.status_code == 422:
-            detail = res.json().get("detail")
+            try:
+                detail = res.json().get("detail")
+            except ValueError:
+                detail = None
             raise ApiError(detail if isinstance(detail, str) else "So'rov noto'g'ri")
         if res.status_code == 401:
             raise ApiError("SERVICE_TOKEN mos emas (bot/.env va backend/.env bir xil bo'lsin)")
@@ -40,7 +43,12 @@ class Api:
 
     async def _json(self, path: str, **params):
         res = await self._get(path, **params)
-        return None if res.status_code == 404 else res.json()
+        if res.status_code == 404:
+            return None
+        try:
+            return res.json()
+        except ValueError as e:  # server o'rnida boshqa dastur javob bergan bo'lsa
+            raise ApiError("Server noto'g'ri javob berdi (API_URL ni tekshiring)") from e
 
     async def whois(self, telegram_id: int) -> dict | None:
         return await self._json(f"/service/whois/{telegram_id}")
@@ -60,7 +68,10 @@ class Api:
     async def report(self, section: str, d1: date, d2: date) -> dict:
         """Hisobot matni: {"title", "icon", "period", "text"}."""
         res = await self._report(section, d1, d2, "text")
-        return res.json()
+        try:
+            return res.json()
+        except ValueError as e:
+            raise ApiError("Server noto'g'ri javob berdi") from e
 
     async def report_file(self, section: str, d1: date, d2: date, fmt: str) -> bytes:
         """Xuddi shu hisobot fayl ko'rinishida (fmt: pdf | xlsx)."""
@@ -73,7 +84,7 @@ class Api:
         params = {"section": section, "from": d1.isoformat(), "to": d2.isoformat(), "format": fmt}
         res = await self._get("/service/report", timeout=REPORT_TIMEOUT, **params)
         if res.status_code != 200:
-            raise ApiError("Server eskirgan — AptekaPOS'ni yangilang")
+            raise ApiError("Server eskirgan — Ubox POS'ni yangilang")
         return res
 
     async def close(self) -> None:

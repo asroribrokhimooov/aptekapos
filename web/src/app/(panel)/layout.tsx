@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -128,7 +129,8 @@ function Shell({ children }: { children: React.ReactNode }) {
   const [sidebar, setSidebar] = useState<SidebarPref>(readSidebar);
 
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
-  const visible = (item: NavItem) => !me || can(item.area);
+  // Rol aniqlanmaguncha menyu ko'rsatilmaydi (kassirga bir lahzaga barcha bo'limlar ko'rinib qolmasin)
+  const visible = (item: NavItem) => !!me && can(item.area);
   const current = allItems.filter((i) => active(i.href)).sort((a, b) => b.href.length - a.href.length)[0];
   const blocked = Boolean(me && current && !can(current.area));
   const pos = pathname.startsWith("/pos");
@@ -160,14 +162,19 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const mobileMain = allItems.filter((i) => MOBILE_MAIN.includes(i.href) && visible(i));
   const mobileMore = allItems.filter((i) => !MOBILE_MAIN.includes(i.href) && visible(i));
-  const brand = settings?.pharmacy.name || "AptekaPOS";
+  const brand = settings?.pharmacy.name || "Ubox POS";
 
   return (
     <div className={cn("mx-auto flex min-h-dvh", pos ? "max-w-none" : "max-w-[1560px]")}>
       <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col p-5 transition-[width] duration-200 ease-[var(--ease-calm)] lg:flex", slim ? "w-[76px] items-center px-2" : "w-[256px]")}>
         <div className={cn("flex items-center gap-2", slim ? "flex-col" : "justify-between")}>
           <Link href="/" className={cn("text-display min-w-0 truncate px-3 text-[21px] tracking-[-0.03em]", slim && "px-0")} title={brand}>
-            {slim ? <span className="neu-inset grid size-11 place-items-center rounded-2xl text-[15px]">AP</span> : brand}
+            {slim ? <Image src="/logo.png" alt="Ubox POS" width={44} height={44} className="size-11 object-contain" /> : (
+              <span className="flex min-w-0 items-center gap-2">
+                <Image src="/logo.png" alt="" width={32} height={32} className="size-8 shrink-0 object-contain" />
+                <span className="truncate">{brand}</span>
+              </span>
+            )}
           </Link>
           <button
             id="sidebar-toggle"

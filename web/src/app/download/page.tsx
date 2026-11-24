@@ -19,7 +19,7 @@ const STEPS = [
   "«Yuklab olish» tugmasini bosing va faylni saqlang.",
   "Faylni ikki marta bosing → «Keyingi» → «O'rnatish». Administrator huquqi shart emas.",
   "Windows «Kompyuteringiz himoyalangan» desa: «Qo'shimcha ma'lumot» → «Baribir ishga tushirish».",
-  "Ish stolidagi «AptekaPOS» belgisini oching. Birinchi ochilishda login va parol ko'rsatiladi — yozib oling.",
+  "Ish stolidagi «Ubox POS» belgisini oching. Birinchi ochilishda login va parol ko'rsatiladi — yozib oling.",
   "Kirgandan keyin Sozlamalar → Profil'da parolni almashtiring, Sozlamalar → Fiskal apparat'da FM ID ni yozing.",
 ];
 
@@ -46,7 +46,7 @@ export default function DownloadPage() {
     <main className="mx-auto w-full max-w-3xl px-4 py-8 md:py-12">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <Link href="/" className="text-display text-[22px] tracking-[-0.03em]">
-          AptekaPOS
+          Ubox POS
         </Link>
         <Link href="/" className="text-[14px] text-muted underline underline-offset-4">
           Panelga qaytish
@@ -61,7 +61,7 @@ export default function DownloadPage() {
       <Card className="mt-6">
         {inApp && (
           <p className="mb-4 flex items-center gap-2 text-[14px] text-ok">
-            <CheckCircle2 className="size-4" /> Siz allaqachon AptekaPOS ilovasidasiz.
+            <CheckCircle2 className="size-4" /> Siz allaqachon Ubox POS ilovasidasiz.
           </p>
         )}
         {!info && !error && <p className="text-[14px] text-muted">Tekshirilmoqda…</p>}
@@ -77,7 +77,7 @@ export default function DownloadPage() {
           <div className="text-[14px]">
             <p className="font-medium">O&apos;rnatuvchi hali serverga qo&apos;yilmagan.</p>
             <p className="mt-1 text-muted">
-              Dasturchi uchun: <code>desktop\build.ps1</code> ni ishga tushiring — tayyor <code>AptekaPOS-Setup-*.exe</code> avtomatik ravishda <code>backend\downloads</code> papkasiga qo&apos;yiladi va shu sahifada paydo bo&apos;ladi. Yoki
+              Dasturchi uchun: <code>desktop\build.ps1</code> ni ishga tushiring — tayyor <code>UboxPOS-Setup-*.exe</code> avtomatik ravishda <code>backend\downloads</code> papkasiga qo&apos;yiladi va shu sahifada paydo bo&apos;ladi. Yoki
               server <code>.env</code> faylida <code>DESKTOP_DOWNLOAD_URL</code> ga yuklab olish havolasini yozing.
             </p>
           </div>
@@ -86,7 +86,7 @@ export default function DownloadPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-title text-[18px]">AptekaPOS uchun Windows</span>
+                <span className="text-title text-[18px]">Ubox POS — Windows uchun</span>
                 {info.version && <Badge tone="ink">v{info.version}</Badge>}
               </div>
               <p className="mt-1 text-[13px] text-muted">

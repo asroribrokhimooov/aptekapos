@@ -19,6 +19,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app import xlsx
+
 escape = partial(_escape, quote=False)  # Telegram matnida apostrof shundayligicha qoladi
 logging.getLogger("fontTools").setLevel(logging.WARNING)  # har PDF da yuzlab qator yozmasin
 FONTS = Path(__file__).parent / "fonts"
@@ -242,7 +244,10 @@ def _xl_head(ws, r: Report, subtitle: str) -> int:
     _xl_text(cell, info)
     cell.font = Font(color="5E5B55")
     ws.cell(row=3, column=1, value=f"Davr: {r.period}").font = Font(color="5E5B55")
-    ws.cell(row=4, column=1, value=f"Tuzildi: {r.generated:%d.%m.%Y %H:%M}").font = Font(color="8A867E", size=9)
+    ws.cell(row=4, column=1, value=f"Tuzildi: {r.generated:%d.%m.%Y %H:%M} · {xlsx.BRAND}").font = Font(
+        color="8A867E", size=9
+    )
+    xlsx.add_logo(ws, "H1", 48)  # rasm katakni egallamaydi — jadval tuzilmasi o'zgarmaydi
     return 6
 
 
@@ -360,8 +365,8 @@ class _Pdf(FPDF):
         self.set_margins(14, 14, 14)
         self.set_auto_page_break(True, margin=16)
         self.set_title(f"{report.title} — {report.period}")
-        self.set_author(report.pharmacy.get("name") or "AptekaPOS")
-        self.set_creator("AptekaPOS")
+        self.set_author(report.pharmacy.get("name") or xlsx.BRAND)
+        self.set_creator(xlsx.BRAND)
 
     def header(self):
         if self.page_no() == 1:
@@ -380,7 +385,7 @@ class _Pdf(FPDF):
         self.set_y(-11)
         self.set_font("DejaVu", "", 7.5)
         self.set_text_color(*MUTED)
-        self.cell(0, 4, f"AptekaPOS · tuzildi {self.report.generated:%d.%m.%Y %H:%M}")
+        self.cell(0, 4, f"{xlsx.BRAND} · tuzildi {self.report.generated:%d.%m.%Y %H:%M}")
         self.set_x(self.l_margin)
         self.cell(0, 4, f"Sahifa {self.page_no()} / {{nb}}", align="R")
         self.set_text_color(*INK)
@@ -408,9 +413,19 @@ def to_pdf(r: Report) -> bytes:
     landscape = any(isinstance(b, Table) and len(b.columns) > 7 for b in r.blocks)
     pdf = _Pdf(r, landscape)
     pdf.add_page()
+    # Logotip va dastur nomi (o'ng yuqori burchakda)
+    logo = xlsx.logo_bytes(160)
+    if logo:
+        pdf.image(io.BytesIO(logo), x=pdf.w - pdf.r_margin - 13, y=pdf.t_margin - 2, w=13, h=13)
+    pdf.set_font("DejaVu", "B", 8)
+    pdf.set_text_color(11, 59, 209)
+    pdf.set_xy(pdf.w - pdf.r_margin - 40, pdf.t_margin + 11.5)
+    pdf.cell(40, 4, xlsx.BRAND, align="R")
+    pdf.set_text_color(*INK)
+    pdf.set_xy(pdf.l_margin, pdf.t_margin)
     # Sarlavha
     pdf.set_font("DejaVu", "B", 17)
-    pdf.multi_cell(0, 8, r.title, new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(pdf.w - pdf.l_margin - pdf.r_margin - 44, 8, r.title, new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("DejaVu", "", 9.5)
     pdf.set_text_color(*MUTED)
     info = [r.pharmacy.get("name") or ""]
@@ -418,7 +433,7 @@ def to_pdf(r: Report) -> bytes:
         info.append(f"STIR {r.pharmacy['inn']}")
     if r.pharmacy.get("address"):
         info.append(r.pharmacy["address"])
-    pdf.multi_cell(0, 5, short(clean(" · ".join(i for i in info if i))) or "AptekaPOS", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 5, short(clean(" · ".join(i for i in info if i))) or xlsx.BRAND, new_x="LMARGIN", new_y="NEXT")
     pdf.set_text_color(*INK)
     pdf.set_font("DejaVu", "B", 10)
     pdf.cell(0, 6, f"Davr: {r.period}", new_x="LMARGIN", new_y="NEXT")

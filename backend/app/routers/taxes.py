@@ -14,19 +14,32 @@ from app import ledger, store, xlsx
 from app.audit import record
 from app.db import now, today
 from app.deps import Me, Session, UserDep
-from app.models import CashMovement, PayrollRun, Purchase, Sale, SaleReturn, TaxAccrual
+from app.models import CashMovement, JournalEntry, JournalLine, PayrollRun, Sale, SaleReturn, TaxAccrual
+from app.ops import percent
 from app.routers.accounting import pnl, turnovers
 from app.routers.cash import TAX_LABELS
-from app.schemas import In, iso, month_bounds
+from app.schemas import In, Money, iso, month_bounds
 
 router = APIRouter(prefix="/api/taxes", tags=["taxes"], dependencies=[UserDep])
 
 
 class AccrueIn(In):
     period: str = Field(pattern=r"^\d{4}-\d{2}$")
-    tax_type: str
-    amount: int | None = Field(default=None, ge=0)  # property/land/other uchun qo'lda
-    note: str = ""
+    tax_type: str = Field(max_length=20)
+    amount: Money | None = None  # property/land/other uchun qo'lda
+    note: str = Field(default="", max_length=500)
+
+
+async def _vat_4410(session, *where) -> int:
+    """Kirim QQS hisobi (4410) bo'yicha Dt − Kt."""
+    return int(
+        await session.scalar(
+            select(func.coalesce(func.sum(JournalLine.debit - JournalLine.credit), 0))
+            .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+            .where(JournalLine.account == "4410", *where)
+        )
+        or 0
+    )
 
 
 async def calculate(session, p: str) -> dict:
@@ -46,17 +59,6 @@ async def calculate(session, p: str) -> dict:
             ).where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
         )
     ).one()
-    input_vat = int(
-        await session.scalar(
-            select(func.coalesce(func.sum(Purchase.vat_total), 0)).where(
-                Purchase.status == "posted",
-                Purchase.kind == "purchase",
-                Purchase.posted_at >= start,
-                Purchase.posted_at < end,
-            )
-        )
-        or 0
-    )
     t = await turnovers(session, start, end)
     other_income = t.get("9390", (0, 0))[1] - t.get("9390", (0, 0))[0]
     gross_revenue = int(sales[0]) - int(rets[0])
@@ -84,21 +86,38 @@ async def calculate(session, p: str) -> dict:
                 "label": TAX_LABELS["turnover"],
                 "base": base,
                 "rate": rate,
-                "amount": round(base * rate / 100),
+                "amount": percent(base, rate),
                 "note": "Sotuvdan tushum (qaytarishlarsiz) + boshqa daromadlar",
             }
         )
     else:
+        # Kirim QQS — buxgalteriyadan (4410): kirim, bekor qilingan kirim va yetkazib beruvchiga qaytarish hisobga olinadi.
+        # Oldingi oylarda zachyot qilinmay qolgani (sotuv QQS idan ko'p bo'lgani) shu oyga o'tadi.
+        own = accruals.get("vat")
+        not_own = (JournalEntry.id != own.entry_id,) if own and own.entry_id else ()
+        input_vat = await _vat_4410(
+            session, JournalEntry.date >= start, JournalEntry.date < end, JournalEntry.ref_type != "tax"
+        )
+        available = max(0, await _vat_4410(session, JournalEntry.date < end, *not_own))
+        carried = max(0, available - input_vat)
+        offset = max(0, min(available, output_vat))
+        note = f"Sotuv QQS {output_vat:,} − kirim QQS {input_vat:,}"
+        if carried:
+            note += f" − oldingi oylardan o'tgan {carried:,}"
+        if available > offset:
+            note += f". Keyingi oyga o'tadi: {available - offset:,}"
         items.append(
             {
                 "type": "vat",
                 "label": TAX_LABELS["vat"],
                 "base": output_vat,
                 "rate": float(tax["vatRate"]),
-                "amount": max(0, output_vat - input_vat),
-                "note": f"Sotuv QQS {output_vat:,} − kirim QQS {input_vat:,}".replace(",", " "),
+                "amount": max(0, output_vat - available),
+                "note": note.replace(",", " "),
                 "outputVat": output_vat,
                 "inputVat": input_vat,
+                "carriedVat": carried,
+                "offsetVat": offset,
             }
         )
         before_tax = result["profitBeforeTax"]
@@ -109,7 +128,7 @@ async def calculate(session, p: str) -> dict:
                 "label": TAX_LABELS["profit"],
                 "base": max(0, before_tax),
                 "rate": rate,
-                "amount": round(max(0, before_tax) * rate / 100),
+                "amount": percent(max(0, before_tax), rate),
                 "note": "Soliq to'lagunga qadar foyda (taxminiy, oylik)",
             }
         )
@@ -180,7 +199,9 @@ async def summary(session: Session, period: str | None = None):
 
 
 @router.get("/year")
-async def year(session: Session, year: int = Query(default_factory=lambda: today().year), format: str = "json"):
+async def year(
+    session: Session, year: int = Query(default_factory=lambda: today().year, ge=2000, le=2100), format: str = "json"
+):
     months = []
     for m in range(1, 13):
         p = f"{year}-{m:02d}"
@@ -244,8 +265,9 @@ async def accrue(data: AccrueIn, session: Session, me: Me, request: Request):
         await session.flush()
     entry_date = max(start, min(now(), end - timedelta(seconds=1)))
     if data.tax_type == "vat":
-        # QQS: kirim QQS sotuv QQS hisobiga o'tkaziladi (zachyot). Qolgan qarz 6410 da qoladi.
-        offset = min(item.get("inputVat", 0), item.get("outputVat", 0))
+        # QQS: kirim QQS (o'tgan oylardan qolgani bilan) sotuv QQS hisobiga o'tkaziladi (zachyot).
+        # Sotuv QQS i o'tgan zahoti 6410 da — qolgan qarz o'sha yerda qoladi.
+        offset = item.get("offsetVat", 0)
         lines = [("6410", offset, 0), ("4410", 0, offset)]
     else:
         lines = [("9810", amount, 0), ("6410", 0, amount)]

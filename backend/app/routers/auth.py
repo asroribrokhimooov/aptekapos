@@ -8,15 +8,16 @@ from sqlalchemy import func, select
 
 from app import throttle
 from app.audit import client_ip, record
-from app.db import now
-from app.deps import ROLE_LABELS, Me, Session
+from app.config import WEAK_PASSWORDS
+from app.db import SQLITE, now, read_only
+from app.deps import MANAGE, ROLE_LABELS, Me, Session
 from app.models import User
 from app.schemas import In, iso
-from app.security import create_token, hash_password, verify_password
+from app.security import create_token, dummy_hash, hash_async, matching, needs_rehash, verify_async
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 TTL = timedelta(hours=14)
-_DUMMY = hash_password("apteka-timing-guard")
+MIN_PASSWORD = 8
 
 
 class LoginIn(In):
@@ -29,12 +30,12 @@ class PinIn(In):
 
 
 class PasswordIn(In):
-    current_password: str
-    new_password: str = Field(min_length=6, max_length=200)
+    current_password: str = Field(max_length=200)
+    new_password: str = Field(min_length=MIN_PASSWORD, max_length=200)
 
 
 class PinSetIn(In):
-    password: str
+    password: str = Field(max_length=200)
     pin: str = Field(pattern=r"^\d{4,8}$")
 
 
@@ -64,48 +65,73 @@ def token_out(u: User) -> dict:
     return {"accessToken": create_token(str(u.id), TTL, typ="user", ver=u.token_version), "user": user_out(u)}
 
 
-def _wait(seconds: int) -> str:
-    return f"Juda ko'p xato urinish. {max(1, (seconds + 59) // 60)} daqiqadan keyin urinib ko'ring"
+async def _release(session) -> None:
+    """Parol/PIN tekshiruvi (~0.3 s) davomida baza qulfi ushlab turilmaydi."""
+    await session.commit()
+
+
+async def _start(session) -> None:
+    """Kirish so'rovi avval faqat o'qiydi: xato parol bilan urinishlar kassaning yozish navbatiga tushmaydi."""
+    if SQLITE:
+        await read_only(session)
 
 
 @router.post("/login")
 async def login(data: LoginIn, session: Session, request: Request):
-    keys = (f"u:{data.username.lower()}", f"ip:{client_ip(request)}")
-    if wait := throttle.locked_for(*keys):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, _wait(wait))
-    user = await session.scalar(select(User).where(func.lower(User.username) == data.username.lower()))
-    ok = verify_password(data.password, user.password_hash if user else _DUMMY)
+    name, ip = data.username.lower(), client_ip(request)
+    keys = (f"ui:{name}|{ip}", f"ip:{ip}", f"u:{name}")
+    throttle.check(*keys)
+    await _start(session)
+    user = await session.scalar(select(User).where(func.lower(User.username) == name))
+    await _release(session)
+    ok = await verify_async(data.password, user.password_hash if user else dummy_hash())
     if not user or not ok or not user.is_active:
         left = throttle.fail(*keys)
         msg = (
-            _wait(throttle.LOCK)
+            throttle.message(throttle.locked_for(*keys))
             if left == 0
             else "Login yoki parol noto'g'ri" + (f". Yana {left} ta urinish" if left <= 2 else "")
         )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, msg)
     throttle.success(*keys)
+    stored = await hash_async(data.password) if needs_rehash(user.password_hash) else None
+    user = await session.get(User, user.id, populate_existing=True)
+    if stored:
+        user.password_hash = stored
     user.last_login_at = now()
     record(session, request, "auth.login", user.username, user=user)
     await session.commit()
-    return token_out(user)
+    weak = data.password.lower() in WEAK_PASSWORDS or len(data.password) < MIN_PASSWORD
+    return {**token_out(user), "weakPassword": weak}
+
+
+async def _pin_holders(session, exclude: int | None = None) -> list[User]:
+    return list(
+        await session.scalars(
+            select(User).where(User.is_active.is_(True), User.pin_hash.is_not(None), User.id != (exclude or 0))
+        )
+    )
 
 
 @router.post("/pin")
 async def pin_login(data: PinIn, session: Session, request: Request):
     """Kassada tezkor almashish: faqat PIN (har bir xodimning PIN kodi turlicha bo'lishi shart)."""
-    keys = (f"pin-ip:{client_ip(request)}",)
-    if wait := throttle.locked_for(*keys):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, _wait(wait))
-    users = await session.scalars(select(User).where(User.is_active.is_(True), User.pin_hash.is_not(None)))
-    for user in users:
-        if verify_password(data.pin, user.pin_hash):
-            throttle.success(*keys)
-            user.last_login_at = now()
-            record(session, request, "auth.pin", user.username, user=user)
-            await session.commit()
-            return token_out(user)
-    throttle.fail(*keys)
-    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "PIN kod noto'g'ri")
+    keys = (f"pin-ip:{client_ip(request)}", "pin:")
+    throttle.check(*keys)
+    await _start(session)
+    users = await _pin_holders(session)
+    await _release(session)
+    hits = await matching(data.pin, [u.pin_hash for u in users])
+    found = next((u for u, ok in zip(users, hits, strict=True) if ok), None)
+    if not found:
+        throttle.fail(*keys)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "PIN kod noto'g'ri")
+    throttle.success(*keys)
+    user = await session.get(User, found.id, populate_existing=True)
+    user.last_login_at = now()
+    record(session, request, "auth.pin", user.username, user=user)
+    await session.commit()
+    return token_out(user)
 
 
 @router.get("/me")
@@ -123,27 +149,55 @@ async def update_me(data: ProfileIn, user: Me, session: Session):
     return user_out(user)
 
 
+async def _check_own_password(session, user: User, password: str, error: str) -> None:
+    key = f"pw:{user.id}"
+    throttle.check(key)
+    await _release(session)
+    if not await verify_async(password, user.password_hash):
+        throttle.fail(key)
+        raise HTTPException(400, error)
+    throttle.success(key)
+
+
 @router.post("/me/password")
-async def change_password(data: PasswordIn, user: Me, session: Session):
-    if not verify_password(data.current_password, user.password_hash):
-        raise HTTPException(400, "Joriy parol noto'g'ri")
-    user.password_hash = hash_password(data.new_password)
+async def change_password(data: PasswordIn, user: Me, session: Session, request: Request):
+    await _check_own_password(session, user, data.current_password, "Joriy parol noto'g'ri")
+    if data.new_password.lower() in WEAK_PASSWORDS:
+        raise HTTPException(422, "Bu parol juda oddiy — boshqasini tanlang")
+    stored = await hash_async(data.new_password)
+    user = await session.get(User, user.id, populate_existing=True)
+    user.password_hash = stored
     user.token_version += 1
+    record(session, request, "profile.password", user.username)
     await session.commit()
     return token_out(user)
 
 
 @router.post("/me/pin")
-async def set_pin(data: PinSetIn, user: Me, session: Session):
-    if not verify_password(data.password, user.password_hash):
-        raise HTTPException(400, "Parol noto'g'ri")
+async def set_pin(data: PinSetIn, user: Me, session: Session, request: Request):
+    await _check_own_password(session, user, data.password, "Parol noto'g'ri")
+    check_pin(data.pin, user.role)
     await ensure_pin_unique(session, data.pin, user.id)
-    user.pin_hash = hash_password(data.pin)
+    stored = await hash_async(data.pin)
+    user = await session.get(User, user.id, populate_existing=True)
+    user.pin_hash = stored
+    record(session, request, "profile.pin", user.username)
     await session.commit()
     return user_out(user)
 
 
+def check_pin(pin: str, role: str) -> None:
+    """Ega/menejer PIN kodi chegirma va qaytarishni tasdiqlaydi — 0000, 1234 kabi oson topiladigani bo'lmasin."""
+    if role not in MANAGE:
+        return
+    steps = {int(b) - int(a) for a, b in zip(pin, pin[1:], strict=False)}
+    if steps <= {0} or steps <= {1} or steps <= {-1}:
+        raise HTTPException(422, "Bu PIN juda oddiy (1111, 1234 kabi) — boshqa PIN tanlang")
+
+
 async def ensure_pin_unique(session, pin: str, exclude: int | None) -> None:
-    others = await session.scalars(select(User).where(User.pin_hash.is_not(None), User.id != (exclude or 0)))
-    if any(verify_password(pin, u.pin_hash) for u in others):
+    """PIN boshqa xodimda yo'qligini tekshiradi. Nofaol xodimlar ham hisobga olinadi (qayta yoqilishi mumkin)."""
+    others = list(await session.scalars(select(User).where(User.pin_hash.is_not(None), User.id != (exclude or 0))))
+    await _release(session)
+    if any(await matching(pin, [u.pin_hash for u in others])):
         raise HTTPException(409, "Bu PIN band — boshqa PIN tanlang")

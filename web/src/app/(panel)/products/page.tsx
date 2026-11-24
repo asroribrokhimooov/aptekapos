@@ -522,10 +522,12 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
                 <p className="text-muted">Muddati oʻtgan</p>
                 <p className={cn("text-price mt-0.5 text-[15px]", product.stock.expired && "text-sale")}>{product.stock.expired}</p>
               </div>
-              <div>
-                <p className="text-muted">Qiymati (tannarx)</p>
-                <p className="text-price mt-0.5 text-[15px]">{formatPrice(product.stock.value)}</p>
-              </div>
+              {product.stock.value !== undefined && product.stock.value !== null && (
+                <div>
+                  <p className="text-muted">Qiymati (tannarx)</p>
+                  <p className="text-price mt-0.5 text-[15px]">{formatPrice(product.stock.value)}</p>
+                </div>
+              )}
             </div>
           )}
         </div>

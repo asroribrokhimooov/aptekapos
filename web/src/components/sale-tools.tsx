@@ -23,7 +23,8 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
   const load = (s: Sale) => {
     setSale(s);
     setQty({});
-    setMethod(s.paidCredit && !s.paidCash && !s.paidCard && !s.paidTransfer ? "credit" : s.paidCard && !s.paidCash ? "card" : "cash");
+    // Nasiya qismi server tomonda avval qarzdan ayiriladi — bu yerda qolgan pul qaysi yo'l bilan qaytishi tanlanadi
+    setMethod(s.paidCard && !s.paidCash && !s.paidTransfer ? "card" : s.paidTransfer && !s.paidCash && !s.paidCard ? "transfer" : "cash");
   };
 
   useEffect(() => {
@@ -56,6 +57,11 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
       }, 0)
     : 0;
 
+  // Backend (ops.refund_split) bilan bir xil: nasiyaga olingan qism avval mijoz qarzidan ayiriladi
+  const creditLeft = sale ? Math.max(0, sale.paidCredit - (sale.returns ?? []).reduce((a, r) => a + (r.paidCredit ?? 0), 0)) : 0;
+  const fromDebt = method === "credit" ? total : Math.min(total, creditLeft, Math.max(0, sale?.customerDebt ?? 0));
+  const inMoney = total - fromDebt;
+
   const submit = async () => {
     if (!sale) return;
     const lines = Object.entries(qty)
@@ -66,7 +72,8 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
     setError(null);
     try {
       const res = await run((pin) => api.post<{ return: SaleReturn; sale: Sale }>(`/api/pos/sales/${sale.id}/return`, { lines, method, reason, approvePin: pin }));
-      toast(`Qaytarildi: ${formatPrice(total)}`);
+      const r = res.return;
+      toast(r.paidCredit && r.paidCredit < r.total ? `Qaytarildi: ${formatPrice(r.total - r.paidCredit)} pul + ${formatPrice(r.paidCredit)} qarzdan` : `Qaytarildi: ${formatPrice(r.total)}`);
       onDone();
       // Asl chek fiskal bo'lsa — qaytarishni ham ERA'da urib, QR-ni biriktirish
       if (settings?.fiscal.mode !== "off" && (res.return.fiscal.status === "pending" || res.return.fiscal.status === "error")) {
@@ -85,6 +92,7 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
       onClose={onClose}
       title="Tovarni qaytarish"
       wide
+      busy={busy}
       footer={
         done ? (
           <Button onClick={onClose}>Tayyor</Button>
@@ -178,9 +186,22 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
               />
             </Field>
             <Field label="Sabab">
-              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Masalan: xato berilgan" />
+              <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Masalan: xato berilgan" maxLength={300} />
             </Field>
           </div>
+          {total > 0 && fromDebt > 0 && (
+            <p className="mt-3 rounded-2xl bg-sunken px-4 py-3 text-[13px]">
+              {inMoney > 0 ? (
+                <>
+                  <b>{formatPrice(fromDebt)}</b> mijoz qarzidan ayiriladi (nasiyaga olingan edi), <b>{formatPrice(inMoney)}</b> — pul bilan qaytariladi.
+                </>
+              ) : (
+                <>
+                  Butun summa (<b>{formatPrice(fromDebt)}</b>) mijoz qarzidan ayiriladi — qoʻlga pul berilmaydi.
+                </>
+              )}
+            </p>
+          )}
         </>
       )}
       <div className="mt-3">

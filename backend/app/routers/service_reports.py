@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from app import integrity, ops, reportdoc, store, xlsx
-from app.db import now, read_only, today
+from app.db import now, today
 from app.deps import ServiceDep, Session
 from app.models import (
     CashMovement,
@@ -147,12 +147,16 @@ async def _days_table(session, d1: date, d2: date) -> Table:
     )
 
 
+# Xarajat hisobi (buxgalteriya kodi) — "Hisob" ustunida pul qayerdan chiqqani emas, qaysi xarajat moddasi ekani
+EXPENSE_ACCOUNTS = {"9410": "Sotish xarajatlari", "9420": "Ma'muriy xarajatlar", "9430": "Boshqa xarajatlar"}
+
+
 async def _expenses_table(session, d1: date, d2: date) -> Table:
     data = await reports.expenses(session, d1, d2, "json")
     return Table(
         "Xarajatlar turlari bo'yicha",
         [("Xarajat turi", "text"), ("Hisob", "text"), ("Soni", "int"), ("Summa", "money"), ("Ulush", "pct")],
-        [[i["category"], "Bank" if i["account"] == "bank" else "Kassa", i["count"], i["amount"], i["share"]]
+        [[i["category"], f'{i["account"]} {EXPENSE_ACCOUNTS.get(i["account"], "")}'.strip(), i["count"], i["amount"], i["share"]]
          for i in data["items"]],
         totals=["Jami", "", sum(i["count"] for i in data["items"]), data["total"], 100 if data["total"] else None],
         text=[0, 3, 4],
@@ -988,7 +992,6 @@ async def service_report(
     d1 = date_from or d2
     if format not in ("text", "pdf", "xlsx"):
         raise HTTPException(422, "Format noto'g'ri (text, pdf, xlsx)")
-    await read_only(session)
     r = await build(session, section, d1, d2)
     await session.close()  # fayl tayyorlanayotganda baza band bo'lmasin
     if format == "xlsx":

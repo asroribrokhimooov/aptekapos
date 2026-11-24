@@ -7,7 +7,7 @@ import { printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
-import { Badge, Button, Confirm, ErrorNote, Field, Input, Modal, MoneyInput, Segmented, Textarea, useToast } from "@/components/ui";
+import { anyModalOpen, Badge, Button, Confirm, ErrorNote, Field, Input, Modal, MoneyInput, Segmented, Textarea, useToast } from "@/components/ui";
 import { CustomerPicker, useApproval } from "@/components/pickers";
 import { PrintArea, SaleReceipt, ShiftReceipt } from "@/components/receipt";
 import { ReturnModal, ShiftSummary } from "@/components/sale-tools";
@@ -20,6 +20,7 @@ const unitOf = (item: CartItem) => item.product.units.find((u) => u.id === item.
 const priceOf = (item: CartItem) => item.price ?? unitOf(item).price;
 const lineGross = (item: CartItem) => priceOf(item) * item.qty;
 const lineTotal = (item: CartItem) => Math.max(0, lineGross(item) - item.discount);
+const MAX_QTY = 1_000_000;
 
 export default function PosPage() {
   const { settings, me } = useSession();
@@ -63,7 +64,7 @@ export default function PosPage() {
         if (idx >= 0) {
           const next = [...list];
           const it = next[idx];
-          next[idx] = { ...it, qty: it.qty + 1, codes: markingCode && !it.codes.includes(markingCode) ? [...it.codes, markingCode] : it.codes };
+          next[idx] = { ...it, qty: Math.min(MAX_QTY, it.qty + 1), codes: markingCode && !it.codes.includes(markingCode) ? [...it.codes, markingCode] : it.codes };
           setSelected(it.key);
           return next;
         }
@@ -103,9 +104,18 @@ export default function PosPage() {
     }
   };
 
-  // Tezkor tugmalar
+  // Mijoz tanlanganda uning doimiy chegirmasi qo'llanadi (agar kassir boshqa chegirma bermagan bo'lsa).
+  // Ekrandagi jami va serverdagi chek har doim bir xil bo'lishi uchun foiz so'rovda aniq yuboriladi.
+  const pickCustomer = (c: Customer | null) => {
+    const prev = customer?.discountPct ?? 0;
+    setCustomer(c);
+    if (!discount && (discountPct === 0 || discountPct === prev)) setDiscountPct(c?.discountPct ?? 0);
+  };
+
+  // Tezkor tugmalar (biror oyna ochiq bo'lsa — ishlamaydi: to'lov oynasi ustiga yana bittasi ochilmasin)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.key === "F2" || e.key === "F4" || e.key === "F8") && anyModalOpen()) return;
       if (e.key === "F2") {
         e.preventDefault();
         search.current?.focus();
@@ -214,7 +224,7 @@ export default function PosPage() {
                 aria-label="Mijozni olib tashlash"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setCustomer(null);
+                  pickCustomer(null);
                 }}
                 className="grid size-8 place-items-center rounded-full hover:bg-sunken"
               >
@@ -258,7 +268,7 @@ export default function PosPage() {
         open={modal === "customer"}
         onClose={() => setModal(null)}
         onPick={(c) => {
-          setCustomer(c);
+          pickCustomer(c);
           setModal(null);
           focusSearch();
         }}
@@ -322,13 +332,27 @@ export default function PosPage() {
       <HeldModal
         open={modal === "held"}
         onClose={() => setModal(null)}
-        onRestore={(h) => {
-          setItems(h.payload.items);
+        onRestore={async (h) => {
+          if (items.length) {
+            toast("Avval joriy chekni yakunlang yoki kechiktiring (F8)", "bad");
+            return;
+          }
+          // Kechiktirilgan paytdan beri narx, qoldiq yoki birlik o'zgargan bo'lishi mumkin — tovarlar qayta yuklanadi
+          const fresh = await Promise.all(h.payload.items.map((i) => api.get<Product>(`/api/products/${i.product.id}`).catch(() => null)));
+          const restored: CartItem[] = [];
+          const dropped: string[] = [];
+          h.payload.items.forEach((i, n) => {
+            const p = fresh[n];
+            if (!p || !p.isActive || !p.units.some((u) => u.id === i.unitId)) dropped.push(i.product.name);
+            else restored.push({ ...i, product: p, qty: Math.min(MAX_QTY, Math.max(1, Math.round(i.qty) || 1)) });
+          });
+          setItems(restored);
           setCustomer(h.payload.customer);
           setDiscountPct(h.payload.discountPct || 0);
           setDiscount(h.payload.discount || 0);
           setHeldId(h.id);
           setModal(null);
+          if (dropped.length) toast(`Olib tashlandi (oʻchirilgan yoki oʻzgargan): ${dropped.join(", ")}`, "bad");
           focusSearch();
         }}
       />
@@ -619,11 +643,11 @@ function CartRow({
                 value={item.qty}
                 inputMode="numeric"
                 onFocus={(e) => e.target.select()}
-                onChange={(e) => onChange({ qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })}
+                onChange={(e) => onChange({ qty: Math.min(MAX_QTY, Math.max(1, Number(e.target.value.replace(/\D/g, "").slice(0, 7)) || 1)) })}
                 className="text-price w-12 bg-transparent text-center text-[14px] outline-none"
                 aria-label="Miqdor"
               />
-              <button type="button" aria-label="Koʻpaytirish" onClick={() => onChange({ qty: item.qty + 1 })} className="grid size-9 cursor-pointer place-items-center rounded-full">
+              <button type="button" aria-label="Koʻpaytirish" onClick={() => onChange({ qty: Math.min(MAX_QTY, item.qty + 1) })} className="grid size-9 cursor-pointer place-items-center rounded-full">
                 <Plus className="size-3.5" />
               </button>
             </div>
@@ -1085,7 +1109,8 @@ function CashOpModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
     setBusy(true);
     setError(null);
     try {
-      await api.post("/api/cash/operations", { kind, amount, method, customerId: customer?.id, categoryId, note });
+      // Kassadan xarajat va kassaga pul qo'shish — faqat naqd (kassir boshqa hisob bilan ishlamaydi)
+      await api.post("/api/cash/operations", { kind, amount, method: kind === "customer_payment" ? method : "cash", customerId: customer?.id, categoryId, note });
       toast("Saqlandi");
       onDone();
       onClose();
@@ -1150,18 +1175,20 @@ function CashOpModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
         <Field label="Summa">
           <MoneyInput autoFocus value={amount} onValue={setAmount} />
         </Field>
-        <Field label="Usul">
-          <Segmented
-            label="Usul"
-            value={method}
-            onChange={setMethod}
-            options={[
-              { value: "cash", label: methodLabel.cash },
-              { value: "card", label: methodLabel.card },
-              { value: "transfer", label: methodLabel.transfer },
-            ]}
-          />
-        </Field>
+        {kind === "customer_payment" && (
+          <Field label="Usul">
+            <Segmented
+              label="Usul"
+              value={method}
+              onChange={setMethod}
+              options={[
+                { value: "cash", label: methodLabel.cash },
+                { value: "card", label: methodLabel.card },
+                { value: "transfer", label: methodLabel.transfer },
+              ]}
+            />
+          </Field>
+        )}
         <Field label="Izoh">
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>

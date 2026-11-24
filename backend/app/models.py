@@ -9,10 +9,28 @@ Qoidalar:
 
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    event,
+    text,
+)
+from sqlalchemy import Integer as _Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base, now
+from app.db import Base, fold, now
+
+# Summa va Telegram ID 2,1 milliarddan oshishi mumkin: Postgres'da 64 bitli, SQLite'da INTEGER (u doim 64 bit)
+Integer = BigInteger().with_variant(_Integer(), "sqlite")
 
 # ---------------------------------------------------------------- Xodimlar va tizim
 
@@ -98,12 +116,20 @@ class Product(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    # Qidiruv va saralash uchun: nom, kod, modda, ishlab chiqaruvchi — bir xil yozuvda (kichik harf, bir xil apostrof)
+    search_text: Mapped[str] = mapped_column(Text, default="")
 
     category: Mapped[Category | None] = relationship(lazy="selectin")
     units: Mapped[list["ProductUnit"]] = relationship(
         back_populates="product", lazy="selectin", cascade="all, delete-orphan", order_by="ProductUnit.factor"
     )
     barcodes: Mapped[list["Barcode"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
+
+
+@event.listens_for(Product, "before_insert")
+@event.listens_for(Product, "before_update")
+def _fill_search_text(_mapper, _connection, p: Product) -> None:
+    p.search_text = fold("\n".join(x for x in (p.name, p.code, p.active_substance, p.manufacturer) if x))
 
 
 class ProductUnit(Base):
@@ -214,7 +240,7 @@ class PurchaseLine(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     purchase_id: Mapped[int] = mapped_column(ForeignKey("purchases.id", ondelete="CASCADE"), index=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
     unit_name: Mapped[str] = mapped_column(String(30))
     factor: Mapped[int] = mapped_column(Integer, default=1)
     qty: Mapped[int] = mapped_column(Integer)  # birlikda
@@ -231,10 +257,22 @@ class PurchaseLine(Base):
 
 class Batch(Base):
     __tablename__ = "batches"
+    __table_args__ = (
+        # Qoldig'i bor partiyalar: har qidiruv, sotuv va ombor hisobotida ishlatiladi (tugaganlari ko'p bo'lsa ham tez)
+        Index(
+            "ix_batches_in_stock",
+            "product_id",
+            "expiry",
+            "qty_left",
+            "unit_cost",
+            sqlite_where=text("qty_left > 0"),
+            postgresql_where=text("qty_left > 0"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), index=True)
-    purchase_line_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_lines.id"), nullable=True)
+    purchase_line_id: Mapped[int | None] = mapped_column(ForeignKey("purchase_lines.id"), nullable=True, index=True)
     supplier_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     batch_no: Mapped[str] = mapped_column(String(60), default="")
     expiry: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
@@ -250,6 +288,7 @@ class StockMove(Base):
     """Har bir tovar harakati: +kirim / -chiqim (asosiy birlikda)."""
 
     __tablename__ = "stock_moves"
+    __table_args__ = (Index("ix_stock_moves_batch_qty", "batch_id", "qty"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
@@ -345,6 +384,7 @@ class Shift(Base):
     expected_cash: Mapped[int | None] = mapped_column(Integer, nullable=True)
     counted_cash: Mapped[int | None] = mapped_column(Integer, nullable=True)
     difference: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    difference_posted: Mapped[bool] = mapped_column(Boolean, default=False)  # farq buxgalteriyaga o'tkazilgan
     note: Mapped[str] = mapped_column(Text, default="")
 
     user: Mapped[User] = relationship(lazy="selectin", foreign_keys=[user_id])
@@ -377,7 +417,7 @@ class Sale(Base):
     # Kassa oynasining bir martalik kaliti: javob yo'qolib qayta yuborilsa, ikkinchi chek yaratilmaydi
     client_ref: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True, index=True)
     # Fiskal
-    fiscal_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|done|error
+    fiscal_status: Mapped[str] = mapped_column(String(12), default="none", index=True)  # none|pending|done|error
     fiscal_number: Mapped[str] = mapped_column(String(80), default="")
     fiscal_sign: Mapped[str] = mapped_column(String(120), default="")
     fiscal_qr: Mapped[str] = mapped_column(String(400), default="")
@@ -450,11 +490,16 @@ class SaleReturn(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     vat_total: Mapped[int] = mapped_column(Integer, default=0)
     cost_total: Mapped[int] = mapped_column(Integer, default=0)
-    method: Mapped[str] = mapped_column(String(12), default="cash")  # cash|card|transfer|credit
+    method: Mapped[str] = mapped_column(String(12), default="cash")  # cash|card|transfer|credit|mixed
+    # Pul qaysi yo'llar bilan qaytgan (yig'indisi = total)
+    paid_cash: Mapped[int] = mapped_column(Integer, default=0)
+    paid_card: Mapped[int] = mapped_column(Integer, default=0)
+    paid_transfer: Mapped[int] = mapped_column(Integer, default=0)
+    paid_credit: Mapped[int] = mapped_column(Integer, default=0)  # mijoz qarzidan ayirildi
     is_void: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[str] = mapped_column(String(300), default="")
     # Fiskal: asl chek fiskal bo'lsa, qaytarish ham ERA'da "Xaridni qaytarish" bilan urilishi kerak
-    fiscal_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|done|error
+    fiscal_status: Mapped[str] = mapped_column(String(12), default="none", index=True)  # none|pending|done|error
     fiscal_number: Mapped[str] = mapped_column(String(80), default="")
     fiscal_sign: Mapped[str] = mapped_column(String(120), default="")
     fiscal_qr: Mapped[str] = mapped_column(String(400), default="")
@@ -468,7 +513,7 @@ class SaleReturnLine(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     return_id: Mapped[int] = mapped_column(ForeignKey("sale_returns.id", ondelete="CASCADE"), index=True)
-    line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id"))
+    line_id: Mapped[int] = mapped_column(ForeignKey("sale_lines.id"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     unit_name: Mapped[str] = mapped_column(String(30))
     qty: Mapped[int] = mapped_column(Integer)
@@ -505,6 +550,11 @@ class CashMovement(Base):
     """Kassa (naqd) va bank (karta/o'tkazma) bo'yicha har bir kirim/chiqim. amount: + kirim, - chiqim."""
 
     __tablename__ = "cash_movements"
+    __table_args__ = (
+        Index("ix_cash_movements_balance", "account", "amount"),  # kassa/bank qoldig'i — har pul chiqimida tekshiriladi
+        Index("ix_cash_movements_kind_date", "kind", "created_at"),
+        Index("ix_cash_movements_ref", "ref_type", "ref_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
@@ -581,6 +631,7 @@ class JournalEntry(Base):
 
 class JournalLine(Base):
     __tablename__ = "journal_lines"
+    __table_args__ = (Index("ix_journal_lines_sums", "account", "entry_id", "debit", "credit"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id", ondelete="CASCADE"), index=True)

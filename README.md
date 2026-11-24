@@ -1,4 +1,4 @@
-# AptekaPOS
+# Ubox POS
 
 Bitta veterinariya aptekasi uchun to'liq kassa va boshqaruv tizimi: sotuv (POS), ombor (partiya va muddat), kirim, mijozlar nasiyasi, pul va xarajatlar, ish haqi, **avtomatik buxgalteriya** (ikki tomonlama provodka, balans, moliyaviy natijalar) va **soliq hisob-kitobi**, Telegram orqali xabarlar.
 
@@ -18,7 +18,7 @@ Kerak: Python 3.12+ va [uv](https://docs.astral.sh/uv/), Node.js 20+ va pnpm.
 cd backend
 cp .env.example .env          # SECRET_KEY, SERVICE_TOKEN, BOT_TOKEN, OWNER_TELEGRAM_ID ni to'ldiring
 uv sync
-uv run uvicorn app.main:app --port 8000
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-server-header
 
 # 2. Web panel — http://localhost:3001
 cd web
@@ -33,7 +33,7 @@ uv sync
 uv run python -m aptekabot.main
 ```
 
-Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD` (standart `admin` / `apteka-admin`). **Darhol** Sozlamalar → Profil'da parolni almashtiring va PIN o'rnating.
+Birinchi kirish: `.env` dagi `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Parol bo'sh qoldirilsa, tasodifiy parol yaratilib server logida bir marta ko'rsatiladi; `apteka-admin` kabi namunaviy parollar ish rejimida (`DEBUG=false`) qabul qilinmaydi. **Darhol** Sozlamalar → Profil'da parolni almashtiring va PIN o'rnating.
 
 `DEMO_DATA=true` bo'lsa, sinov uchun 8 ta namunaviy tovar qo'shiladi. Haqiqiy ishda `false` qiling va bazani (`backend/aptekapos.db`) o'chirib qayta ishga tushiring.
 
@@ -74,7 +74,7 @@ Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumi
 
 ## Windows ilovasi (o'rnatiladigan .exe) — tavsiya etiladi
 
-Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`AptekaPOS-Setup-<versiya>.exe`** ni ishga tushirib o'rnating. Ish stolida «AptekaPOS» belgisi paydo bo'ladi.
+Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`UboxPOS-Setup-<versiya>.exe`** ni ishga tushirib o'rnating. Ish stolida «Ubox POS» belgisi paydo bo'ladi.
 
 **Qayerdan olinadi:** panelning **`/download`** sahifasidan — kirish sahifasida va Sozlamalar → Zaxira nusxa'da «Windows ilovasini yuklab olish» havolasi bor. Sahifa o'rnatuvchini serverdagi `backend\downloads` papkasidan beradi (`desktop\build.ps1` uni o'zi qo'yadi). Boshqa kompyuterlar ham yuklab olishi uchun o'rnatuvchini GitHub Releases (yoki Google Drive) ga qo'yib, havolasini server `.env` dagi `DESKTOP_DOWNLOAD_URL` ga yozing — sahifa o'sha havolaga yo'naltiradi. Yoki faylni fleshka orqali o'tkazing.
 
@@ -84,7 +84,7 @@ Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`AptekaPOS
 - Ma'lumotlar: `%APPDATA%\AptekaPOS` — baza (`data\aptekapos.db`), zaxiralar (`backups`), sozlamalar (`.env`), loglar. Ilovani o'chirib qayta o'rnatsangiz ham saqlanib qoladi.
 - Menyu (**Alt** tugmasi): *Fayl → Sozlamalar faylini ochish* (Telegram bot tokeni, zaxira papkasi), *Serverni qayta ishga tushirish*, *Zaxira nusxadan tiklash / eski bazani olib kelish*, *Windows yoqilganda avtomatik ochilsin*.
 - Ilova ikkinchi marta ochilmaydi (bitta bazaga ikkita server tushmasligi uchun) — mavjud oyna oldinga chiqadi. Yopishda tasdiq so'raladi.
-- **Yangilash**: yangi `AptekaPOS-Setup` ni ustidan o'rnating — ma'lumotlar joyida qoladi, baza tuzilmasi o'zi yangilanadi.
+- **Yangilash**: yangi `UboxPOS-Setup` ni ustidan (eski AptekaPOS o'rnida) o'rnating — ma'lumotlar joyida qoladi, baza tuzilmasi o'zi yangilanadi.
 - Avval `Ishga-tushirish.bat` bilan ishlagan bo'lsangiz: ilovada *Fayl → Zaxira nusxadan tiklash* orqali `backend\aptekapos.db` ni tanlang.
 
 Talab: Windows 10/11 (64-bit). O'rnatuvchi raqamli imzolanmagan, shuning uchun Windows «Kompyuteringiz himoyalangan» deb ogohlantirishi mumkin: *Qo'shimcha ma'lumot → Baribir ishga tushirish*.
@@ -92,7 +92,7 @@ Talab: Windows 10/11 (64-bit). O'rnatuvchi raqamli imzolanmagan, shuning uchun W
 O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\AptekaPOS-Setup-<versiya>.exe
+powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
 ```
 
 ## Ishni boshlash tartibi
@@ -139,7 +139,7 @@ Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BAC
 
 ## Yangilash
 
-Barcha AptekaPOS oynalarini yoping va `Yangilash.bat` ni ishga tushiring: bazaning nusxasini oladi, yangi kodni tortadi, kutubxonalarni o'rnatadi va panelni qayta yig'adi.
+Barcha Ubox POS oynalarini yoping va `Yangilash.bat` ni ishga tushiring: bazaning nusxasini oladi, yangi kodni tortadi, kutubxonalarni o'rnatadi va panelni qayta yig'adi.
 
 ## Testlar
 

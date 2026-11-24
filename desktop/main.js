@@ -1,7 +1,7 @@
-// AptekaPOS — Windows ilovasi.
+// Ubox POS — Windows ilovasi.
 // Ilova o'z ichidagi serverni (API + panel) va Telegram botni ishga tushiradi, kassani alohida oynada ochadi.
 // Ma'lumotlar: %APPDATA%\AptekaPOS (baza, zaxiralar, sozlamalar, loglar) — ilovani o'chirib qayta o'rnatsangiz ham saqlanadi.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } = require("electron");
 const { spawn } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
@@ -10,6 +10,8 @@ const net = require("net");
 const path = require("path");
 
 // APTEKAPOS_DATA_DIR — ma'lumotlarni boshqa joyda saqlash uchun (masalan D:\AptekaPOS) va sinovlar uchun
+const APP_NAME = "Ubox POS";
+// Papka nomi eski (AptekaPOS) qoladi: yangilangan ilova avvalgi baza va sozlamalarni o'zi topadi
 const DATA = process.env.APTEKAPOS_DATA_DIR || path.join(app.getPath("appData"), "AptekaPOS");
 app.setPath("userData", path.join(DATA, "app")); // Electron keshi o'z papkasida, ma'lumotlar bilan aralashmasin
 
@@ -78,7 +80,7 @@ function ensureEnv() {
   if (fs.existsSync(ENV_FILE)) return null;
   const password = randomPassword();
   const text = [
-    "# AptekaPOS sozlamalari (Windows ilovasi).",
+    "# Ubox POS sozlamalari (Windows ilovasi).",
     "# O'zgartirgandan keyin: menyu Fayl -> Serverni qayta ishga tushirish.",
     "# Bu faylni hech kimga yubormang: unda maxfiy kalitlar bor.",
     "",
@@ -259,7 +261,7 @@ async function boot() {
     }
     const r = await dialog.showMessageBox(win, {
       type: "error",
-      title: "AptekaPOS",
+      title: APP_NAME,
       message: "Server ishga tushmadi",
       detail: `Sabab server logida (oxirgi qatorlar):\n\n${tail("server", 12) || "(log bo'sh)"}\n\nKo'pincha: sozlamalar faylidagi xato qiymat. Fayl: ${ENV_FILE}`,
       buttons: ["Qayta urinish", "Sozlamalar faylini ochish", "Loglar papkasi", "Chiqish"],
@@ -280,7 +282,7 @@ async function boot() {
 async function serverCrashed(code) {
   const r = await dialog.showMessageBox(win, {
     type: "error",
-    title: "AptekaPOS",
+    title: APP_NAME,
     message: "Server kutilmaganda to'xtadi",
     detail: `Kod: ${code}\n\n${tail("server", 10)}\n\nKiritilgan va saqlangan ma'lumotlar joyida. Qayta ishga tushiring.`,
     buttons: ["Qayta ishga tushirish", "Chiqish"],
@@ -327,16 +329,25 @@ const webPreferences = () => ({
   contextIsolation: true,
   nodeIntegration: false,
   sandbox: true,
+  webviewTag: false,
   spellcheck: false,
+  devTools: !app.isPackaged || process.env.UBOXPOS_DEVTOOLS === "1",
 });
 
 function guard(contents) {
-  contents.on("will-navigate", (e, url) => {
+  // Panel faqat o'z serveri sahifalarini ochadi; begona sayt ilova ichida (preload bilan) ochilmaydi
+  const stay = (e, url) => {
     if (!sameOrigin(url)) {
       e.preventDefault();
       openExternal(url);
     }
+  };
+  contents.on("will-navigate", stay);
+  contents.on("will-redirect", stay);
+  contents.on("will-frame-navigate", (e) => {
+    if (!e.isMainFrame && !sameOrigin(e.url)) e.preventDefault();
   });
+  contents.on("will-attach-webview", (e) => e.preventDefault());
   contents.setWindowOpenHandler(({ url }) => {
     if (sameOrigin(url)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: ICON, webPreferences: webPreferences() } };
     openExternal(url);
@@ -351,7 +362,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 640,
     show: false,
-    title: "AptekaPOS",
+    title: APP_NAME,
     icon: ICON,
     backgroundColor: "#efece6",
     autoHideMenuBar: true,
@@ -370,8 +381,8 @@ function createWindow() {
     if (quitting) return;
     const r = dialog.showMessageBoxSync(win, {
       type: "question",
-      title: "AptekaPOS",
-      message: "AptekaPOS yopilsinmi?",
+      title: APP_NAME,
+      message: `${APP_NAME} yopilsinmi?`,
       detail: "Ilova yopilsa kassa va Telegram hisobotlari ham to'xtaydi.",
       buttons: ["Yopish", "Bekor qilish"],
       defaultId: 1,
@@ -408,30 +419,51 @@ function openEnvFile() {
   spawn("notepad.exe", [ENV_FILE], { detached: true, stdio: "ignore" }).unref();
 }
 
+/** SQLite bazasimi va unda Ubox POS jadvallari bormi (sarlavha + "products" jadvali nomi) */
+function looksLikeOurDb(file) {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(16);
+    fs.readSync(fd, head, 0, 16, 0);
+    if (head.toString("latin1") !== "SQLite format 3\0") return false;
+    const size = Math.min(fs.fstatSync(fd).size, 4 * 1024 * 1024);
+    const buf = Buffer.alloc(size);
+    fs.readSync(fd, buf, 0, size, 0);
+    return buf.includes("CREATE TABLE products") || buf.includes('CREATE TABLE "products"');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function restoreBackup() {
   if (!usesDefaultDb()) {
-    return dialog.showMessageBox(win, { type: "info", title: "AptekaPOS", message: "Sozlamalarda boshqa baza (DATABASE_URL) ko'rsatilgan — tiklashni qo'lda bajaring." });
+    return dialog.showMessageBox(win, { type: "info", title: APP_NAME, message: "Sozlamalarda boshqa baza (DATABASE_URL) ko'rsatilgan — tiklashni qo'lda bajaring." });
   }
   const pick = await dialog.showOpenDialog(win, {
     title: "Zaxira nusxani yoki eski bazani tanlang",
     defaultPath: fs.existsSync(backupDir()) ? backupDir() : DATA,
-    filters: [{ name: "AptekaPOS bazasi", extensions: ["db"] }],
+    filters: [{ name: "Ubox POS bazasi", extensions: ["db"] }],
     properties: ["openFile"],
   });
   if (pick.canceled || !pick.filePaths[0]) return;
   const src = pick.filePaths[0];
-  const head = Buffer.alloc(16);
-  const fd = fs.openSync(src, "r");
-  fs.readSync(fd, head, 0, 16, 0);
-  fs.closeSync(fd);
-  if (head.toString("latin1") !== "SQLite format 3\0") {
-    return dialog.showMessageBox(win, { type: "error", title: "AptekaPOS", message: "Bu fayl AptekaPOS bazasi emas." });
+  if (path.resolve(src).toLowerCase() === path.resolve(DB_FILE).toLowerCase()) {
+    return dialog.showMessageBox(win, { type: "info", title: APP_NAME, message: "Bu — hozir ishlayotgan bazaning o'zi. Zaxira nusxani tanlang." });
+  }
+  let valid = false;
+  try {
+    valid = looksLikeOurDb(src);
+  } catch {
+    valid = false;
+  }
+  if (!valid) {
+    return dialog.showMessageBox(win, { type: "error", title: APP_NAME, message: "Bu fayl Ubox POS (AptekaPOS) bazasi emas." });
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const safety = path.join(backupDir(), `oldin-tiklash-${stamp}`);
   const ok = await dialog.showMessageBox(win, {
     type: "warning",
-    title: "AptekaPOS",
+    title: APP_NAME,
     message: "Hozirgi ma'lumotlar tanlangan nusxa bilan almashtirilsinmi?",
     detail: `Tanlangan: ${src}\n\nHozirgi baza avval shu papkaga saqlab qo'yiladi:\n${safety}`,
     buttons: ["Tiklash", "Bekor qilish"],
@@ -449,10 +481,15 @@ async function restoreBackup() {
     for (const ext of ["", "-wal", "-shm"]) {
       if (fs.existsSync(DB_FILE + ext)) fs.copyFileSync(DB_FILE + ext, path.join(safety, "aptekapos.db" + ext));
     }
+    // Avval vaqtinchalik faylga, keyin bir zumda almashtirish — nusxalash yarmida uzilsa ham baza buzilmaydi
+    const tmp = DB_FILE + ".tiklash";
+    fs.copyFileSync(src, tmp);
+    if (fs.existsSync(src + "-wal")) fs.copyFileSync(src + "-wal", tmp + "-wal");
     for (const ext of ["-wal", "-shm"]) fs.rmSync(DB_FILE + ext, { force: true });
-    fs.copyFileSync(src, DB_FILE);
+    fs.renameSync(tmp, DB_FILE);
+    if (fs.existsSync(tmp + "-wal")) fs.renameSync(tmp + "-wal", DB_FILE + "-wal");
   } catch (e) {
-    dialog.showErrorBox("AptekaPOS", `Tiklab bo'lmadi: ${e.message}`);
+    dialog.showErrorBox(APP_NAME, `Tiklab bo'lmadi: ${e.message}`);
   }
   restarting = false;
   if (await boot()) openPos();
@@ -493,20 +530,19 @@ function buildMenu() {
         { label: "Kattalashtirish", role: "zoomIn" },
         { label: "Kichraytirish", role: "zoomOut" },
         { label: "Asl o'lcham", role: "resetZoom" },
-        { type: "separator" },
-        { label: "Dasturchi vositalari", role: "toggleDevTools" },
+        ...(app.isPackaged ? [] : [{ type: "separator" }, { label: "Dasturchi vositalari", role: "toggleDevTools" }]),
       ],
     },
     {
       label: "Yordam",
       submenu: [
         {
-          label: "AptekaPOS haqida",
+          label: `${APP_NAME} haqida`,
           click: () =>
             dialog.showMessageBox(win, {
               type: "info",
-              title: "AptekaPOS",
-              message: `AptekaPOS ${app.getVersion()}`,
+              title: APP_NAME,
+              message: `${APP_NAME} ${app.getVersion()}`,
               detail: `Ma'lumotlar: ${DATA}\nZaxiralar: ${backupDir()}\nServer: ${origin()}`,
             }),
         },
@@ -536,6 +572,10 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     app.setAppUserModelId("uz.aptekapos.desktop");
+    // Kamera, mikrofon, joylashuv va boshqa ruxsatlar kerak emas — hammasi rad etiladi
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission === "clipboard-sanitized-write"));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "clipboard-sanitized-write");
+    keepAutoStart();
     for (const d of [DATA, DB_DIR, LOG_DIR]) fs.mkdirSync(d, { recursive: true });
     const firstDb = !fs.existsSync(DB_FILE);
     const password = ensureEnv();
@@ -547,11 +587,23 @@ if (!app.requestSingleInstanceLock()) {
     if (password && firstDb) {
       void dialog.showMessageBox(win, {
         type: "info",
-        title: "AptekaPOS — birinchi kirish",
+        title: `${APP_NAME} — birinchi kirish`,
         message: `Login: admin\nParol: ${password}`,
         detail: "Parolni yozib oling. Kirgandan keyin Sozlamalar → Profil'da o'zingizning parolingizga almashtiring va PIN o'rnating.\n\nParol sozlamalar faylida ham saqlangan (Fayl → Sozlamalar faylini ochish).",
         noLink: true,
       });
     }
   });
+}
+
+/** Ilova fayli nomi o'zgargan (AptekaPOS.exe → UboxPOS.exe): avtomatik ishga tushish yoqilgan bo'lsa, yangi faylga ko'chiriladi */
+function keepAutoStart() {
+  try {
+    const s = app.getLoginItemSettings();
+    if (!s.openAtLogin && (s.launchItems || []).some((i) => /AptekaPOS\.exe/i.test(i.path || ""))) {
+      app.setLoginItemSettings({ openAtLogin: true });
+    }
+  } catch {
+    // muhim emas
+  }
 }

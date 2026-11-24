@@ -227,7 +227,7 @@ function Trial({ range, onAccount }: { range: Range; onAccount: (c: string) => v
 
 type Entry = { id: number; date: string; refType: string; refId: number | null; description: string; user: string | null; lines: { account: string; name: string; debit: number; credit: number }[] };
 
-const REF_TYPES: Record<string, string> = { sale: "Sotuv", return: "Qaytarish", purchase: "Kirim", cash: "Pul", payroll: "Ish haqi", tax: "Soliq", writeoff: "Hisobdan chiqarish", count: "Inventarizatsiya", opening: "Boshlangʻich" };
+const REF_TYPES: Record<string, string> = { sale: "Sotuv", return: "Qaytarish", purchase: "Kirim", cash: "Pul", payroll: "Ish haqi", tax: "Soliq", writeoff: "Hisobdan chiqarish", count: "Inventarizatsiya", opening: "Boshlangʻich", adjust: "Qoldiq tuzatish", shift: "Smena farqi" };
 
 function Journal({ range, onAccount }: { range: Range; onAccount: (c: string) => void }) {
   const [account, setAccount] = useState("");

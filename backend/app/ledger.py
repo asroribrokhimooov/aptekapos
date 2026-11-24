@@ -97,4 +97,6 @@ def split_vat(amount: int, rate: int | float) -> int:
     """Narx ichidagi QQS: amount * r / (100 + r)."""
     if not rate or not amount:
         return 0
-    return round(amount * rate / (100 + rate))
+    # Butun sonlarda, yarmi yuqoriga (float va Python round() ning 0.5 → juft xatosisiz)
+    r = round(rate * 100)
+    return (2 * amount * r + 10_000 + r) // (2 * (10_000 + r))

@@ -1,4 +1,4 @@
-"""Windows ilovasini (AptekaPOS-Setup-*.exe) yuklab olish — ochiq, kirish talab qilinmaydi.
+"""Windows ilovasini (UboxPOS-Setup-*.exe; eskisi AptekaPOS-Setup-*.exe) yuklab olish — ochiq, kirish talab qilinmaydi.
 
 O'rnatuvchi DOWNLOADS_DIR papkasidan beriladi (desktop/build.ps1 uni backend/downloads ga o'zi qo'yadi).
 Papkada fayl bo'lmasa va DESKTOP_DOWNLOAD_URL berilgan bo'lsa (masalan GitHub Releases havolasi) — o'sha manzilga yo'naltiriladi.
@@ -15,7 +15,7 @@ from app.config import get_settings
 
 router = APIRouter(prefix="/api/download", tags=["download"])
 
-_NAME = re.compile(r"^AptekaPOS-Setup-(?P<version>[0-9A-Za-z.\-]+)\.exe$")
+_NAME = re.compile(r"^(?:UboxPOS|AptekaPOS)-Setup-(?P<version>[0-9A-Za-z.\-]+)\.exe$")
 
 
 def _latest() -> Path | None:

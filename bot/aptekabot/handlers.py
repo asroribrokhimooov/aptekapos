@@ -6,6 +6,7 @@ Faqat ruxsat berilgan Telegram akkauntlar (ega / menejer / buxgalter) ishlata ol
 
 import contextlib
 import logging
+import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -54,11 +55,24 @@ def today() -> date:
     return now().date()
 
 
+# Ruxsatsiz foydalanuvchi: uning har bir xabari serverga so'rov bo'lmasin va javob bilan "spam" qilinmasin
+DENY_TTL = 60
+_denied: dict[int, float] = {}
+
+
 async def allowed(user_id: int) -> dict | None:
     """Ruxsati bo'lsa — kimligi; bo'lmasa None. Server javob bermasa ApiError."""
     if user_id in get_settings().admin_ids:
         return {"role": "owner", "name": "Ega"}
-    return await get_api().whois(user_id)
+    t = time.monotonic()
+    if _denied.get(user_id, 0) > t:
+        return None
+    who = await get_api().whois(user_id)
+    if not who:
+        if len(_denied) > 10_000:
+            _denied.clear()
+        _denied[user_id] = t + DENY_TTL
+    return who
 
 
 class Access(BaseMiddleware):
@@ -76,6 +90,7 @@ class Access(BaseMiddleware):
             return None
         if not call and (event.text or "").split("@")[0].strip() == "/id":
             return await handler(event, data)
+        repeat = _denied.get(user.id, 0) > time.monotonic()
         try:
             who = await allowed(user.id)
         except ApiError:
@@ -84,7 +99,7 @@ class Access(BaseMiddleware):
         if not who:
             if call:
                 await event.answer("Ruxsat yo'q", show_alert=True)
-            else:
+            elif not repeat or (event.text or "").startswith("/start"):  # boshqa xabarlarga daqiqada bir marta
                 await event.answer(texts.NO_ACCESS.format(id=user.id))
             return None
         data["who"] = who

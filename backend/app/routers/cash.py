@@ -1,16 +1,19 @@
 """Pul: kassa va bank qoldig'i, kirim-chiqim operatsiyalari, xarajat turlari."""
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app import ops, xlsx
 from app.audit import record
 from app.deps import Me, Session, UserDep
 from app.models import CashMovement, Customer, Employee, ExpenseCategory, Supplier, User
-from app.schemas import In, iso, period
+from app.schemas import Id, In, PayMethod, iso, period
+
+MAX_EXPORT = 200_000  # Excel faylga eng ko'pi bilan shuncha qator
 
 router = APIRouter(prefix="/api/cash", tags=["cash"], dependencies=[UserDep])
 
@@ -29,20 +32,20 @@ TAX_LABELS = {
 
 
 class OperationIn(In):
-    kind: str
-    amount: int = Field(gt=0)
-    method: str = "cash"
-    category_id: int | None = None
-    customer_id: int | None = None
-    supplier_id: int | None = None
-    employee_id: int | None = None
-    tax_type: str | None = None
+    kind: Literal[tuple(ops.KINDS)]  # type: ignore[valid-type]
+    amount: int = Field(gt=0, le=1_000_000_000_000)
+    method: PayMethod = "cash"
+    category_id: Id | None = None
+    customer_id: Id | None = None
+    supplier_id: Id | None = None
+    employee_id: Id | None = None
+    tax_type: Literal[tuple(TAX_LABELS)] | None = None  # type: ignore[valid-type]
     note: str = Field(default="", max_length=300)
 
 
 class CategoryIn(In):
     name: str = Field(min_length=1, max_length=80)
-    account: str = "9430"
+    account: Literal["9410", "9420", "9430"] = "9430"
     is_active: bool = True
 
 
@@ -80,11 +83,11 @@ async def operations(
     me: Me,
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
-    account: str | None = None,
-    kind: str | None = None,
+    account: str | None = Query(None, max_length=10),
+    kind: str | None = Query(None, max_length=30),
     category_id: int | None = Query(None, alias="categoryId"),
     direction: str | None = None,  # in|out
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(100, ge=1, le=1000),
     format: str = "json",
 ):
@@ -119,10 +122,22 @@ async def operations(
             "refType": m.ref_type, "refId": m.ref_id, "user": users.get(m.user_id or 0), "shiftId": m.shift_id,
         }  # fmt: skip
 
-    all_rows = list(await session.scalars(stmt.order_by(CashMovement.id)))
-    income = sum(m.amount for m in all_rows if m.amount > 0)
-    expense = -sum(m.amount for m in all_rows if m.amount < 0)
+    # Jami va soni — SQL da (barcha qatorlarni xotiraga yuklamasdan)
+    sub = stmt.with_only_columns(CashMovement.amount).subquery()
+    count, income, expense = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(case((sub.c.amount > 0, sub.c.amount), else_=0)), 0),
+                func.coalesce(func.sum(case((sub.c.amount < 0, -sub.c.amount), else_=0)), 0),
+            )
+        )
+    ).one()
+    income, expense = int(income), int(expense)
     if format == "xlsx":
+        if count > MAX_EXPORT:
+            raise HTTPException(422, f"Qatorlar juda ko'p ({count}) — davrni qisqartiring")
+        all_rows = list(await session.scalars(stmt.order_by(CashMovement.id)))
         data = xlsx.workbook(
             "Pul harakati",
             ["Sana", "Hisob", "Usul", "Turi", "Xarajat turi", "Kontragent", "Kirim", "Chiqim", "Izoh", "Xodim"],
@@ -145,7 +160,7 @@ async def operations(
             totals=["Jami", "", "", "", "", "", income, expense],
         )
         return xlsx.response(data, f"pul-harakati-{d1}-{d2}.xlsx")
-    page_rows = list(reversed(all_rows))[(page - 1) * size : page * size]
+    page_rows = list(await session.scalars(stmt.order_by(CashMovement.id.desc()).offset((page - 1) * size).limit(size)))
     # Davr boshidagi va oxiridagi qoldiq: boshida + kirim − chiqim = oxirida (filtrsiz holatda tekshiriladi)
     opening_stmt = select(func.coalesce(func.sum(CashMovement.amount), 0)).where(CashMovement.created_at < start)
     if account:
@@ -156,7 +171,7 @@ async def operations(
         else int(await session.scalar(opening_stmt) or 0)
     )
     return {
-        "total": len(all_rows),
+        "total": count,
         "income": income,
         "expense": expense,
         "opening": opening,
@@ -195,25 +210,33 @@ async def categories(session: Session):
     return [{"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active} for c in rows]
 
 
-@router.post("/categories", status_code=201)
-async def category_create(data: CategoryIn, session: Session):
-    if data.account not in ("9410", "9420", "9430"):
-        raise HTTPException(422, "Hisob: 9410, 9420 yoki 9430")
-    if await session.scalar(select(ExpenseCategory).where(func.lower(ExpenseCategory.name) == data.name.lower())):
+async def _category_free(session, name: str, exclude: int = 0) -> None:
+    if await session.scalar(
+        select(ExpenseCategory.id).where(
+            func.lower(ExpenseCategory.name) == name.lower(), ExpenseCategory.id != exclude
+        )
+    ):
         raise HTTPException(409, "Bunday xarajat turi bor")
+
+
+@router.post("/categories", status_code=201)
+async def category_create(data: CategoryIn, session: Session, request: Request):
+    await _category_free(session, data.name)
     c = ExpenseCategory(name=data.name, account=data.account, is_active=data.is_active)
     session.add(c)
+    record(session, request, "cash.category", data.name, {"account": data.account})
     await session.commit()
     return {"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active}
 
 
 @router.patch("/categories/{cid}")
-async def category_update(cid: int, data: CategoryIn, session: Session):
+async def category_update(cid: int, data: CategoryIn, session: Session, request: Request):
     c = await session.get(ExpenseCategory, cid)
     if not c:
         raise HTTPException(404, "Topilmadi")
-    if data.account not in ("9410", "9420", "9430"):
-        raise HTTPException(422, "Hisob: 9410, 9420 yoki 9430")
+    await _category_free(session, data.name, c.id)
+    before = {"name": c.name, "account": c.account, "isActive": c.is_active}
     c.name, c.account, c.is_active = data.name, data.account, data.is_active
+    record(session, request, "cash.category", data.name, {"before": before})
     await session.commit()
     return {"id": c.id, "name": c.name, "account": c.account, "isActive": c.is_active}

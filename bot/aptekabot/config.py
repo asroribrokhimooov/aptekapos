@@ -18,7 +18,8 @@ class Settings(BaseSettings):
 
     bot_token: str = ""
     api_url: str = "http://127.0.0.1:8000"
-    service_token: str = "dev-service-token"
+    # Standart qiymat yo'q: backend/.env dagi SERVICE_TOKEN bilan bir xil bo'lishi shart
+    service_token: str = ""
     admin_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
     timezone: str = "Asia/Tashkent"
     state_file: str = "state.json"

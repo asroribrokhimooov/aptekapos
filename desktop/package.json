@@ -1,9 +1,9 @@
 {
   "name": "aptekapos-desktop",
-  "productName": "AptekaPOS",
-  "version": "1.0.0",
-  "description": "AptekaPOS — apteka kassasi va boshqaruvi (Windows ilovasi)",
-  "author": "AptekaPOS",
+  "productName": "Ubox POS",
+  "version": "1.1.0",
+  "description": "Ubox POS — apteka kassasi va boshqaruvi (Windows ilovasi)",
+  "author": "Ubox POS",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -12,8 +12,8 @@
   },
   "build": {
     "appId": "uz.aptekapos.desktop",
-    "productName": "AptekaPOS",
-    "copyright": "AptekaPOS",
+    "productName": "Ubox POS",
+    "copyright": "Ubox POS",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -22,7 +22,9 @@
       "main.js",
       "preload.js",
       "splash.html",
-      "build/icon.png"
+      "logo.png",
+      "build/icon.png",
+      "build/icon.ico"
     ],
     "extraResources": [
       {
@@ -41,8 +43,8 @@
     "asar": true,
     "win": {
       "target": "nsis",
-      "icon": "build/icon.png",
-      "executableName": "AptekaPOS"
+      "icon": "build/icon.ico",
+      "executableName": "UboxPOS"
     },
     "nsis": {
       "oneClick": false,
@@ -50,9 +52,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "AptekaPOS",
+      "shortcutName": "Ubox POS",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "AptekaPOS-Setup-${version}.${ext}"
+      "artifactName": "UboxPOS-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "electronDist": "node_modules/electron/dist"
   },

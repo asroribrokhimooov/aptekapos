@@ -1,6 +1,7 @@
 """Kirimlar (prixod): qoralama -> o'tkazish -> (kerak bo'lsa) bekor qilish."""
 
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
@@ -9,35 +10,35 @@ from sqlalchemy import func, select
 from app import ops, store
 from app.audit import record
 from app.deps import Me, Session, UserDep
-from app.models import Product, Purchase, PurchaseLine
-from app.schemas import In, iso, period
+from app.models import Product, Purchase, PurchaseLine, Supplier
+from app.schemas import MAX_LINES, Day, Id, In, Money, Note, PayMethod, Price, Qty, iso, period
 
 router = APIRouter(prefix="/api/purchases", tags=["purchases"], dependencies=[UserDep])
 
 
 class LineIn(In):
-    product_id: int
-    unit_id: int
-    qty: int = Field(gt=0)
-    cost: int = Field(ge=0)
+    product_id: Id
+    unit_id: Id
+    qty: Qty
+    cost: Price
     vat_rate: int = Field(default=0, ge=0, le=30)
-    batch_no: str = ""
-    expiry: date | None = None
-    sale_price: int | None = Field(default=None, ge=0)
+    batch_no: str = Field(default="", max_length=60)
+    expiry: Day | None = None
+    sale_price: Price | None = None
 
 
 class PurchaseIn(In):
-    supplier_id: int | None = None
-    kind: str = "purchase"
-    doc_number: str = ""
-    doc_date: date | None = None
-    note: str = ""
-    lines: list[LineIn] = Field(default_factory=list)
+    supplier_id: Id | None = None
+    kind: Literal["purchase", "opening"] = "purchase"
+    doc_number: str = Field(default="", max_length=60)
+    doc_date: Day | None = None
+    note: Note = ""
+    lines: list[LineIn] = Field(default_factory=list, max_length=MAX_LINES)
 
 
 class PostIn(In):
-    paid_now: int = Field(default=0, ge=0)
-    pay_method: str = "cash"
+    paid_now: Money = 0
+    pay_method: PayMethod = "cash"
 
 
 def purchase_out(p: Purchase, full: bool = True) -> dict:
@@ -80,6 +81,8 @@ def purchase_out(p: Purchase, full: bool = True) -> dict:
 
 
 async def _lines(session, data: PurchaseIn) -> list[PurchaseLine]:
+    if data.kind == "purchase" and data.supplier_id and not await session.get(Supplier, data.supplier_id):
+        raise HTTPException(404, "Yetkazib beruvchi topilmadi")
     out = []
     for line in data.lines:
         product = await session.get(Product, line.product_id)
@@ -110,8 +113,8 @@ async def purchases(
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
     supplier_id: int | None = Query(None, alias="supplierId"),
-    status: str | None = None,
-    page: int = Query(1, ge=1),
+    status: str | None = Query(None, max_length=20),
+    page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=200),
 ):
     start, end, _, _ = period(date_from, date_to, 90)
@@ -131,9 +134,7 @@ async def purchase_get(pid: int, session: Session):
 
 
 @router.post("", status_code=201)
-async def purchase_create(data: PurchaseIn, session: Session, me: Me):
-    if data.kind not in ("purchase", "opening"):
-        raise HTTPException(422, "Kirim turi noto'g'ri")
+async def purchase_create(data: PurchaseIn, session: Session, me: Me, request: Request):
     p = Purchase(
         number=await store.next_number(session, "purchase", "K-"),
         kind=data.kind,
@@ -145,27 +146,32 @@ async def purchase_create(data: PurchaseIn, session: Session, me: Me):
         lines=await _lines(session, data),
     )
     session.add(p)
+    await session.flush()
+    record(session, request, "purchase.create", p.number, {"lines": len(p.lines), "kind": p.kind})
     await session.commit()
     return purchase_out(await _get(session, p.id))
 
 
 @router.put("/{pid}")
-async def purchase_update(pid: int, data: PurchaseIn, session: Session):
+async def purchase_update(pid: int, data: PurchaseIn, session: Session, request: Request):
     p = await _get(session, pid)
     if p.status != "draft":
         raise HTTPException(409, "O'tkazilgan kirimni o'zgartirib bo'lmaydi")
+    data.kind = p.kind  # turini o'zgartirib bo'lmaydi
     p.supplier_id = data.supplier_id if p.kind == "purchase" else None
     p.doc_number, p.doc_date, p.note = data.doc_number, data.doc_date, data.note
     p.lines = await _lines(session, data)
+    record(session, request, "purchase.update", p.number, {"lines": len(p.lines)})
     await session.commit()
     return purchase_out(await _get(session, pid))
 
 
 @router.delete("/{pid}", status_code=204)
-async def purchase_delete(pid: int, session: Session):
+async def purchase_delete(pid: int, session: Session, request: Request):
     p = await _get(session, pid)
     if p.status != "draft":
         raise HTTPException(409, "Faqat qoralamani o'chirish mumkin")
+    record(session, request, "purchase.delete", p.number)
     await session.delete(p)
     await session.commit()
 
@@ -175,7 +181,10 @@ async def purchase_post(pid: int, data: PostIn, session: Session, me: Me, reques
     p = await _get(session, pid)
     await session.refresh(p, ["supplier"])
     await ops.post_purchase(session, p, me, paid_now=data.paid_now, pay_method=data.pay_method)
-    record(session, request, "purchase.post", p.number, {"total": p.total, "paidNow": data.paid_now})
+    info = {"total": p.total, "paidNow": data.paid_now}
+    if getattr(p, "price_changes", None):
+        info["changes"] = p.price_changes  # sotuv narxlari qanday o'zgargani
+    record(session, request, "purchase.post", p.number, info)
     await session.commit()
     return purchase_out(await _get(session, pid))
 

@@ -2,26 +2,46 @@
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app import notify, ops, store
 from app.audit import record
 from app.db import now
-from app.deps import Me, Session, UserDep
-from app.models import CashMovement, Sale, SaleLine, SaleReturn, SaleReturnLine, Shift
-from app.schemas import In, iso
+from app.deps import COSTS, FINANCE, SELL, Me, Session, UserDep
+from app.models import CashMovement, Sale, SaleLine, SaleReturn, SaleReturnLine, Shift, User
+from app.schemas import In, Money, iso
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"], dependencies=[UserDep])
 
+esc = notify.esc
+
 
 class OpenIn(In):
-    opening_cash: int = Field(default=0, ge=0)
-    note: str = ""
+    opening_cash: Money = 0
+    note: str = Field(default="", max_length=500)
 
 
 class CloseIn(In):
-    counted_cash: int = Field(ge=0)
-    note: str = ""
+    counted_cash: Money
+    note: str = Field(default="", max_length=500)
+
+
+def _sellers_only(me: User) -> None:
+    if me.role not in SELL:
+        raise HTTPException(403, "Smenani faqat kassir, menejer yoki ega ochadi/yopadi")
+
+
+def _strip(rep: dict, role: str) -> dict:
+    """Tannarx — moliya/ombor xodimiga, foyda — faqat moliyaga. Kassir faqat savdo va pulni ko'radi."""
+    if role not in COSTS:
+        rep["cost"] = None
+        for p in rep["products"]:
+            p["cost"] = None
+    if role not in FINANCE:
+        rep["grossProfit"] = None
+        for p in rep["products"]:
+            p["profit"] = None
+    return rep
 
 
 async def shift_products(session, shift_id: int) -> list[dict]:
@@ -106,18 +126,22 @@ async def report(session, shift: Shift) -> dict:
             ).where(Sale.shift_id == shift.id)
         )
     ).one()
-    rets = (
+    # Qaytarishlar to'lov yo'li bo'yicha (bitta qaytarish naqd + nasiya kabi bo'lingan bo'lishi mumkin)
+    ret = (
         await session.execute(
             select(
-                SaleReturn.method,
                 func.count(),
                 func.coalesce(func.sum(SaleReturn.total), 0),
                 func.coalesce(func.sum(SaleReturn.cost_total), 0),
-            )
-            .where(SaleReturn.shift_id == shift.id)
-            .group_by(SaleReturn.method)
+                *(
+                    x
+                    for m in ("cash", "card", "transfer", "credit")
+                    for col in (getattr(SaleReturn, f"paid_{m}"),)
+                    for x in (func.coalesce(func.sum(case((col > 0, 1), else_=0)), 0), func.coalesce(func.sum(col), 0))
+                ),
+            ).where(SaleReturn.shift_id == shift.id)
         )
-    ).all()
+    ).one()
     moves = (
         await session.execute(
             select(CashMovement.kind, func.coalesce(func.sum(CashMovement.amount), 0))
@@ -141,7 +165,12 @@ async def report(session, shift: Shift) -> dict:
     ).one()
     cash_by_kind = {k: int(v) for k, v in moves}
     expected = shift.opening_cash + sum(cash_by_kind.values())
-    returns_total = sum(int(r[2]) for r in rets)
+    returns_total, returns_cost = int(ret[1]), int(ret[2])
+    by_method = {
+        m: {"count": int(ret[3 + 2 * i]), "total": int(ret[4 + 2 * i])}
+        for i, m in enumerate(("cash", "card", "transfer", "credit"))
+        if ret[4 + 2 * i]
+    }
     return {
         "salesCount": sales[0],
         "salesTotal": int(sales[1]),
@@ -152,10 +181,11 @@ async def report(session, shift: Shift) -> dict:
         "discount": int(sales[6]),
         "cost": int(sales[7]),
         "vat": int(sales[8]),
-        "returns": {r[0]: {"count": r[1], "total": int(r[2])} for r in rets},
+        "returns": by_method,
+        "returnsCount": int(ret[0]),
         "returnsTotal": returns_total,
         "net": int(sales[1]) - returns_total,
-        "grossProfit": int(sales[1]) - returns_total - (int(sales[7]) - sum(int(r[3]) for r in rets)),
+        "grossProfit": int(sales[1]) - returns_total - (int(sales[7]) - returns_cost),
         "cashMoves": [
             {
                 "kind": k,
@@ -191,20 +221,22 @@ def shift_out(s: Shift) -> dict:
         "expectedCash": s.expected_cash,
         "countedCash": s.counted_cash,
         "difference": s.difference,
+        "differencePosted": s.difference_posted,
         "note": s.note,
     }
 
 
 @router.get("/current")
-async def current(session: Session):
+async def current(session: Session, me: Me):
     s = await ops.open_shift(session)
     if not s:
         return None
-    return {**shift_out(s), "report": await report(session, s)}
+    return {**shift_out(s), "report": _strip(await report(session, s), me.role)}
 
 
 @router.post("/open", status_code=201)
 async def open_shift(data: OpenIn, session: Session, me: Me, request: Request):
+    _sellers_only(me)
     if await ops.open_shift(session):
         raise HTTPException(409, "Smena allaqachon ochiq")
     last = await session.scalar(select(Shift).where(Shift.status == "closed").order_by(Shift.id.desc()).limit(1))
@@ -224,7 +256,7 @@ async def open_shift(data: OpenIn, session: Session, me: Me, request: Request):
     s = await session.get(Shift, s.id, populate_existing=True)
     if (await store.get(session, "notify"))["onShiftOpen"]:
         notify.send(
-            f"<b>🟢 Smena #{s.number} ochildi</b>\nKassir: {me.full_name or me.username}\n"
+            f"<b>🟢 Smena #{s.number} ochildi</b>\nKassir: {esc(me.full_name or me.username)}\n"
             f"Kassadagi pul: {notify.money(s.opening_cash)}"
             + (
                 f"\nOldingi smena sanalgan: {notify.money(last.counted_cash)}"
@@ -232,11 +264,12 @@ async def open_shift(data: OpenIn, session: Session, me: Me, request: Request):
                 else ""
             )
         )
-    return {**shift_out(s), "report": await report(session, s)}
+    return {**shift_out(s), "report": _strip(await report(session, s), me.role)}
 
 
 @router.post("/close")
 async def close_shift(data: CloseIn, session: Session, me: Me, request: Request):
+    _sellers_only(me)
     s = await ops.open_shift(session)
     if not s:
         raise HTTPException(409, "Ochiq smena yo'q")
@@ -259,7 +292,7 @@ async def close_shift(data: CloseIn, session: Session, me: Me, request: Request)
     diff = s.difference or 0
     lines = [
         f"<b>🔒 Smena #{s.number} yopildi</b>",
-        f"Kassir: {me.full_name or me.username}",
+        f"Kassir: {esc(me.full_name or me.username)}",
         f"Savdo: {notify.money(rep['salesTotal'])} ({rep['salesCount']} chek)",
         f"Naqd: {notify.money(rep['cash'])} · Karta: {notify.money(rep['card'])}",
         f"O'tkazma: {notify.money(rep['transfer'])} · Nasiya: {notify.money(rep['credit'])}",
@@ -278,18 +311,37 @@ async def close_shift(data: CloseIn, session: Session, me: Me, request: Request)
     top = [p for p in rep["products"] if p["netQty"] > 0][:10]
     if top:
         lines += ["", "<b>Sotilgan tovarlar:</b>"]
-        lines += [f"• {p['name']} — {p['netQty']} {p['unit']} ({notify.money(p['net'])})" for p in top]
+        lines += [f"• {esc(p['name'])} — {p['netQty']} {esc(p['unit'])} ({notify.money(p['net'])})" for p in top]
         if len(rep["products"]) > 10:
             lines.append(f"… yana {len(rep['products']) - 10} xil tovar")
     if cfg["onShiftClose"] or (diff and cfg["onShiftDiff"]):
         notify.send("\n".join(lines))
-    return {**shift_out(s), "report": rep}
+    return {**shift_out(s), "report": _strip(rep, me.role)}
+
+
+@router.post("/{sid}/post-difference")
+async def post_difference(sid: int, session: Session, me: Me, request: Request):
+    """Yopilgan smenadagi kamomad/ortiqchani buxgalteriyaga o'tkazish (ega, menejer, buxgalter)."""
+    if me.role not in FINANCE:
+        raise HTTPException(403, "Smena farqini faqat ega, menejer yoki buxgalter hisobga o'tkazadi")
+    s = await session.get(Shift, sid, populate_existing=True)
+    if not s:
+        raise HTTPException(404, "Smena topilmadi")
+    diff = await ops.post_shift_difference(session, s, me)
+    record(session, request, "shift.difference", f"Smena #{s.number}", {"difference": diff})
+    await session.commit()
+    return shift_out(s)
 
 
 @router.get("")
-async def shifts(session: Session, page: int = Query(1, ge=1), size: int = Query(30, ge=1, le=200)):
-    total = await session.scalar(select(func.count()).select_from(Shift))
-    rows = list(await session.scalars(select(Shift).order_by(Shift.id.desc()).offset((page - 1) * size).limit(size)))
+async def shifts(
+    session: Session, me: Me, page: int = Query(1, ge=1, le=1_000_000), size: int = Query(30, ge=1, le=200)
+):
+    stmt = select(Shift)
+    if me.role == "cashier":  # kassir — faqat o'zi ochgan smenalar
+        stmt = stmt.where(Shift.user_id == me.id)
+    total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = list(await session.scalars(stmt.order_by(Shift.id.desc()).offset((page - 1) * size).limit(size)))
     totals = dict(
         (
             await session.execute(
@@ -303,8 +355,8 @@ async def shifts(session: Session, page: int = Query(1, ge=1), size: int = Query
 
 
 @router.get("/{sid}")
-async def shift_get(sid: int, session: Session):
+async def shift_get(sid: int, session: Session, me: Me):
     s = await session.get(Shift, sid)
-    if not s:
+    if not s or (me.role == "cashier" and s.user_id != me.id and s.status != "open"):
         raise HTTPException(404, "Smena topilmadi")
-    return {**shift_out(s), "report": await report(session, s)}
+    return {**shift_out(s), "report": _strip(await report(session, s), me.role)}

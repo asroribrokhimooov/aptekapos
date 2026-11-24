@@ -420,7 +420,7 @@ function Backup() {
           onClick={async () => {
             setBusy(true);
             try {
-              await download("/api/settings/backup", undefined, "aptekapos.db");
+              await download("/api/settings/backup", undefined, "uboxpos.db");
             } catch (e) {
               toast((e as Error).message, "bad");
             } finally {

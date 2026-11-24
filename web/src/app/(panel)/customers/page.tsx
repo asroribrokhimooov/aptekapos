@@ -275,7 +275,10 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
 
 function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | null; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
-  const { settings } = useSession();
+  const { settings, me } = useSession();
+  // Chegirma, qarz limiti va eski qarz pulga ta'sir qiladi — ularni ega, menejer yoki buxgalter belgilaydi
+  const money = !!me && ["owner", "manager", "accountant"].includes(me.role);
+  const [busy, setBusy] = useState(false);
   const [f, setF] = useState({
     name: customer?.name ?? "",
     phone: customer?.phone ?? "",
@@ -283,7 +286,8 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
     animals: customer?.animals ?? [],
     note: customer?.note ?? "",
     discountPct: customer?.discountPct ?? 0,
-    creditLimit: customer?.creditLimit ?? settings?.customers.defaultCreditLimit ?? 0,
+    // 0 — sozlamalardagi umumiy limit qo'llanadi
+    creditLimit: customer?.creditLimit ?? 0,
     isActive: customer?.isActive ?? true,
     openingDebt: 0,
   });
@@ -292,6 +296,7 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
     <Modal
       open
       onClose={onClose}
+      busy={busy}
       title={customer ? "Mijozni tahrirlash" : "Yangi mijoz"}
       footer={
         <>
@@ -299,8 +304,9 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
             Bekor
           </Button>
           <Button
-            disabled={!f.name.trim()}
+            disabled={!f.name.trim() || busy}
             onClick={async () => {
+              setBusy(true);
               try {
                 if (customer) await api.patch(`/api/customers/${customer.id}`, f);
                 else await api.post("/api/customers", f);
@@ -308,6 +314,8 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
                 onSaved();
               } catch (e) {
                 setError((e as Error).message);
+              } finally {
+                setBusy(false);
               }
             }}
           >
@@ -342,15 +350,15 @@ function CustomerForm({ customer, onClose, onSaved }: { customer: Customer | nul
             ))}
           </div>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        {money && <div className="grid grid-cols-2 gap-3">
           <Field label="Doimiy chegirma, %">
             <Input inputMode="numeric" value={f.discountPct || ""} onChange={(e) => setF({ ...f, discountPct: Math.min(50, Number(e.target.value.replace(/\D/g, "")) || 0) })} />
           </Field>
-          <Field label="Nasiya limiti" hint="0 — sozlamalardagi umumiy limit">
+          <Field label="Nasiya limiti" hint={`0 — umumiy limit (${formatPrice(settings?.customers.defaultCreditLimit ?? 0)})`}>
             <MoneyInput value={f.creditLimit} onValue={(v) => setF({ ...f, creditLimit: v })} />
           </Field>
-        </div>
-        {!customer && (
+        </div>}
+        {!customer && money && (
           <Field label="Eski daftardagi qarzi (ixtiyoriy)">
             <MoneyInput value={f.openingDebt} onValue={(v) => setF({ ...f, openingDebt: v })} />
           </Field>

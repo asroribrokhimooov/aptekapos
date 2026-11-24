@@ -1,18 +1,30 @@
 """Ombor: partiyalar, harakatlar tarixi, muddat nazorati, hisobdan chiqarish, inventarizatsiya, buyurtma ro'yxati."""
 
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app import ops, store, xlsx
 from app.audit import record
 from app.db import today
-from app.deps import Me, Session, UserDep
-from app.models import Batch, Product, Sale, SaleLine, StockCount, StockCountLine, StockMove, Supplier, Writeoff
-from app.schemas import In, iso, period
-from app.stock import quantities
+from app.deps import COSTS, Me, Session, UserDep
+from app.models import (
+    Batch,
+    Product,
+    ProductUnit,
+    Sale,
+    SaleLine,
+    StockCount,
+    StockCountLine,
+    StockMove,
+    Supplier,
+    Writeoff,
+)
+from app.schemas import MAX_LINES, Id, In, Money, Note, iso, period
+from app.stock import levels, value_of
 
 router = APIRouter(prefix="/api", tags=["inventory"], dependencies=[UserDep])
 
@@ -29,7 +41,8 @@ MOVE_LABELS = {
 }
 
 
-def batch_out(b: Batch, suppliers: dict[int, str] | None = None) -> dict:
+def batch_out(b: Batch, suppliers: dict[int, str] | None = None, *, costs: bool = True) -> dict:
+    """costs=False — tannarx va qiymat ko'rsatilmaydi (kassir)."""
     days = (b.expiry - today()).days if b.expiry else None
     return {
         "id": b.id,
@@ -42,8 +55,8 @@ def batch_out(b: Batch, suppliers: dict[int, str] | None = None) -> dict:
         "expired": days is not None and days < 0,
         "qtyIn": b.qty_in,
         "qtyLeft": b.qty_left,
-        "unitCost": round(b.unit_cost, 2),
-        "value": round(b.qty_left * b.unit_cost),
+        "unitCost": round(b.unit_cost, 2) if costs else None,
+        "value": value_of(b.qty_left, b.unit_cost) if costs else None,
         "supplier": (suppliers or {}).get(b.supplier_id or 0),
         "receivedAt": iso(b.received_at),
     }
@@ -54,7 +67,7 @@ async def _suppliers(session) -> dict[int, str]:
 
 
 @router.get("/batches")
-async def batches(session: Session, product_id: int | None = Query(None, alias="productId"), all: bool = False):
+async def batches(session: Session, me: Me, product_id: int | None = Query(None, alias="productId"), all: bool = False):
     stmt = select(Batch)
     if product_id:
         stmt = stmt.where(Batch.product_id == product_id)
@@ -62,53 +75,74 @@ async def batches(session: Session, product_id: int | None = Query(None, alias="
         stmt = stmt.where(Batch.qty_left > 0)
     rows = await session.scalars(stmt.order_by(Batch.expiry.is_(None), Batch.expiry, Batch.id).limit(1000))
     sup = await _suppliers(session)
-    return [batch_out(b, sup) for b in rows]
+    return [batch_out(b, sup, costs=me.role in COSTS) for b in rows]
+
+
+async def _value(session, *where) -> int:
+    """Partiyalar qiymati — har partiya alohida yaxlitlanadi (buxgalteriyadagi 2900 bilan aynan bir xil)."""
+    rows = await session.execute(select(Batch.qty_left, Batch.unit_cost).where(Batch.qty_left > 0, *where))
+    return sum(value_of(q, c) for q, c in rows.all())
 
 
 @router.get("/stock/summary")
-async def stock_summary(session: Session):
+async def stock_summary(session: Session, me: Me):
     cfg = await store.get(session, "stock")
     warn = today() + timedelta(days=int(cfg["expiryWarnDays"]))
-    products = list(await session.scalars(select(Product).where(Product.is_active.is_(True))))
-    q = await quantities(session)
-    value = sum(r["value"] for r in q.values())
-    expired_value = round(
-        await session.scalar(
-            select(func.coalesce(func.sum(Batch.qty_left * Batch.unit_cost), 0)).where(
-                Batch.qty_left > 0, Batch.expiry < today()
+    lv = levels()
+    have = func.coalesce(lv.c.sellable, 0)
+    count, low, out = (
+        await session.execute(
+            select(
+                func.count(),
+                func.coalesce(
+                    func.sum(case((Product.min_stock > 0, case((have < Product.min_stock, 1), else_=0)), else_=0)), 0
+                ),
+                func.coalesce(func.sum(case((have == 0, 1), else_=0)), 0),
             )
+            .select_from(Product)
+            .outerjoin(lv, lv.c.product_id == Product.id)
+            .where(Product.is_active.is_(True))
         )
-        or 0
-    )
+    ).one()
+    costs = me.role in COSTS
+    value = await _value(session) if costs else None
+    expired_value = await _value(session, Batch.expiry < today()) if costs else None
     expiring = await session.scalar(
         select(func.count()).select_from(Batch).where(Batch.qty_left > 0, Batch.expiry >= today(), Batch.expiry <= warn)
     )
-    low = sum(1 for p in products if p.min_stock > 0 and q.get(p.id, {}).get("sellable", 0) < p.min_stock)
-    out = sum(1 for p in products if q.get(p.id, {}).get("sellable", 0) == 0)
     return {
-        "products": len(products),
+        "products": int(count),
         "value": value,
         "expiredValue": expired_value,
         "expiringBatches": expiring,
-        "lowStock": low,
-        "outOfStock": out,
+        "lowStock": int(low),
+        "outOfStock": int(out),
         "warnDays": int(cfg["expiryWarnDays"]),
     }
 
 
 @router.get("/stock/expiring")
-async def expiring(session: Session, days: int | None = None, expired: bool = False, format: str = "json"):
+async def expiring(
+    session: Session,
+    me: Me,
+    days: int | None = Query(None, ge=0, le=3650),
+    expired: bool = False,
+    format: str = "json",
+):
     cfg = await store.get(session, "stock")
     limit = today() + timedelta(days=days if days is not None else int(cfg["expiryWarnDays"]))
     stmt = select(Batch).where(Batch.qty_left > 0, Batch.expiry.is_not(None))
     stmt = stmt.where(Batch.expiry < today()) if expired else stmt.where(Batch.expiry <= limit)
-    rows = list(await session.scalars(stmt.order_by(Batch.expiry)))
+    rows = list(await session.scalars(stmt.order_by(Batch.expiry).limit(20_000)))
     sup = await _suppliers(session)
-    items = [batch_out(b, sup) for b in rows]
+    costs = me.role in COSTS
+    items = [batch_out(b, sup, costs=costs) for b in rows]
     if format == "xlsx":
+        cols = ["Tovar", "Partiya", "Muddati", "Qolgan kun", "Qoldiq", "Birlik"]
+        cols += ["Tannarx summasi"] if costs else []
         data = xlsx.workbook(
             "Muddat nazorati",
-            ["Tovar", "Partiya", "Muddati", "Qolgan kun", "Qoldiq", "Birlik", "Tannarx summasi", "Yetkazib beruvchi"],
+            [*cols, "Yetkazib beruvchi"],
             [
                 [
                     i["product"],
@@ -117,26 +151,28 @@ async def expiring(session: Session, days: int | None = None, expired: bool = Fa
                     i["daysLeft"],
                     i["qtyLeft"],
                     i["baseUnit"],
-                    i["value"],
+                    *([i["value"]] if costs else []),
                     i["supplier"] or "",
                 ]
                 for i in items
             ],
         )
         return xlsx.response(data, "muddat-nazorati.xlsx")
-    return {"items": items, "value": sum(i["value"] for i in items)}
+    return {"items": items, "value": sum(i["value"] for i in items) if costs else None}
 
 
 @router.get("/stock/moves")
 async def moves(
     session: Session,
+    me: Me,
     product_id: int | None = Query(None, alias="productId"),
-    kind: str | None = None,
+    kind: str | None = Query(None, max_length=30),
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(100, ge=1, le=500),
 ):
+    costs = me.role in COSTS
     start, end, _, _ = period(date_from, date_to, 90)
     stmt = select(StockMove, Product.name, Product.base_unit).join(Product, Product.id == StockMove.product_id)
     stmt = stmt.where(StockMove.created_at >= start, StockMove.created_at < end)
@@ -151,7 +187,7 @@ async def moves(
         "items": [
             {
                 "id": m.id, "createdAt": iso(m.created_at), "productId": m.product_id, "product": name, "baseUnit": unit,
-                "kind": m.kind, "label": MOVE_LABELS.get(m.kind, m.kind), "qty": m.qty, "cost": m.cost,
+                "kind": m.kind, "label": MOVE_LABELS.get(m.kind, m.kind), "qty": m.qty, "cost": m.cost if costs else None,
                 "batchId": m.batch_id, "refType": m.ref_type, "refId": m.ref_id,
             }
             for m, name, unit in rows
@@ -173,30 +209,46 @@ async def reorder(session: Session, days: int = Query(30, ge=7, le=180), format:
             )
         ).all()
     )
-    products = list(await session.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.name)))
-    q = await quantities(session)
+    # Ustunlar bo'yicha so'rov — tovar obyektlari (birlik, shtrix-kod bilan) yuklanmaydi
+    lv = levels()
+    products = (
+        await session.execute(
+            select(Product.id, Product.name, Product.base_unit, Product.min_stock, func.coalesce(lv.c.sellable, 0))
+            .outerjoin(lv, lv.c.product_id == Product.id)
+            .where(Product.is_active.is_(True))
+            .order_by(Product.name)
+        )
+    ).all()
+    packs: dict[int, tuple[str, int]] = {}
+    for pid, name, factor in (
+        await session.execute(select(ProductUnit.product_id, ProductUnit.name, ProductUnit.factor))
+    ).all():
+        if pid not in packs or factor > packs[pid][1]:
+            packs[pid] = (name, factor)
+    last = (
+        select(Batch.product_id, func.max(Batch.id).label("bid"))
+        .where(Batch.supplier_id.is_not(None))
+        .group_by(Batch.product_id)
+        .subquery()
+    )
     last_supplier = dict(
-        (
-            await session.execute(
-                select(Batch.product_id, Batch.supplier_id).where(Batch.supplier_id.is_not(None)).order_by(Batch.id)
-            )
-        ).all()
+        (await session.execute(select(Batch.product_id, Batch.supplier_id).join(last, Batch.id == last.c.bid))).all()
     )
     sup = await _suppliers(session)
     items = []
-    for p in products:
-        have = q.get(p.id, {}).get("sellable", 0)
-        per_day = (sold.get(p.id) or 0) / days
-        need = max(p.min_stock, round(per_day * days)) - have
-        if need <= 0 and not (p.min_stock and have < p.min_stock):
+    for pid, name, base_unit, min_stock, have in products:
+        have = int(have)
+        per_day = (sold.get(pid) or 0) / days
+        need = max(min_stock, round(per_day * days)) - have
+        if need <= 0 and not (min_stock and have < min_stock):
             continue
-        pack = max(p.units, key=lambda u: u.factor) if p.units else None
+        pack_name, pack_factor = packs.get(pid, (base_unit, 1))
         items.append(
             {
-                "productId": p.id, "product": p.name, "baseUnit": p.base_unit, "have": have, "minStock": p.min_stock,
+                "productId": pid, "product": name, "baseUnit": base_unit, "have": have, "minStock": min_stock,
                 "soldPerDay": round(per_day, 2), "daysLeft": round(have / per_day, 1) if per_day else None,
-                "need": max(need, 0), "packName": pack.name if pack else p.base_unit, "packFactor": pack.factor if pack else 1,
-                "needPacks": -(-max(need, 0) // (pack.factor if pack else 1)), "supplier": sup.get(last_supplier.get(p.id) or 0),
+                "need": max(need, 0), "packName": pack_name, "packFactor": pack_factor,
+                "needPacks": -(-max(need, 0) // pack_factor), "supplier": sup.get(last_supplier.get(pid) or 0),
             }
         )  # fmt: skip
     if format == "xlsx":
@@ -234,16 +286,16 @@ async def reorder(session: Session, days: int = Query(30, ge=7, le=180), format:
 
 
 class WriteoffLineIn(In):
-    batch_id: int
-    qty: int = Field(gt=0)
+    batch_id: Id
+    qty: int = Field(gt=0, le=1_000_000_000)
 
 
 class WriteoffIn(In):
-    reason: str
-    supplier_id: int | None = None
-    amount: int | None = Field(default=None, ge=0)
-    note: str = ""
-    lines: list[WriteoffLineIn]
+    reason: Literal[tuple(ops.WRITEOFF_REASONS)]  # type: ignore[valid-type]
+    supplier_id: Id | None = None
+    amount: Money | None = None
+    note: Note = ""
+    lines: list[WriteoffLineIn] = Field(min_length=1, max_length=MAX_LINES)
 
 
 def writeoff_out(w: Writeoff) -> dict:
@@ -281,7 +333,7 @@ async def writeoffs(
     stmt = select(Writeoff).where(Writeoff.created_at >= start, Writeoff.created_at < end)
     if reason:
         stmt = stmt.where(Writeoff.reason == reason)
-    return [writeoff_out(w) for w in await session.scalars(stmt.order_by(Writeoff.id.desc()))]
+    return [writeoff_out(w) for w in await session.scalars(stmt.order_by(Writeoff.id.desc()).limit(1000))]
 
 
 @router.post("/writeoffs", status_code=201)
@@ -305,12 +357,17 @@ async def writeoff_create(data: WriteoffIn, session: Session, me: Me, request: R
 
 
 class CountIn(In):
-    category_id: int | None = None
-    note: str = ""
+    category_id: Id | None = None
+    note: Note = ""
+
+
+class CountLineIn(In):
+    id: Id
+    counted: int | None = Field(default=None, ge=0, le=1_000_000_000)
 
 
 class CountLinesIn(In):
-    lines: list[dict]  # [{id, counted}]
+    lines: list[CountLineIn] = Field(max_length=100_000)
 
 
 def count_out(c: StockCount, full: bool = True) -> dict:
@@ -344,7 +401,7 @@ async def counts(session: Session):
 
 
 @router.post("/counts", status_code=201)
-async def count_create(data: CountIn, session: Session, me: Me):
+async def count_create(data: CountIn, session: Session, me: Me, request: Request):
     if await session.scalar(select(StockCount.id).where(StockCount.status == "open")):
         raise HTTPException(409, "Ochiq inventarizatsiya bor — avval uni yoping")
     stmt = select(Batch).join(Product).where(Batch.qty_left > 0, Product.is_active.is_(True))
@@ -362,6 +419,8 @@ async def count_create(data: CountIn, session: Session, me: Me):
     for b in batches:
         c.lines.append(StockCountLine(batch_id=b.id, product_id=b.product_id, expected=b.qty_left))
     session.add(c)
+    await session.flush()
+    record(session, request, "count.create", c.number, {"scope": scope, "lines": len(c.lines)})
     await session.commit()
     return count_out(await session.get(StockCount, c.id, populate_existing=True))
 
@@ -380,12 +439,20 @@ async def count_save(cid: int, data: CountLinesIn, session: Session):
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
     by_id = {line.id: line for line in c.lines}
-    for item in data.lines:
-        line = by_id.get(int(item.get("id", 0)))
-        if line is None:
-            continue
-        v = item.get("counted")
-        line.counted = None if v is None or v == "" else max(0, int(v))
+    changed = [(by_id[i.id], i.counted) for i in data.lines if i.id in by_id and by_id[i.id].counted != i.counted]
+    left = dict(
+        (
+            await session.execute(
+                select(Batch.id, Batch.qty_left).where(Batch.id.in_({line.batch_id for line, _ in changed}))
+            )
+        ).all()
+    )
+    for line, counted in changed:
+        line.counted = counted
+        # Sanash paytidagi tizim qoldig'i: inventarizatsiya boshlangandan keyin sotilgan/kelgan tovar
+        # kamomad yoki ortiqcha bo'lib chiqmasin (yopishda faqat shu farq qo'llanadi)
+        if counted is not None and line.batch_id in left:
+            line.expected = left[line.batch_id]
     await session.commit()
     return count_out(c)
 
@@ -402,10 +469,11 @@ async def count_close(cid: int, session: Session, me: Me, request: Request):
 
 
 @router.post("/counts/{cid}/cancel")
-async def count_cancel(cid: int, session: Session):
+async def count_cancel(cid: int, session: Session, request: Request):
     c = await session.get(StockCount, cid)
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
     c.status = "cancelled"
+    record(session, request, "count.cancel", c.number)
     await session.commit()
     return count_out(c, full=False)

@@ -1,19 +1,25 @@
 """Kassa: tovar qidirish/skanerlash, sotuv, kechiktirilgan cheklar, qaytarish, bekor qilish, fiskal belgi."""
 
+import asyncio
 from datetime import date, timedelta
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import raiseload
 
 from app import fiscal, ops, store, xlsx
 from app.audit import record
-from app.db import now
-from app.deps import Me, Session, UserDep, approver
-from app.models import Barcode, Batch, HeldCart, Product, Sale, SaleReturn, User
+from app.db import now, search, search_words, starts_with
+from app.deps import COSTS, FINANCE, MANAGE, Me, Session, UserDep, approver
+from app.models import Barcode, Batch, HeldCart, Product, Sale, SaleLine, SaleReturn, User
 from app.routers.catalog import product_out
-from app.schemas import In, iso, period
+from app.schemas import MAX_LINES, Id, In, Money, Price, Qty, iso, period
 from app.stock import quantities, sellable
+
+MAX_HELD = 200  # kechiktirilgan cheklar soni chegarasi
+_fiscal_lock = asyncio.Lock()  # bitta hujjat fiskal serverga bir vaqtda ikki marta yuborilmasin
 
 router = APIRouter(prefix="/api/pos", tags=["pos"], dependencies=[UserDep])
 sales_router = APIRouter(prefix="/api/sales", tags=["sales"], dependencies=[UserDep])
@@ -24,26 +30,25 @@ sales_router = APIRouter(prefix="/api/sales", tags=["sales"], dependencies=[User
 
 async def _with_stock(session, products: list[Product]) -> list[dict]:
     q = await quantities(session, [p.id for p in products])
-    return [product_out(p, q.get(p.id)) for p in products]
+    # Kassada tannarx kerak emas — sotuv narxi va qoldiq yetarli
+    return [product_out(p, q.get(p.id), costs=False) for p in products]
 
 
 @router.get("/search")
-async def search(session: Session, q: str = Query(min_length=1), limit: int = Query(20, le=50)):
+async def search_products(
+    session: Session, q: str = Query(min_length=1, max_length=200), limit: int = Query(20, ge=1, le=50)
+):
     term = q.strip()
-    like = f"%{term}%"
+    if not term:
+        return []
     rows = list(
         await session.scalars(
             select(Product)
             .where(
                 Product.is_active.is_(True),
-                or_(
-                    Product.name.ilike(like),
-                    Product.code.ilike(term),
-                    Product.active_substance.ilike(like),
-                    Product.manufacturer.ilike(like),
-                ),
+                or_(search_words(Product.search_text, term), Product.code == term),
             )
-            .order_by(Product.name.ilike(f"{term}%").desc(), Product.name)
+            .order_by(starts_with(Product.search_text, term).desc(), Product.search_text)
             .limit(limit)
         )
     )
@@ -54,6 +59,11 @@ async def search(session: Session, q: str = Query(min_length=1), limit: int = Qu
 async def scan_q(session: Session, code: str = Query(min_length=1, max_length=300)):
     """Kod query'da: markirovka (DataMatrix) kodida "/" bo'lishi mumkin — yo'l (path) uni buzadi."""
     return await scan(code, session)
+
+
+def _gtin_variants(gtin: str) -> list[str]:
+    """GTIN-14 → bazada saqlanishi mumkin bo'lgan ko'rinishlar: 14, 13 (EAN-13) va boshidagi nollarsiz."""
+    return list(dict.fromkeys(x for x in (gtin, gtin[1:] if gtin.startswith("0") else "", gtin.lstrip("0")) if x))
 
 
 @router.get("/scan/{code}")
@@ -71,7 +81,7 @@ async def scan(code: str, session: Session):
         # DataMatrix (markirovka) ichidan GTIN ni ajratish: 01 + 14 raqam
         if code.startswith("01") and len(code) > 16:
             gtin = code[2:16]
-            bc = await session.scalar(select(Barcode).where(Barcode.code.in_([gtin, gtin.lstrip("0")])))
+            bc = await session.scalar(select(Barcode).where(Barcode.code.in_(_gtin_variants(gtin))).limit(1))
             product = await session.get(Product, bc.product_id) if bc else None
             if product:
                 out = (await _with_stock(session, [product]))[0]
@@ -98,11 +108,13 @@ async def analogs(pid: int, session: Session):
         return []
     rows = list(
         await session.scalars(
-            select(Product).where(
+            select(Product)
+            .where(
                 Product.id != pid,
                 Product.is_active.is_(True),
                 func.lower(Product.active_substance) == p.active_substance.strip().lower(),
             )
+            .limit(100)
         )
     )
     return [r for r in await _with_stock(session, rows) if r["stock"]["sellable"] > 0]
@@ -112,34 +124,37 @@ async def analogs(pid: int, session: Session):
 
 
 class CartLineIn(In):
-    product_id: int
-    unit_id: int
-    qty: int = Field(gt=0, le=1_000_000)
-    price: int | None = Field(default=None, ge=0)
-    discount: int = Field(default=0, ge=0)
-    marking_codes: list[str] = Field(default_factory=list)
+    product_id: Id
+    unit_id: Id
+    qty: Qty
+    price: Price | None = None
+    discount: Money = 0
+    marking_codes: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=10_000)
 
 
 class PaymentsIn(In):
-    cash: int = Field(default=0, ge=0)
-    card: int = Field(default=0, ge=0)
-    transfer: int = Field(default=0, ge=0)
-    credit: int = Field(default=0, ge=0)
+    cash: Money = 0
+    card: Money = 0
+    transfer: Money = 0
+    credit: Money = 0
 
 
 class SaleIn(In):
-    lines: list[CartLineIn]
+    lines: list[CartLineIn] = Field(max_length=MAX_LINES)
     payments: PaymentsIn
-    customer_id: int | None = None
-    discount: int = Field(default=0, ge=0)
-    discount_pct: float = Field(default=0, ge=0, le=100)
+    customer_id: Id | None = None
+    discount: Money = 0
+    # Berilmasa (null) — mijozning doimiy chegirmasi qo'llanadi; 0 — chegirmasiz
+    discount_pct: float | None = Field(default=None, ge=0, le=100)
     note: str = Field(default="", max_length=500)
-    approve_pin: str | None = None
-    held_id: int | None = None
+    approve_pin: str | None = Field(default=None, max_length=12)
+    held_id: Id | None = None
     client_ref: str | None = Field(default=None, max_length=40)
 
 
-def sale_out(s: Sale, users: dict[int, str] | None = None) -> dict:
+def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner", with_lines: bool = True) -> dict:
+    """role — kim ko'ryapti: tannarx faqat moliya/ombor xodimlariga, foyda — faqat moliyaga."""
+    costs, profit = role in COSTS, role in FINANCE
     return {
         "id": s.id,
         "number": s.number,
@@ -155,8 +170,8 @@ def sale_out(s: Sale, users: dict[int, str] | None = None) -> dict:
         "discount": s.discount,
         "total": s.total,
         "vatTotal": s.vat_total,
-        "costTotal": s.cost_total,
-        "profit": s.total - s.cost_total,
+        "costTotal": s.cost_total if costs else None,
+        "profit": s.total - s.cost_total if profit else None,
         "paidCash": s.paid_cash,
         "receivedCash": s.received_cash,
         "change": s.change,
@@ -186,12 +201,12 @@ def sale_out(s: Sale, users: dict[int, str] | None = None) -> dict:
                 "total": line.total,
                 "vatRate": line.vat_rate,
                 "vat": line.vat,
-                "cost": line.cost,
+                "cost": line.cost if costs else None,
                 "ikpuCode": line.ikpu_code,
                 "markingCodes": line.marking_codes or [],
                 "returnedQty": line.returned_qty,
             }
-            for line in s.lines
+            for line in (s.lines if with_lines else ())
         ],
     }
 
@@ -207,17 +222,27 @@ async def _load(session, sid: int) -> Sale:
     return s
 
 
+async def _cashier_days(session) -> int:
+    return int((await store.get(session, "pos"))["returnDays"] or 14)
+
+
+async def _visible(session, me: User, created_at) -> None:
+    """Kassir faqat yaqin kunlardagi cheklarni ko'radi (qaytarish uchun) — eski savdo tarixi yopiq."""
+    if me.role == "cashier" and created_at < now() - timedelta(days=await _cashier_days(session)):
+        raise HTTPException(404, "Chek topilmadi")
+
+
 @router.post("/sales", status_code=201)
 async def sell(data: SaleIn, session: Session, me: Me, request: Request):
     if data.client_ref:
         # Takroriy so'rov (tarmoq uzilib, kassir qayta bosdi) — yangi chek emas, avvalgisi qaytadi
-        done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref))
+        done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref, Sale.user_id == me.id))
         if done:
-            return sale_out(done, await _user_names(session))
+            return sale_out(done, await _user_names(session), role=me.role)
     approved = (
         await approver(session, me, data.approve_pin, "Ruxsat")
         if data.approve_pin
-        else (me if me.role in ("owner", "manager") else None)
+        else (me if me.role in MANAGE else None)
     )
     sale = await ops.create_sale(
         session,
@@ -245,19 +270,23 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         held = await session.get(HeldCart, data.held_id)
         if held:
             await session.delete(held)
-    record(
-        session,
-        request,
-        "sale.create",
-        sale.number,
-        {"total": sale.total, "credit": sale.paid_credit} if sale.paid_credit else {"total": sale.total},
-    )
+    info = {"total": sale.total}
+    if sale.paid_credit:
+        info["credit"] = sale.paid_credit
+    if sale.discount:
+        info["discount"] = sale.discount
+    if approved and approved.id != me.id:
+        info["approvedBy"] = approved.username
+    record(session, request, "sale.create", sale.number, info)
+    if sale.price_overrides:
+        # Narx qo'lda o'zgartirilgan — jurnalda alohida ko'rinsin (kim, qaysi tovar, qanchadan qanchaga)
+        record(session, request, "sale.price_override", sale.number, {"changes": sale.price_overrides})
     await session.commit()
 
     # API rejimida sotuv avtomatik fiskal serverga yuboriladi. Xato bo'lsa sotuv baribir saqlangan —
     # chek "xato" holatida qoladi va keyin «Qayta yuborish» bilan yuboriladi.
     await _send_sale(session, sale)
-    return sale_out(await _load(session, sale.id), await _user_names(session))
+    return sale_out(await _load(session, sale.id), await _user_names(session), role=me.role)
 
 
 # ---------------------------------------------------------------- Fiskal chek (ERA / onlayn-NKM)
@@ -276,10 +305,18 @@ async def _send_sale(session, sale: Sale) -> None:
         return
     pharmacy = await store.get(session, "pharmacy")
     await session.commit()  # tashqi so'rov paytida baza qulfi ushlab turilmasin
-    result = await dev.register_sale(sale, pharmacy)
-    if result:
-        _apply(sale, result)
+    async with _fiscal_lock:
+        # Navbat kutilayotganda boshqa so'rov yuborib bo'lgan bo'lishi mumkin — ikki marta fiskal chek urilmasin
+        sale = await _load(session, sale.id)
         await session.commit()
+        if sale.fiscal_status == "done" or sale.status == "void":
+            return
+        result = await dev.register_sale(sale, pharmacy)
+        if result:
+            sale = await _load(session, sale.id)
+            if sale.fiscal_status != "done":
+                _apply(sale, result)
+            await session.commit()
 
 
 async def _send_return(session, ret: SaleReturn) -> None:
@@ -287,12 +324,19 @@ async def _send_return(session, ret: SaleReturn) -> None:
     if dev.mode != "api" or ret.fiscal_status not in ("pending", "error"):
         return
     pharmacy = await store.get(session, "pharmacy")
-    sale = ret.sale
     await session.commit()
-    result = await dev.register_return(ret, sale, pharmacy)
-    if result:
-        _apply(ret, result)
+    async with _fiscal_lock:
+        ret = await _load_return(session, ret.id)
+        sale = ret.sale
         await session.commit()
+        if ret.fiscal_status not in ("pending", "error"):
+            return
+        result = await dev.register_return(ret, sale, pharmacy)
+        if result:
+            ret = await _load_return(session, ret.id)
+            if ret.fiscal_status != "done":
+                _apply(ret, result)
+            await session.commit()
 
 
 class FiscalIn(In):
@@ -331,42 +375,56 @@ async def _fiscal_fields(session, data: FiscalIn, model, own_id: int, created_at
             )
     if not number:
         raise HTTPException(422, "Fiskal chek raqamini kiriting yoki QR-kodni skanerlang")
-    # Bitta fiskal chek ikki marta biriktirilmasin (QR yoki imzo bo'yicha)
-    dup_cond = []
-    if qr:
-        dup_cond.append(model.fiscal_qr == qr)
-    if sign:
-        dup_cond.append(model.fiscal_sign == sign)
-    if dup_cond:
-        dup = await session.scalar(select(model).where(or_(*dup_cond), model.id != own_id).limit(1))
+    # Bitta fiskal chek ikki marta biriktirilmasin (QR yoki imzo bo'yicha) — sotuvlar ham, qaytarishlar ham
+    for other in (Sale, SaleReturn):
+        cond = [
+            c
+            for c in ((other.fiscal_qr == qr) if qr else None, (other.fiscal_sign == sign) if sign else None)
+            if c is not None
+        ]
+        if not cond:
+            continue
+        stmt = select(other.number).where(or_(*cond))
+        if other is model:
+            stmt = stmt.where(other.id != own_id)
+        dup = await session.scalar(stmt.limit(1))
         if dup:
-            raise HTTPException(409, f"Bu fiskal chek allaqachon {dup.number} raqamli hujjatga biriktirilgan")
+            raise HTTPException(409, f"Bu fiskal chek allaqachon {dup} raqamli hujjatga biriktirilgan")
     return number, sign, qr
 
 
+def _reattach_guard(obj: Sale | SaleReturn, me: User) -> None:
+    """Biriktirilgan fiskal chekni almashtirish — faqat ega/menejer (kassir xato bilan ustidan yozib yubormasin)."""
+    if obj.fiscal_status == "done" and me.role not in MANAGE:
+        raise HTTPException(403, "Fiskal chek allaqachon biriktirilgan. Almashtirish — faqat ega yoki menejer")
+
+
 @router.post("/sales/{sid}/fiscal")
-async def mark_fiscal(sid: int, data: FiscalIn, session: Session, request: Request):
+async def mark_fiscal(sid: int, data: FiscalIn, session: Session, me: Me, request: Request):
     """Qo'lda rejim: ERA terminalida urilgan fiskal chekni sotuvga biriktirish (QR skaner yoki raqam)."""
     s = await _load(session, sid)
+    await _visible(session, me, s.created_at)
     if s.status == "void":
         raise HTTPException(409, "Bekor qilingan chekka fiskal chek biriktirilmaydi")
+    _reattach_guard(s, me)
     number, sign, qr = await _fiscal_fields(session, data, Sale, s.id, s.created_at)
     s.fiscal_status, s.fiscal_number, s.fiscal_sign, s.fiscal_qr, s.fiscal_error = "done", number, sign, qr, ""
     record(session, request, "sale.fiscal", s.number, {"fiscal": number, "sign": sign})
     await session.commit()
-    return sale_out(await _load(session, sid), await _user_names(session))
+    return sale_out(await _load(session, sid), await _user_names(session), role=me.role)
 
 
 @router.post("/sales/{sid}/fiscal/send")
-async def send_fiscal(sid: int, session: Session):
+async def send_fiscal(sid: int, session: Session, me: Me):
     """API rejimida: yuborilmagan/xato bo'lgan chekni fiskal serverga qayta yuborish."""
     s = await _load(session, sid)
+    await _visible(session, me, s.created_at)
     if (await store.get(session, "fiscal"))["mode"] != "api":
         raise HTTPException(409, "Fiskal integratsiya (API) yoqilmagan")
     if s.status == "void":
         raise HTTPException(409, "Bekor qilingan chek yuborilmaydi")
     await _send_sale(session, s)
-    return sale_out(await _load(session, sid), await _user_names(session))
+    return sale_out(await _load(session, sid), await _user_names(session), role=me.role)
 
 
 async def _load_return(session, rid: int) -> SaleReturn:
@@ -377,9 +435,11 @@ async def _load_return(session, rid: int) -> SaleReturn:
 
 
 @router.post("/returns/{rid}/fiscal")
-async def mark_return_fiscal(rid: int, data: FiscalIn, session: Session, request: Request):
+async def mark_return_fiscal(rid: int, data: FiscalIn, session: Session, me: Me, request: Request):
     """ERA'da "Xaridni qaytarish" bilan urilgan chekni qaytarishga biriktirish."""
     r = await _load_return(session, rid)
+    await _visible(session, me, r.created_at)
+    _reattach_guard(r, me)
     number, sign, qr = await _fiscal_fields(session, data, SaleReturn, r.id, r.created_at)
     r.fiscal_status, r.fiscal_number, r.fiscal_sign, r.fiscal_qr, r.fiscal_error = "done", number, sign, qr, ""
     record(session, request, "return.fiscal", r.number, {"fiscal": number, "sign": sign})
@@ -418,7 +478,7 @@ class HeldIn(In):
 
 @router.get("/held")
 async def held_list(session: Session):
-    rows = await session.scalars(select(HeldCart).order_by(HeldCart.id.desc()))
+    rows = await session.scalars(select(HeldCart).order_by(HeldCart.id.desc()).limit(MAX_HELD))
     return [{"id": h.id, "label": h.label, "payload": h.payload, "createdAt": iso(h.created_at)} for h in rows]
 
 
@@ -426,6 +486,8 @@ async def held_list(session: Session):
 async def held_create(data: HeldIn, session: Session, me: Me):
     if len(str(data.payload)) > 100_000:
         raise HTTPException(413, "Juda katta")
+    if (await session.scalar(select(func.count()).select_from(HeldCart))) >= MAX_HELD:
+        raise HTTPException(409, f"Kechiktirilgan cheklar juda ko'p ({MAX_HELD}) — eskilarini o'chiring")
     h = HeldCart(label=data.label, payload=data.payload, user_id=me.id)
     session.add(h)
     await session.commit()
@@ -444,21 +506,23 @@ async def held_delete(hid: int, session: Session):
 
 
 class ReturnLineIn(In):
-    line_id: int
-    qty: int = Field(gt=0)
+    line_id: Id
+    qty: Qty
 
 
 class ReturnIn(In):
-    lines: list[ReturnLineIn] | None = None
-    method: str = "cash"
+    lines: list[ReturnLineIn] | None = Field(default=None, max_length=MAX_LINES)
+    method: Literal["cash", "card", "transfer", "credit"] = "cash"
     reason: str = Field(default="", max_length=300)
-    approve_pin: str | None = None
+    approve_pin: str | None = Field(default=None, max_length=12)
 
 
 @router.post("/sales/{sid}/return")
 async def sale_return(sid: int, data: ReturnIn, session: Session, me: Me, request: Request):
-    sale = await _load(session, sid)
+    # PIN avval (u baza qulfini bo'shatadi), chek esa undan keyin — eng yangi holatda yuklanadi
     ok = await approver(session, me, data.approve_pin, "Qaytarish")
+    sale = await _load(session, sid)
+    await _visible(session, me, sale.created_at)
     days = int((await store.get(session, "pos"))["returnDays"] or 0)
     if days and sale.created_at < now() - timedelta(days=days) and me.role != "owner":
         raise HTTPException(403, f"Qaytarish muddati ({days} kun) o'tgan — faqat ega qaytara oladi")
@@ -480,14 +544,17 @@ async def sale_return(sid: int, data: ReturnIn, session: Session, me: Me, reques
     )
     await session.commit()
     await _send_return(session, ret)
-    return {"return": return_out(ret), "sale": sale_out(await _load(session, sid), await _user_names(session))}
+    return {
+        "return": return_out(await _load_return(session, ret.id)),
+        "sale": sale_out(await _load(session, sid), await _user_names(session), role=me.role),
+    }
 
 
 @router.post("/sales/{sid}/void")
 async def sale_void(sid: int, data: ReturnIn, session: Session, me: Me, request: Request):
     """Chekni to'liq bekor qilish: faqat shu smena ichida va qaytarilmagan chek uchun."""
-    sale = await _load(session, sid)
     ok = await approver(session, me, data.approve_pin, "Chekni bekor qilish")
+    sale = await _load(session, sid)
     shift = await ops.open_shift(session)
     if not shift or sale.shift_id != shift.id:
         raise HTTPException(
@@ -495,13 +562,9 @@ async def sale_void(sid: int, data: ReturnIn, session: Session, me: Me, request:
         )
     if sale.returned_total:
         raise HTTPException(409, "Chekda qaytarish bor — bekor qilib bo'lmaydi")
-    method = (
-        "credit" if sale.paid_credit and not (sale.paid_cash or sale.paid_card or sale.paid_transfer) else data.method
-    )
-    if sale.paid_card and not sale.paid_cash and not sale.paid_transfer and not sale.paid_credit:
-        method = "card"
+    # Bekor qilishda pul aynan qanday to'langan bo'lsa, shunday qaytadi (ops.refund_split)
     ret = await ops.create_return(
-        session, sale, me, None, method, data.reason or "Bekor qilindi", approved_by=ok, void=True
+        session, sale, me, None, "cash", data.reason or "Bekor qilindi", approved_by=ok, void=True
     )
     record(
         session,
@@ -512,7 +575,7 @@ async def sale_void(sid: int, data: ReturnIn, session: Session, me: Me, request:
     )
     await session.commit()
     await _send_return(session, ret)
-    return sale_out(await _load(session, sid), await _user_names(session))
+    return sale_out(await _load(session, sid), await _user_names(session), role=me.role)
 
 
 def return_out(r: SaleReturn) -> dict:
@@ -524,6 +587,10 @@ def return_out(r: SaleReturn) -> dict:
         "createdAt": iso(r.created_at),
         "total": r.total,
         "method": r.method,
+        "paidCash": r.paid_cash,
+        "paidCard": r.paid_card,
+        "paidTransfer": r.paid_transfer,
+        "paidCredit": r.paid_credit,
         "isVoid": r.is_void,
         "reason": r.reason,
         "fiscal": {
@@ -555,14 +622,14 @@ async def sales(
     me: Me,
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
-    q: str | None = None,
-    status: str | None = None,
+    q: str | None = Query(None, max_length=80),
+    status: str | None = Query(None, max_length=20),
     shift_id: int | None = Query(None, alias="shiftId"),
     customer_id: int | None = Query(None, alias="customerId"),
     payment: str | None = None,  # cash|card|transfer|credit
     fiscal_filter: str | None = Query(None, alias="fiscal"),  # pending — fiskal chek urilmagan/xato
     lines: bool = False,  # qatorlar bilan (smenadagi barcha cheklarni chop etish uchun)
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=500),
     format: str = "json",
 ):
@@ -577,11 +644,11 @@ async def sales(
     if shift_id:
         stmt = stmt.where(Sale.shift_id == shift_id)
     if me.role == "cashier":  # kassir faqat yaqin kunlardagi cheklarni ko'radi (qaytarish uchun)
-        stmt = stmt.where(
-            Sale.created_at >= now() - timedelta(days=int((await store.get(session, "pos"))["returnDays"] or 14))
-        )
-    if q:
-        stmt = stmt.where(or_(Sale.number.ilike(f"%{q}%"), Sale.fiscal_number.ilike(f"%{q}%")))
+        stmt = stmt.where(Sale.created_at >= now() - timedelta(days=await _cashier_days(session)))
+        if format == "xlsx":
+            raise HTTPException(403, "Cheklarni Excelga yuklash kassirga ochiq emas")
+    if q and q.strip():
+        stmt = stmt.where(or_(search(Sale.number, q), search(Sale.fiscal_number, q)))
     if status:
         stmt = stmt.where(Sale.status == status)
     if customer_id:
@@ -656,31 +723,54 @@ async def sales(
             ],
         )
         return xlsx.response(data, f"cheklar-{d1}-{d2}.xlsx")
-    rows = await session.scalars(stmt.order_by(Sale.id.desc()).offset((page - 1) * size).limit(size))
+    stmt = stmt.order_by(Sale.id.desc()).offset((page - 1) * size).limit(size)
+    if not lines:
+        stmt = stmt.options(raiseload(Sale.lines))  # ro'yxatda qatorlar kerak emas — ularni yuklamaymiz
+    rows = list(await session.scalars(stmt))
+    counts: dict[int, int] = {}
+    if not lines and rows:
+        counts = dict(
+            (
+                await session.execute(
+                    select(SaleLine.sale_id, func.count())
+                    .where(SaleLine.sale_id.in_([s.id for s in rows]))
+                    .group_by(SaleLine.sale_id)
+                )
+            ).all()
+        )
     items = []
     for s in rows:
-        o = sale_out(s, users)
-        o["linesCount"] = len(o["lines"] if lines else o.pop("lines"))
+        o = sale_out(s, users, role=me.role, with_lines=lines)
+        if lines:
+            o["linesCount"] = len(o["lines"])
+        else:
+            o.pop("lines")
+            o["linesCount"] = counts.get(s.id, 0)
         items.append(o)
     return {"total": agg[0], "sum": agg[1], "returned": agg[2], "items": items}
 
 
 @sales_router.get("/by-number/{number}")
-async def sale_by_number(number: str, session: Session):
+async def sale_by_number(number: str, session: Session, me: Me):
+    number = number.strip()[:40]
     s = await session.scalar(select(Sale).where(or_(Sale.number == number, Sale.number == number.zfill(7))))
     if not s:
         raise HTTPException(404, "Chek topilmadi")
-    return sale_out(s, await _user_names(session))
+    await _visible(session, me, s.created_at)
+    return sale_out(s, await _user_names(session), role=me.role)
 
 
 @sales_router.get("/returns")
 async def returns(
     session: Session,
+    me: Me,
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
     fiscal_filter: str | None = Query(None, alias="fiscal"),
 ):
     stmt = select(SaleReturn)
+    if me.role == "cashier":
+        stmt = stmt.where(SaleReturn.created_at >= now() - timedelta(days=await _cashier_days(session)))
     if fiscal_filter == "pending":
         stmt = stmt.where(SaleReturn.fiscal_status.in_(("pending", "error")))
     if date_from or date_to or fiscal_filter != "pending":
@@ -691,9 +781,10 @@ async def returns(
 
 
 @sales_router.get("/{sid}")
-async def sale_get(sid: int, session: Session):
+async def sale_get(sid: int, session: Session, me: Me):
     s = await _load(session, sid)
-    out = sale_out(s, await _user_names(session))
+    await _visible(session, me, s.created_at)
+    out = sale_out(s, await _user_names(session), role=me.role)
     out["returns"] = [
         return_out(r)
         for r in await session.scalars(select(SaleReturn).where(SaleReturn.sale_id == sid).order_by(SaleReturn.id))

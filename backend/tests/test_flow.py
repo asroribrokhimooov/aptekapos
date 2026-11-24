@@ -59,7 +59,12 @@ async def test_full_day(client, owner):
     sale = sale.json()
     assert sale["total"] == 2 * 42000 + 10 * 900 == 93_000
     assert sale["change"] == 7_000
-    assert sale["costTotal"] == 110 * 640
+    # Kassir tannarx va foydani ko'rmaydi; ega — ko'radi
+    assert sale["costTotal"] is None and sale["profit"] is None
+    assert all(line["cost"] is None for line in sale["lines"])
+    full = (await client.get(f"/api/sales/{sale['id']}", headers=owner)).json()
+    assert full["costTotal"] == 110 * 640
+    assert full["profit"] == 93_000 - 110 * 640
 
     # Kassir narxni o'zgartira olmaydi, katta chegirma bera olmaydi
     res = await client.post(
@@ -82,13 +87,13 @@ async def test_full_day(client, owner):
     )
     assert res.status_code == 403
     # Egasining PIN kodi bilan — mumkin
-    await client.post("/api/auth/me/pin", json={"password": "apteka-admin", "pin": "9999"}, headers=owner)
+    await client.post("/api/auth/me/pin", json={"password": "apteka-admin", "pin": "7391"}, headers=owner)
     res = await client.post(
         "/api/pos/sales",
         json={
             "lines": [{"productId": p["id"], "unitId": flakon["id"], "qty": 1}],
             "discountPct": 10,
-            "approvePin": "9999",
+            "approvePin": "7391",
             "payments": {"card": 37800},
         },
         headers=cashier,
@@ -152,7 +157,7 @@ async def test_full_day(client, owner):
         json={
             "lines": [{"lineId": sale["lines"][0]["id"], "qty": 1}],
             "method": "cash",
-            "approvePin": "9999",
+            "approvePin": "7391",
             "reason": "Mijoz fikrini o'zgartirdi",
         },
         headers=cashier,
@@ -334,6 +339,7 @@ async def test_payroll_and_vat_regime(client, owner):
             headers=owner,
         )
     ).json()
+    assert "id" in emp, emp
     run = (await client.post("/api/payroll/runs", json={"period": sale["createdAt"][:7]}, headers=owner)).json()
     assert run["lines"][0]["pit"] == 360_000 and run["lines"][0]["net"] == 2_640_000
     assert (await client.post(f"/api/payroll/runs/{run['id']}/post", headers=owner)).status_code == 200

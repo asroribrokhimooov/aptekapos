@@ -61,11 +61,18 @@ export function monthStart() {
 
 export const currentPeriod = () => isoDate().slice(0, 7);
 
-/** "12 500" kabi kiritilgan matndan son */
+/** Bitta summaning eng katta qiymati (server ham shundan kattasini qabul qilmaydi) */
+export const MAX_MONEY = 1_000_000_000_000;
+
+/** "12 500" kabi kiritilgan matndan son: faqat raqamlar, manfiy emas, chegaradan oshmaydi */
 export function parseMoney(value: string): number {
-  const n = Number(value.replace(/[^\d-]/g, ""));
-  return Number.isFinite(n) ? n : 0;
+  const digits = value.replace(/\D/g, "").slice(0, 13);
+  const n = digits ? Number(digits) : 0;
+  return Number.isFinite(n) ? Math.min(n, MAX_MONEY) : 0;
 }
+
+/** Tannarx/foyda kabi rolga qarab yashiriladigan raqam: server bermagan bo'lsa (null) — "—" */
+export const hidden = (v: number | null | undefined) => v === null || v === undefined;
 
 export const saleStatusLabel = { completed: "Sotilgan", returned: "Qaytarilgan", partial_return: "Qisman qaytarilgan", void: "Bekor qilingan" } as const;
 export const methodLabel: Record<string, string> = { cash: "Naqd", card: "Karta", transfer: "Oʻtkazma", credit: "Nasiya", bank: "Bank" };
