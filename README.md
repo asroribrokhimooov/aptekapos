@@ -95,6 +95,34 @@ O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
 powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
 ```
 
+## Railway (backend + bot) va Cloudflare Pages (panel)
+
+**Backend — Railway.** Ildizdagi `Dockerfile` avtomatik topiladi; server va bot bitta xizmatda ishlaydi.
+
+1. *New Project → Deploy from GitHub repo* → shu repo, branch `main`. Region: Amsterdam yoki Singapore. Replica: 1.
+2. Xizmatga **Volume** qo'shing, mount path: `/data` (volume bo'lmasa server ataylab ishga tushmaydi).
+3. *Variables → RAW Editor*:
+   ```
+   SECRET_KEY=            # kamida 32 belgi tasodifiy
+   ADMIN_USERNAME=        # ega logini
+   ADMIN_PASSWORD=        # kuchli parol
+   CORS_ORIGINS=["https://<loyiha>.pages.dev"]
+   TIMEZONE=Asia/Tashkent
+   BOT_TOKEN=             # ixtiyoriy
+   OWNER_TELEGRAM_ID=
+   ADMIN_IDS=[]
+   RAILWAY_DEPLOYMENT_DRAINING_SECONDS=10
+   ```
+   `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi.
+4. *Settings → Networking → Generate Domain*; *Settings → Healthcheck Path*: `/health`. O'z domeningiz bo'lsa, uni `EXTRA_HOSTS` ga yozing.
+
+**Panel — Cloudflare.** *Workers & Pages → Create → Pages → Connect to Git*:
+root directory `web`, build command `pnpm build:cloudflare`, output directory `out-cloudflare`, o'zgaruvchilar:
+`NEXT_PUBLIC_API_URL=https://<railway-domen>`, `NODE_VERSION=22`, `PNPM_VERSION=11.7.0`.
+
+Panel manzili `CORS_ORIGINS` dagi bilan aynan bir xil bo'lsin (oxirida `/` yo'q). Railway manzili o'zgarsa, panelni qayta yig'ing.
+Windows ilovasi o'z ichki bazasi bilan ishlaydi, Railway bazasiga ulanmaydi.
+
 ## Serverga qo'yish (Ubuntu VPS)
 
 Bitta jarayon API va panelni birga beradi (`127.0.0.1:8000`), oldida HTTPS uchun Caddy turadi. Kerak: Ubuntu 22.04/24.04, 2 GB RAM, serverga yo'naltirilgan domen, ochiq 80 va 443-portlar.

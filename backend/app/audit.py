@@ -1,8 +1,11 @@
 """Jurnal (audit). `record()` faqat sessiyaga qo'shadi — endpoint o'z commit'i bilan birga saqlaydi."""
 
+from ipaddress import ip_address
+
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import AuditLog, User
 
 SECRET_KEYS = {"password", "newPassword", "currentPassword", "pin", "approvePin", "apiKey"}
@@ -66,9 +69,17 @@ def _clean(details: dict | None) -> dict | None:
 
 
 def client_ip(request: Request | None) -> str | None:
-    """Ulanishning haqiqiy manzili. X-Forwarded-For ga ishonilmaydi: uni istalgan odam o'zi yozib yuborishi mumkin."""
+    """Ulanishning haqiqiy manzili. X-Forwarded-For ga ishonilmaydi: uni istalgan odam o'zi yozib yuborishi mumkin.
+
+    Server ishonchli proksi ortida bo'lsa, manzil CLIENT_IP_HEADER da ko'rsatilgan sarlavhadan olinadi.
+    """
     if request is None or request.client is None:
         return None
+    if header := get_settings().client_ip_header:
+        try:
+            return str(ip_address(request.headers.get(header, "").strip()))
+        except ValueError:
+            pass  # sarlavha yo'q yoki buzilgan — ulanish manzili
     return request.client.host[:64]
 
 

@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 // Windows ilovasi (desktop/) uchun: panel statik fayllarga yig'iladi (web/out) va uni backend o'zi beradi.
 // U holda xavfsizlik sarlavhalarini (CSP va boshqalar) backend qo'yadi.
 const desktop = process.env.APTEKA_DESKTOP === "1";
+// Cloudflare Pages uchun statik panel (scripts/build-cloudflare.mjs); sarlavhalarni _headers fayli beradi.
+const cloudflare = process.env.APTEKA_CLOUDFLARE === "1";
 
 // Panel faqat o'z serveri va API bilan gaplashadi; boshqa saytga ulanish, ramkaga (iframe) joylash taqiqlangan.
 const api = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -34,7 +36,9 @@ const nextConfig: NextConfig = {
   // API o'sha serverning o'zida (nisbiy manzil); .next ga tegmaydi — Kassa.bat/pnpm start bilan ishlash buzilmaydi
   ...(desktop
     ? { output: "export" as const, trailingSlash: true, distDir: ".next-desktop", env: { NEXT_PUBLIC_API_URL: "" } }
-    : { headers: async () => [{ source: "/:path*", headers: securityHeaders }] }),
+    : cloudflare
+      ? { output: "export" as const, trailingSlash: true, distDir: ".next-cloudflare" }
+      : { headers: async () => [{ source: "/:path*", headers: securityHeaders }] }),
   // Rasmlar istalgan hostdan (CDN, backend /media) kelishi mumkin — admin panelda optimizatsiya shart emas.
   images: { unoptimized: true },
   turbopack: {

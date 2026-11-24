@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # Qaysi manzil (Host) bilan murojaat qilish mumkin. Boshqasi rad etiladi — brauzer orqali "DNS rebinding"
     # hujumi lokal serverga yeta olmaydi. Boshqa kompyuterdan ishlatilsa, server nomi/IP sini qo'shing.
     allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
+    # Mijoz IP manzili qaysi sarlavhadan olinadi (masalan Railway'da "x-real-ip"). Faqat server ishonchli proksi
+    # ortida bo'lsa va proksi bu sarlavhani o'zi yozsa bering; bo'sh — ulanishning o'z manzili.
+    client_ip_header: str = ""
     timezone: str = "Asia/Tashkent"
 
     # Birinchi ega (bo'sh bazada avtomatik yaratiladi). Parol berilmasa — tasodifiy yaratilib, logga bir marta yoziladi.

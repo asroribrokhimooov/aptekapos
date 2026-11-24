@@ -1,0 +1,10 @@
+*
+!backend/app
+!backend/pyproject.toml
+!backend/uv.lock
+!bot/aptekabot
+!bot/pyproject.toml
+!bot/uv.lock
+!deploy/railway/start.sh
+**/__pycache__
+**/.env

@@ -37,3 +37,8 @@ bot/dist/
 bot/build/
 desktop/dist/
 backend/downloads/
+
+# Cloudflare va Railway
+web/.next-cloudflare/
+web/out-cloudflare/
+railway.env

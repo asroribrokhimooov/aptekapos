@@ -228,3 +228,20 @@ async def test_random_day_keeps_books_balanced(client, owner):
         assert r.status_code == 201, r.text
     assert (await client.get(f"/api/customers/{cust['id']}", headers=owner)).json()["debt"] >= 0
     await integrity_ok(client, owner)
+
+
+async def test_client_ip_header(client, monkeypatch):
+    """Proksi ortida manzil faqat sozlangan sarlavhadan olinadi; sozlanmagan bo'lsa sarlavhaga ishonilmaydi."""
+    from starlette.requests import Request
+
+    from app import audit
+
+    def ip(value: str) -> str:
+        scope = {"type": "http", "headers": [(b"x-real-ip", value.encode())], "client": ("10.0.0.1", 1)}
+        return audit.client_ip(Request(scope))
+
+    assert ip("203.0.113.7") == "10.0.0.1"
+    monkeypatch.setattr(audit.get_settings(), "client_ip_header", "x-real-ip")
+    assert ip("203.0.113.7") == "203.0.113.7"
+    assert ip("2001:db8::1") == "2001:db8::1"
+    assert ip("<soxta>") == "10.0.0.1" and ip("") == "10.0.0.1"
