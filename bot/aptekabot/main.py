@@ -169,6 +169,15 @@ def previous_month(d: date) -> tuple[date, date]:
     return last.replace(day=1), last
 
 
+def _weekday(v) -> int:
+    """Sozlamadagi hafta kuni (0 — dushanba … 6 — yakshanba). Noto'g'ri qiymat — dushanba (bot to'xtab qolmasin)."""
+    try:
+        d = int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+    return d if 0 <= d <= 6 else 0
+
+
 async def run_jobs(bot: Bot, now: datetime, state: dict, save=lambda s: None) -> list[str]:
     """Vaqti kelgan hisobotlarni yuboradi; yuborilganlar nomini qaytaradi (sinov uchun).
 
@@ -268,12 +277,3 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-
-def _weekday(v) -> int:
-    """Sozlamadagi hafta kuni (0 — dushanba … 6 — yakshanba). Noto'g'ri qiymat — dushanba (bot to'xtab qolmasin)."""
-    try:
-        d = int(v or 0)
-    except (TypeError, ValueError):
-        return 0
-    return d if 0 <= d <= 6 else 0
