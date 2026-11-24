@@ -162,13 +162,15 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const mobileMain = allItems.filter((i) => MOBILE_MAIN.includes(i.href) && visible(i));
   const mobileMore = allItems.filter((i) => !MOBILE_MAIN.includes(i.href) && visible(i));
-  const brand = settings?.pharmacy.name || "Ubox POS";
+  // Sidebar tepasida doim dastur nomi; dorixona nomi sozlamalarda va chekda qoladi
+  const brand = "Ubox POS";
+  const pharmacyName = settings?.pharmacy.name;
 
   return (
     <div className={cn("mx-auto flex min-h-dvh", pos ? "max-w-none" : "max-w-[1560px]")}>
       <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col p-5 transition-[width] duration-200 ease-[var(--ease-calm)] lg:flex", slim ? "w-[76px] items-center px-2" : "w-[256px]")}>
         <div className={cn("flex items-center gap-2", slim ? "flex-col" : "justify-between")}>
-          <Link href="/" className={cn("text-display min-w-0 truncate px-3 text-[21px] tracking-[-0.03em]", slim && "px-0")} title={brand}>
+          <Link href="/" className={cn("text-display min-w-0 truncate px-3 text-[21px] tracking-[-0.03em]", slim && "px-0")} title={pharmacyName ? `${brand} · ${pharmacyName}` : brand}>
             {slim ? <Image src="/logo.png" alt="Ubox POS" width={44} height={44} className="size-11 object-contain" /> : (
               <span className="flex min-w-0 items-center gap-2">
                 <Image src="/logo.png" alt="" width={32} height={32} className="size-8 shrink-0 object-contain" />
