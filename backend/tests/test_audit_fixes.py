@@ -298,3 +298,62 @@ async def test_admin_reset(client, owner, monkeypatch):
     assert await status("boshliq", "yangi-parol-1") == 200  # bir xil qiymat qayta ishlamaydi
     await reset(admin_reset="2")
     assert await status("boshliq", "boshqa-parol-2") == 200
+
+
+async def test_default_owner_hash(client, owner, monkeypatch):
+    """Windows ilovasi: standart ega xesh bilan; eski bazada bir marta tiklanadi, keyin almashtirilgan parol qolaveradi."""
+    from app import throttle
+    from app.config import get_settings
+    from app.db import Base, engine
+    from app.security import hash_password
+    from app.seed import bootstrap
+
+    async def login(name: str, password: str):
+        throttle.reset()
+        return await client.post("/api/auth/login", json={"username": name, "password": password})
+
+    s = get_settings()
+    for key, value in {
+        "admin_password": "",
+        "admin_username": "boshliq",
+        "admin_reset": "desktop-default-1",
+        "admin_password_hash": "buzuq",
+    }.items():
+        monkeypatch.setattr(s, key, value)
+    await bootstrap()
+    assert (await login("admin", "apteka-admin")).status_code == 200  # buzuq xesh — hech narsa o'zgarmaydi
+
+    for fresh in (False, True):  # eski baza, keyin yangi baza
+        if fresh:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+        monkeypatch.setattr(s, "admin_password_hash", hash_password("standart-1"))
+        await bootstrap()
+        res = await login("boshliq", "standart-1")
+        assert res.status_code == 200
+        me = {"Authorization": f"Bearer {res.json()['accessToken']}"}
+        body = {"currentPassword": "standart-1", "newPassword": "ozimniki-2"}
+        assert (await client.post("/api/auth/me/password", json=body, headers=me)).status_code == 200
+        monkeypatch.setattr(s, "admin_password_hash", hash_password("standart-1"))  # yangi versiyada tuz boshqa
+        await bootstrap()
+        assert (await login("boshliq", "ozimniki-2")).status_code == 200
+        assert (await login("boshliq", "standart-1")).status_code == 401
+
+
+async def test_change_username(client, owner):
+    await make_user(client, owner, "kassir", "cashier")
+    url = "/api/auth/me/username"
+
+    async def change(username: str, password: str = "apteka-admin") -> int:
+        res = await client.post(url, json={"username": username, "password": password}, headers=owner)
+        return res.status_code
+
+    assert await change("boshliq", "xato-parol") == 400
+    assert await change("KASSIR") == 409
+    assert await change("a b") == 422 and await change("ab") == 422
+    assert await change("Boshliq") == 200
+    assert (await client.get("/api/auth/me", headers=owner)).json()["username"] == "Boshliq"
+    ok = await client.post("/api/auth/login", json={"username": "boshliq", "password": "apteka-admin"})
+    old = await client.post("/api/auth/login", json={"username": "admin", "password": "apteka-admin"})
+    assert ok.status_code == 200 and old.status_code == 401
+    assert (await client.post(url, json={"username": "yangi", "password": "x"})).status_code == 401

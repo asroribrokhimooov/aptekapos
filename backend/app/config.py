@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # Birinchi ega (bo'sh bazada avtomatik yaratiladi). Parol berilmasa — tasodifiy yaratilib, logga bir marta yoziladi.
     admin_username: str = "admin"
     admin_password: str = ""
+    # Parolning o'rniga tayyor xesh (pbkdf2$...): Windows ilovasi standart parolni ochiq matnda olib yurmaydi
+    admin_password_hash: str = ""
     # Ega paroli unutilsa: istalgan yangi qiymat (masalan 1, keyingi safar 2) berilsa, server ishga tushganda ega hisobi
     # ADMIN_USERNAME / ADMIN_PASSWORD ga moslanadi. Har bir qiymat bir marta ishlaydi; baza o'chmaydi.
     admin_reset: str = ""
@@ -100,7 +102,7 @@ class Settings(BaseSettings):
             return [x for x in v if x]
         return v
 
-    @field_validator("admin_username", "admin_password", "admin_reset", mode="before")
+    @field_validator("admin_username", "admin_password", "admin_password_hash", "admin_reset", mode="before")
     @classmethod
     def _strip(cls, v):
         return v.strip() if isinstance(v, str) else v

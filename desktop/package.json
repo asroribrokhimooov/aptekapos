@@ -1,7 +1,7 @@
 {
   "name": "aptekapos-desktop",
   "productName": "Ubox POS",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "description": "Ubox POS — apteka kassasi va boshqaruvi (Windows ilovasi)",
   "author": "Ubox POS",
   "private": true,
@@ -23,6 +23,7 @@
       "preload.js",
       "splash.html",
       "logo.png",
+      "default-owner.json",
       "build/icon.png",
       "build/icon.ico"
     ],

@@ -30,7 +30,17 @@ const WEB_DIR = app.isPackaged ? path.join(process.resourcesPath, "web") : path.
 const ICON = path.join(__dirname, "build", "icon.png");
 
 // Ilova muhitidan serverga o'tib ketmasligi kerak bo'lgan sozlamalar (faqat .env va biz beradigan qiymatlar amal qiladi)
-const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE"];
+const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE"];
+
+// Standart ega (yig'ishda default-owner.json dan; unda parolning faqat xeshi). Fayl bo'lmasa — tasodifiy parol yaratiladi.
+const DEFAULT_OWNER = (() => {
+  try {
+    const o = JSON.parse(fs.readFileSync(path.join(__dirname, "default-owner.json"), "utf8"));
+    return o.username && /^pbkdf2\$/.test(o.passwordHash || "") ? o : null;
+  } catch {
+    return null;
+  }
+})();
 
 let win = null;
 let server = null;
@@ -78,7 +88,7 @@ function readEnv() {
 /** Birinchi ishga tushishda sozlamalar faylini maxfiy kalitlar bilan yaratadi. Yaratilsa — admin parolini qaytaradi. */
 function ensureEnv() {
   if (fs.existsSync(ENV_FILE)) return null;
-  const password = randomPassword();
+  const password = DEFAULT_OWNER ? null : randomPassword();
   const text = [
     "# Ubox POS sozlamalari (Windows ilovasi).",
     "# O'zgartirgandan keyin: menyu Fayl -> Serverni qayta ishga tushirish.",
@@ -89,9 +99,19 @@ function ensureEnv() {
     `SERVICE_TOKEN=${randomToken()}`,
     "TIMEZONE=Asia/Tashkent",
     "",
-    "# Birinchi ega (faqat bo'sh bazada yaratiladi). Kirgandan keyin Sozlamalar -> Profil'da parolni almashtiring.",
-    "ADMIN_USERNAME=admin",
-    `ADMIN_PASSWORD=${password}`,
+    ...(password
+      ? [
+          "# Birinchi ega (faqat bo'sh bazada yaratiladi). Kirgandan keyin Sozlamalar -> Profil'da parolni almashtiring.",
+          "ADMIN_USERNAME=admin",
+          `ADMIN_PASSWORD=${password}`,
+          "",
+        ]
+      : []),
+    "# Parol esdan chiqsa: shu uch qatorni # siz yozing va menyu Fayl -> Serverni qayta ishga tushirish.",
+    "# Har bir ADMIN_RESET qiymati bir marta ishlaydi (keyingi safar 2, 3...). Kirgach, qatorlarni o'chiring.",
+    "# ADMIN_USERNAME=admin",
+    "# ADMIN_PASSWORD=yangi-parol-kamida-8-belgi",
+    "# ADMIN_RESET=1",
     "",
     "# Telegram bot (ixtiyoriy). Token: @BotFather. Telegram ID: botga /id yozing.",
     "BOT_TOKEN=",
@@ -126,6 +146,12 @@ function childEnv(extra) {
   if (!cfg.DATABASE_URL) env.DATABASE_URL = "sqlite+aiosqlite:///" + DB_FILE.replace(/\\/g, "/");
   if (!cfg.BACKUP_DIR) env.BACKUP_DIR = DEFAULT_BACKUPS;
   return env;
+}
+
+/** Standart ega: yangi bazada yaratiladi, eski bazada bir marta tiklanadi. .env da ADMIN_RESET bo'lsa — faqat o'sha amal qiladi. */
+function ownerEnv() {
+  if (!DEFAULT_OWNER || readEnv().ADMIN_RESET) return {};
+  return { ADMIN_USERNAME: DEFAULT_OWNER.username, ADMIN_PASSWORD_HASH: DEFAULT_OWNER.passwordHash, ADMIN_RESET: "desktop-default-1" };
 }
 
 function logStream(name) {
@@ -184,7 +210,7 @@ function startServer() {
   const log = logStream("server");
   const child = spawn(SERVER_EXE, [], {
     cwd: DATA,
-    env: childEnv({ APTEKA_PORT: String(port), WEB_DIR }),
+    env: childEnv({ APTEKA_PORT: String(port), WEB_DIR, ...ownerEnv() }),
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });

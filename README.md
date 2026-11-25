@@ -79,7 +79,8 @@ Kassa kompyuterida Python, Node.js yoki brauzer sozlash shart emas: **`UboxPOS-S
 **Qayerdan olinadi:** panelning **`/download`** sahifasidan — kirish sahifasida va Sozlamalar → Zaxira nusxa'da «Windows ilovasini yuklab olish» havolasi bor. Sahifa o'rnatuvchini serverdagi `backend\downloads` papkasidan beradi (`desktop\build.ps1` uni o'zi qo'yadi). Boshqa kompyuterlar ham yuklab olishi uchun o'rnatuvchini GitHub Releases (yoki Google Drive) ga qo'yib, havolasini server `.env` dagi `DESKTOP_DOWNLOAD_URL` ga yozing — sahifa o'sha havolaga yo'naltiradi. Yoki faylni fleshka orqali o'tkazing.
 
 - Ilova o'z ichidagi serverni, panelni va (token yozilgan bo'lsa) Telegram botni o'zi ishga tushiradi; kassa alohida oynada ochiladi.
-- **Birinchi ishga tushishda** login va tasodifiy parol ko'rsatiladi — yozib oling, kirgach Sozlamalar → Profil'da almashtiring.
+- **Login va parol**: yig'ish paytida `kerakli.md` dagi `USERNAME` / `PASSWORD` olinadi (ilovaga faqat parol xeshi kiradi). Yangi bazada ega shu bilan yaratiladi, eski bazada ega bir marta shunga moslanadi. Keyin Sozlamalar → Profil'da login ham, parol ham almashtiriladi va qaytib ketmaydi. `kerakli.md` bo'lmasa — tasodifiy parol ko'rsatiladi.
+- **Parol esdan chiqsa**: sozlamalar fayliga `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_RESET=1` yozib, serverni qayta ishga tushiring.
 - Chek **so'rov oynasisiz asosiy (default) printerga** chiqadi (avtomatik chop etish: Sozlamalar → Kassa). Printer topilmasa — printer tanlash oynasi chiqadi.
 - Ma'lumotlar: `%APPDATA%\AptekaPOS` — baza (`data\aptekapos.db`), zaxiralar (`backups`), sozlamalar (`.env`), loglar. Ilovani o'chirib qayta o'rnatsangiz ham saqlanib qoladi.
 - Menyu (**Alt** tugmasi): *Fayl → Sozlamalar faylini ochish* (Telegram bot tokeni, zaxira papkasi), *Serverni qayta ishga tushirish*, *Zaxira nusxadan tiklash / eski bazani olib kelish*, *Windows yoqilganda avtomatik ochilsin*.

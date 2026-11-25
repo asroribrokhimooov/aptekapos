@@ -73,6 +73,7 @@ function Profile() {
   const toast = useToast();
   const [name, setName] = useState(me?.fullName ?? "");
   const [phone, setPhone] = useState(me?.phone ?? "");
+  const [login, setLogin] = useState({ username: me?.username ?? "", password: "" });
   const [pw, setPw] = useState({ current: "", next: "" });
   const [pin, setPin] = useState({ password: "", pin: "" });
   const [error, setError] = useState<string | null>(null);
@@ -101,15 +102,35 @@ function Profile() {
             Saqlash
           </Button>
         </div>
-        <p className="mt-2 text-[14px] font-medium">Parolni almashtirish</p>
+        <p className="mt-2 text-[14px] font-medium">Loginni almashtirish</p>
         <div className="grid grid-cols-2 gap-3">
-          <Input type="password" placeholder="Joriy parol" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
-          <Input type="password" placeholder="Yangi parol (6+)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
+          <Input placeholder="Yangi login (lotin harf, raqam)" value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="username" />
+          <Input type="password" placeholder="Parolingiz" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} autoComplete="current-password" />
         </div>
         <div className="flex justify-end">
           <Button
             variant="soft"
-            disabled={!pw.current || pw.next.length < 6}
+            disabled={!login.password || !/^[A-Za-z0-9_.-]{3,60}$/.test(login.username.trim()) || login.username.trim() === me?.username}
+            onClick={() =>
+              run(async () => {
+                const u = await api.post<User>("/api/auth/me/username", { username: login.username.trim(), password: login.password });
+                setMe(u);
+                setLogin({ username: u.username, password: "" });
+              }, "Login almashtirildi")
+            }
+          >
+            Loginni almashtirish
+          </Button>
+        </div>
+        <p className="mt-2 text-[14px] font-medium">Parolni almashtirish</p>
+        <div className="grid grid-cols-2 gap-3">
+          <Input type="password" placeholder="Joriy parol" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
+          <Input type="password" placeholder="Yangi parol (kamida 8 belgi)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
+        </div>
+        <div className="flex justify-end">
+          <Button
+            variant="soft"
+            disabled={!pw.current || pw.next.length < 8}
             onClick={() =>
               run(async () => {
                 const r = await api.post<{ accessToken: string }>("/api/auth/me/password", { currentPassword: pw.current, newPassword: pw.next });

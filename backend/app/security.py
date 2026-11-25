@@ -32,6 +32,10 @@ def _parse(stored: str) -> tuple[int, str, str] | None:
     return None
 
 
+def is_hash(stored: str) -> bool:
+    return _parse(stored) is not None
+
+
 def verify_password(password: str, stored: str | None) -> bool:
     parsed = _parse(stored) if stored else None
     if not parsed:

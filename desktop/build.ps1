@@ -72,6 +72,9 @@ Invoke-Step "Telegram bot (aptekapos-bot.exe)" "$root\bot" {
   }
 }
 
+# Standart ega (login va parol xeshi): kerakli.md -> desktop\default-owner.json (git'ga kirmaydi)
+Invoke-Step "Standart ega" "$root\backend" { uv run --frozen python ..\desktop\make-default-owner.py }
+
 # 4. Ilova va o'rnatuvchi -> desktop\dist\UboxPOS-Setup-<versiya>.exe
 Remove-Dir "$root\desktop\dist"
 Invoke-Step "Ilova kutubxonalari (npm ci)" "$root\desktop" { npm ci }

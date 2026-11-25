@@ -19,8 +19,8 @@ const STEPS = [
   "«Yuklab olish» tugmasini bosing va faylni saqlang.",
   "Faylni ikki marta bosing → «Keyingi» → «O'rnatish». Administrator huquqi shart emas.",
   "Windows «Kompyuteringiz himoyalangan» desa: «Qo'shimcha ma'lumot» → «Baribir ishga tushirish».",
-  "Ish stolidagi «Ubox POS» belgisini oching. Birinchi ochilishda login va parol ko'rsatiladi — yozib oling.",
-  "Kirgandan keyin Sozlamalar → Profil'da parolni almashtiring, Sozlamalar → Fiskal apparat'da FM ID ni yozing.",
+  "Ish stolidagi «Ubox POS» belgisini oching. Sizga berilgan login va parol bilan kiring.",
+  "Kirgandan keyin Sozlamalar → Profil'da login va parolni almashtiring, Sozlamalar → Fiskal apparat'da FM ID ni yozing.",
 ];
 
 export default function DownloadPage() {

@@ -141,7 +141,7 @@ function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: 
           <Button variant="soft" onClick={onClose}>
             Bekor
           </Button>
-          <Button busy={busy} disabled={!user && (f.username.length < 3 || f.password.length < 6)} onClick={save}>
+          <Button busy={busy} disabled={!user && (f.username.length < 3 || f.password.length < 8)} onClick={save}>
             Saqlash
           </Button>
         </>

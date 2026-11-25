@@ -34,6 +34,11 @@ class PasswordIn(In):
     new_password: str = Field(min_length=MIN_PASSWORD, max_length=200)
 
 
+class UsernameIn(In):
+    password: str = Field(max_length=200)
+    username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+
+
 class PinSetIn(In):
     password: str = Field(max_length=200)
     pin: str = Field(pattern=r"^\d{4,8}$")
@@ -171,6 +176,19 @@ async def change_password(data: PasswordIn, user: Me, session: Session, request:
     record(session, request, "profile.password", user.username)
     await session.commit()
     return token_out(user)
+
+
+@router.post("/me/username")
+async def change_username(data: UsernameIn, user: Me, session: Session, request: Request):
+    await _check_own_password(session, user, data.password, "Parol noto'g'ri")
+    taken = select(User.id).where(func.lower(User.username) == data.username.lower(), User.id != user.id)
+    if await session.scalar(taken):
+        raise HTTPException(409, "Bu login band — boshqasini tanlang")
+    user = await session.get(User, user.id, populate_existing=True)
+    old, user.username = user.username, data.username
+    record(session, request, "profile.username", data.username, {"oldUsername": old}, user=user)
+    await session.commit()
+    return user_out(user)
 
 
 @router.post("/me/pin")
