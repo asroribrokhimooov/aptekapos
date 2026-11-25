@@ -1,4 +1,4 @@
-// Panelni Cloudflare Pages uchun statik yig'adi: natija — out-cloudflare/ (xavfsizlik sarlavhalari bilan).
+// Panelni Cloudflare uchun statik yig'adi: natija — out-cloudflare/ (xavfsizlik sarlavhalari bilan).
 // NEXT_PUBLIC_API_URL — Railway'dagi backend manzili (masalan https://xxx.up.railway.app), yig'ish paytida panelga yoziladi.
 import { execSync } from "node:child_process";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";

@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 // Windows ilovasi (desktop/) uchun: panel statik fayllarga yig'iladi (web/out) va uni backend o'zi beradi.
 // U holda xavfsizlik sarlavhalarini (CSP va boshqalar) backend qo'yadi.
 const desktop = process.env.APTEKA_DESKTOP === "1";
-// Cloudflare Pages uchun statik panel (scripts/build-cloudflare.mjs); sarlavhalarni _headers fayli beradi.
+// Cloudflare uchun statik panel (scripts/build-cloudflare.mjs); sarlavhalarni _headers fayli beradi.
 const cloudflare = process.env.APTEKA_CLOUDFLARE === "1";
 
 // Panel faqat o'z serveri va API bilan gaplashadi; boshqa saytga ulanish, ramkaga (iframe) joylash taqiqlangan.

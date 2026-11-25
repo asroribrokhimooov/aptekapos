@@ -42,3 +42,4 @@ backend/downloads/
 web/.next-cloudflare/
 web/out-cloudflare/
 railway.env
+.wrangler/

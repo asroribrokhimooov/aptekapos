@@ -95,7 +95,7 @@ O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
 powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
 ```
 
-## Railway (backend + bot) va Cloudflare Pages (panel)
+## Railway (backend + bot) va Cloudflare (panel)
 
 **Backend — Railway.** Ildizdagi `Dockerfile` avtomatik topiladi; server va bot bitta xizmatda ishlaydi.
 
@@ -106,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    SECRET_KEY=            # kamida 32 belgi tasodifiy
    ADMIN_USERNAME=        # ega logini
    ADMIN_PASSWORD=        # kuchli parol
-   CORS_ORIGINS=["https://<loyiha>.pages.dev"]
+   CORS_ORIGINS=["https://ubox-pos.<akkaunt>.workers.dev"]
    TIMEZONE=Asia/Tashkent
    BOT_TOKEN=             # ixtiyoriy
    OWNER_TELEGRAM_ID=
@@ -116,9 +116,9 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi.
 4. *Settings → Networking → Generate Domain*; *Settings → Healthcheck Path*: `/health`. O'z domeningiz bo'lsa, uni `EXTRA_HOSTS` ga yozing.
 
-**Panel — Cloudflare.** *Workers & Pages → Create → Pages → Connect to Git*:
-root directory `web`, build command `pnpm build:cloudflare`, output directory `out-cloudflare`, o'zgaruvchilar:
-`NEXT_PUBLIC_API_URL=https://<railway-domen>`, `NODE_VERSION=22`, `PNPM_VERSION=11.7.0`.
+**Panel — Cloudflare.** *Workers & Pages → Create → Import a repository* (Worker, nomi `ubox-pos`), branch `main`:
+root directory `web`, build command `pnpm build:cloudflare`, deploy command `npx wrangler deploy`,
+*Settings → Build → Build variables*: `NEXT_PUBLIC_API_URL=https://<railway-domen>`. Sozlama — `web/wrangler.jsonc`; OpenNext kerak emas.
 
 Panel manzili `CORS_ORIGINS` dagi bilan aynan bir xil bo'lsin (oxirida `/` yo'q). Railway manzili o'zgarsa, panelni qayta yig'ing.
 Windows ilovasi o'z ichki bazasi bilan ishlaydi, Railway bazasiga ulanmaydi.
