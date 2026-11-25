@@ -113,7 +113,8 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    ADMIN_IDS=[]
    RAILWAY_DEPLOYMENT_DRAINING_SECONDS=10
    ```
-   `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi.
+   `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi. Parol unutilsa: `ADMIN_PASSWORD` ga
+   yangisini, `ADMIN_RESET` ga `1` (keyingi safar `2`, `3`…) yozib Deploy qiling — baza o'chmaydi, har bir qiymat bir marta ishlaydi.
 4. *Settings → Networking → Generate Domain*; *Settings → Healthcheck Path*: `/health`. O'z domeningiz bo'lsa, uni `EXTRA_HOSTS` ga yozing.
 
 **Panel — Cloudflare.** *Workers & Pages → Create → Import a repository* (Worker, nomi `aptekapos`), branch `main`:

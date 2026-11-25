@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     # Birinchi ega (bo'sh bazada avtomatik yaratiladi). Parol berilmasa — tasodifiy yaratilib, logga bir marta yoziladi.
     admin_username: str = "admin"
     admin_password: str = ""
+    # Ega paroli unutilsa: istalgan yangi qiymat (masalan 1, keyingi safar 2) berilsa, server ishga tushganda ega hisobi
+    # ADMIN_USERNAME / ADMIN_PASSWORD ga moslanadi. Har bir qiymat bir marta ishlaydi; baza o'chmaydi.
+    admin_reset: str = ""
     owner_telegram_id: int | None = None
 
     # Telegram bot va ichki xizmat tokeni (bot -> API). Bo'sh bo'lsa — /service bo'limi butunlay yopiq.
@@ -96,6 +99,11 @@ class Settings(BaseSettings):
             v = [x.strip().strip("\"'").strip().rstrip("/").lower() for x in v.strip().strip("\"'[]").split(",")]
             return [x for x in v if x]
         return v
+
+    @field_validator("admin_username", "admin_password", "admin_reset", mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("admin_chat_ids", mode="before")
     @classmethod

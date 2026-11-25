@@ -267,3 +267,34 @@ def test_cors_origins_formats(monkeypatch):
         assert Settings(_env_file=None).cors_origins == want, raw
     monkeypatch.delenv("CORS_ORIGINS")
     assert Settings(_env_file=None).cors_origins == ["http://localhost:3001", "http://127.0.0.1:3001"]
+
+
+async def test_admin_reset(client, owner, monkeypatch):
+    """ADMIN_RESET ega parolini bir marta tiklaydi; xodim hisobini egallamaydi, baza joyida qoladi."""
+    from app import throttle
+    from app.config import get_settings
+    from app.seed import bootstrap
+
+    async def status(name: str, password: str) -> int:
+        throttle.reset()
+        return (await client.post("/api/auth/login", json={"username": name, "password": password})).status_code
+
+    async def reset(**kw) -> None:
+        for k, v in kw.items():
+            monkeypatch.setattr(get_settings(), k, v)
+        await bootstrap()
+
+    await make_user(client, owner, "kassir", "cashier")
+    await reset(admin_username="Boshliq", admin_password="yangi-parol-1")
+    assert await status("boshliq", "yangi-parol-1") == 401  # ADMIN_RESET yo'q — Variables o'qilmaydi
+    await reset(admin_reset="1", admin_password="qisqa")
+    assert await status("admin", "apteka-admin") == 200
+    await reset(admin_username="kassir", admin_password="yangi-parol-1")
+    assert await status("kassir", "secret123") == 200 and await status("admin", "apteka-admin") == 200
+    await reset(admin_username="Boshliq")
+    assert await status("boshliq", "yangi-parol-1") == 200 and await status("admin", "apteka-admin") == 401
+    assert (await client.get("/api/auth/me", headers=owner)).status_code == 401  # eski sessiyalar yopildi
+    await reset(admin_password="boshqa-parol-2")
+    assert await status("boshliq", "yangi-parol-1") == 200  # bir xil qiymat qayta ishlamaydi
+    await reset(admin_reset="2")
+    assert await status("boshliq", "boshqa-parol-2") == 200

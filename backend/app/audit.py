@@ -13,6 +13,7 @@ SECRET_KEYS = {"password", "newPassword", "currentPassword", "pin", "approvePin"
 ACTION_LABELS = {
     "auth.login": "Tizimga kirdi",
     "auth.pin": "PIN bilan kirdi",
+    "profile.reset": "Ega parolini server sozlamasidan tikladi (ADMIN_RESET)",
     "sale.create": "Sotuv",
     "sale.return": "Qaytarish",
     "sale.void": "Chekni bekor qildi",
