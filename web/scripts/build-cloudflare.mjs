@@ -1,5 +1,5 @@
 // Panelni Cloudflare uchun statik yig'adi: natija — out-cloudflare/ (xavfsizlik sarlavhalari bilan).
-// NEXT_PUBLIC_API_URL — Railway'dagi backend manzili (masalan https://xxx.up.railway.app), yig'ish paytida panelga yoziladi.
+// NEXT_PUBLIC_API_URL — Railway'dagi backend manzili (berilmasa DEFAULT_API), yig'ish paytida panelga yoziladi.
 import { execSync } from "node:child_process";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -9,14 +9,28 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, ".next-cloudflare");
 const out = path.join(root, "out-cloudflare");
 
+// Cloudflare'da o'zgaruvchi berilmasa, shu manzil ishlatiladi (u baribir panel kodida ochiq turadi, maxfiy emas)
+const DEFAULT_API = "https://aptekapos-production.up.railway.app";
+const raw = process.env.NEXT_PUBLIC_API_URL;
+const given = (raw ?? "").trim().replace(/^["']|["']$/g, "");
+const value = !given ? DEFAULT_API : /^[a-z]+:\/\//i.test(given) ? given : `https://${given}`;
+console.log(`NEXT_PUBLIC_API_URL: ${raw === undefined ? "berilmagan" : JSON.stringify(raw)} -> ${value}`);
+
 let api;
 try {
-  api = new URL(process.env.NEXT_PUBLIC_API_URL ?? "");
+  api = new URL(value);
 } catch {
   api = null;
 }
-if (!api || api.protocol !== "https:" || api.pathname !== "/" || api.search) {
-  console.error("XATO: NEXT_PUBLIC_API_URL ga backend manzilini yozing: https://<nom>.up.railway.app (oxirida yo'l bo'lmasin)");
+const reason = !api
+  ? "manzil noto'g'ri yozilgan"
+  : api.protocol !== "https:"
+    ? "manzil https:// bilan boshlansin"
+    : api.port || api.pathname !== "/" || api.search || api.hash || api.username
+      ? "faqat domen bo'lsin: port va yo'l yozilmaydi"
+      : "";
+if (reason) {
+  console.error(`XATO: NEXT_PUBLIC_API_URL — ${reason}. Namuna: ${DEFAULT_API}`);
   process.exit(1);
 }
 
