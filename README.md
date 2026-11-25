@@ -106,7 +106,7 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    SECRET_KEY=            # kamida 32 belgi tasodifiy
    ADMIN_USERNAME=        # ega logini
    ADMIN_PASSWORD=        # kuchli parol
-   CORS_ORIGINS=["https://ubox-pos.<akkaunt>.workers.dev"]
+   CORS_ORIGINS=https://aptekapos.<akkaunt>.workers.dev
    TIMEZONE=Asia/Tashkent
    BOT_TOKEN=             # ixtiyoriy
    OWNER_TELEGRAM_ID=
@@ -116,7 +116,7 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi.
 4. *Settings → Networking → Generate Domain*; *Settings → Healthcheck Path*: `/health`. O'z domeningiz bo'lsa, uni `EXTRA_HOSTS` ga yozing.
 
-**Panel — Cloudflare.** *Workers & Pages → Create → Import a repository* (Worker, nomi `ubox-pos`), branch `main`:
+**Panel — Cloudflare.** *Workers & Pages → Create → Import a repository* (Worker, nomi `aptekapos`), branch `main`:
 root directory `web`, build command `pnpm build:cloudflare`, deploy command `npx wrangler deploy`,
 *Settings → Build → Build variables*: `NEXT_PUBLIC_API_URL=https://<railway-domen>`. Sozlama — `web/wrangler.jsonc`; OpenNext kerak emas.
 

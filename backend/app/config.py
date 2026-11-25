@@ -30,7 +30,10 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./aptekapos.db"
     # Berilmasa — har ishga tushganda tasodifiy (hammaga ma'lum standart kalit yo'q; sessiyalar qayta kirishni so'raydi)
     secret_key: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3001", "http://127.0.0.1:3001"])
+    # Panel manzillari. Oddiy "https://a.uz", "https://a.uz,https://b.uz" yoki ["https://a.uz"] — hammasi qabul qilinadi.
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:3001", "http://127.0.0.1:3001"]
+    )
     # Qaysi manzil (Host) bilan murojaat qilish mumkin. Boshqasi rad etiladi — brauzer orqali "DNS rebinding"
     # hujumi lokal serverga yeta olmaydi. Boshqa kompyuterdan ishlatilsa, server nomi/IP sini qo'shing.
     allowed_hosts: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["localhost", "127.0.0.1"])
@@ -83,6 +86,15 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             v = [x.strip().strip("\"'").lower() for x in v.strip().strip("[]").split(",") if x.strip()]
             return v or ["localhost", "127.0.0.1"]
+        return v
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_origins(cls, v):
+        if isinstance(v, str):
+            # Serverni noto'g'ri qavs/qo'shtirnoq yiqitmasin; brauzer Origin'ni oxirgi "/" siz, kichik harfda yuboradi
+            v = [x.strip().strip("\"'").strip().rstrip("/").lower() for x in v.strip().strip("\"'[]").split(",")]
+            return [x for x in v if x]
         return v
 
     @field_validator("admin_chat_ids", mode="before")

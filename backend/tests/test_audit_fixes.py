@@ -245,3 +245,25 @@ async def test_client_ip_header(client, monkeypatch):
     assert ip("203.0.113.7") == "203.0.113.7"
     assert ip("2001:db8::1") == "2001:db8::1"
     assert ip("<soxta>") == "10.0.0.1" and ip("") == "10.0.0.1"
+
+
+def test_cors_origins_formats(monkeypatch):
+    """CORS_ORIGINS qanday yozilsa ham server ishga tushadi; [] va bo'sh qiymat hech kimga ruxsat bermaydi."""
+    from app.config import Settings
+
+    one = ["https://a.workers.dev"]
+    for raw, want in {
+        "https://a.workers.dev": one,
+        '"https://a.workers.dev"': one,
+        "https://A.workers.dev/": one,
+        '["https://a.workers.dev"]': one,
+        '"["https://a.workers.dev/"]"': one,
+        "https://a.workers.dev, https://b.uz": [*one, "https://b.uz"],
+        '["https://a.workers.dev", "https://b.uz"]': [*one, "https://b.uz"],
+        "[]": [],
+        "": [],
+    }.items():
+        monkeypatch.setenv("CORS_ORIGINS", raw)
+        assert Settings(_env_file=None).cors_origins == want, raw
+    monkeypatch.delenv("CORS_ORIGINS")
+    assert Settings(_env_file=None).cors_origins == ["http://localhost:3001", "http://127.0.0.1:3001"]

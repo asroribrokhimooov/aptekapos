@@ -2,7 +2,7 @@
   // Panel Cloudflare Workers'da faqat statik fayllar sifatida beriladi (server kodi yo'q).
   // Yig'ish: pnpm build:cloudflare → out-cloudflare/ (_headers bilan); joylash: npx wrangler deploy
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
-  "name": "ubox-pos",
+  "name": "aptekapos",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./out-cloudflare",
