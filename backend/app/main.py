@@ -22,6 +22,7 @@ from app.routers import (
     cash,
     catalog,
     dashboard,
+    documents,
     download,
     inventory,
     partners,
@@ -31,7 +32,11 @@ from app.routers import (
     reports,
     service_reports,
     shifts,
+    statutory,
     taxes,
+)
+from app.routers import (
+    backup as backup_router,
 )
 from app.seed import bootstrap
 
@@ -63,7 +68,7 @@ async def lifespan(_: FastAPI):
 settings = get_settings()
 app = FastAPI(
     title="Ubox POS API",
-    version="1.1.0",
+    version="1.1.5",
     lifespan=lifespan,
     docs_url="/docs" if settings.api_docs else None,
     redoc_url=None,
@@ -83,6 +88,8 @@ app.add_middleware(Guard, allowed_hosts=settings.allowed_hosts, origins=settings
 for r in (
     auth.router,
     admin.router,
+    backup_router.router,
+    documents.router,
     catalog.router,
     partners.router,
     purchases.router,
@@ -93,6 +100,7 @@ for r in (
     cash.router,
     payroll.router,
     reports.router,
+    statutory.router,
     accounting.router,
     taxes.router,
     dashboard.router,

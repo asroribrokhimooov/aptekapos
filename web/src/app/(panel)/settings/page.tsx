@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DatabaseBackup, MonitorDown, Save } from "lucide-react";
+import { DatabaseBackup, Download, MonitorDown, Save, Upload } from "lucide-react";
 import Link from "next/link";
 import { api, auth, download, type Settings, type User } from "@/lib/api";
+import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
 import { roleLabel, useSession } from "@/lib/session";
-import { Button, buttonStyles, Card, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
+import { formatDateTime } from "@/lib/utils";
+import { PrintArea } from "@/components/receipt";
+import { Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
@@ -273,16 +276,20 @@ function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }
             ]}
           />
         </Field>
-        <Toggle checked={f.autoPrint} onChange={(v) => set("autoPrint", v)} label="Sotuvdan keyin chekni avtomatik chop etish" />
-        <div className="rounded-2xl bg-raised p-4 text-[13px] shadow-soft-sm">
-          <p className="font-medium">Chek printerini ulash</p>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
-            <li>Printerni (58 yoki 80 mm termoprinter) kompyuterga ulang va drayverini oʻrnating.</li>
-            <li>Windows sozlamalarida uni <b className="text-ink">asosiy (default) printer</b> qilib belgilang.</li>
-            <li>Kassani <b className="text-ink">«Kassa.bat»</b> fayli orqali oching: shunda chek soʻrovsiz, darhol printerdan chiqadi.</li>
-          </ol>
-          <p className="mt-2 text-muted">Fiskal kassa apparati ulangandan keyin fiskal chekni apparatning oʻzi chiqaradi. Bu yerdagi chek esa mijoz nusxasi boʻladi.</p>
-        </div>
+        <Toggle checked={f.autoPrint} onChange={(v) => set("autoPrint", v)} label="Sotuvdan keyin chekni avtomatik chop etish" hint="Windows ilovasida — soʻrovsiz, tanlangan chek printeriga. Chek kompyuterga fayl boʻlib saqlanmaydi" />
+        <Toggle checked={f.autoClose} onChange={(v) => set("autoClose", v)} label="Chek oynasi oʻzi yopilsin (3 soniyada)" hint="Kassa darhol yangi sotuvga tayyor. Nasiya sotuvda oyna ochiq qoladi" />
+        {desktop() ? (
+          <ReceiptPrinter />
+        ) : (
+          <div className="rounded-2xl bg-raised p-4 text-[13px] shadow-soft-sm">
+            <p className="font-medium">Chek printerini ulash (brauzer)</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
+              <li>Printerni (58 yoki 80 mm termoprinter) kompyuterga ulang va drayverini oʻrnating.</li>
+              <li>Windows sozlamalarida uni <b className="text-ink">asosiy (default) printer</b> qilib belgilang.</li>
+              <li>Kassani <b className="text-ink">«Kassa.bat»</b> fayli orqali oching yoki Windows ilovasini oʻrnating: shunda chek soʻrovsiz, darhol printerdan chiqadi.</li>
+            </ol>
+          </div>
+        )}
         <Toggle checked={f.allowPriceEdit} onChange={(v) => set("allowPriceEdit", v)} label="Kassirga narxni oʻzgartirishga ruxsat" hint="Oʻchiq boʻlsa, faqat ega/menejer oʻzgartiradi; har oʻzgarish jurnalga yoziladi" />
         <Toggle checked={f.markingRequired} onChange={(v) => set("markingRequired", v)} label="Markirovka kodini skanerlash majburiy" hint="Markirovkalangan tovarni kodsiz sotib boʻlmaydi" />
       </div>
@@ -392,12 +399,21 @@ function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => 
       />
       <div className="mt-3 text-[13px] text-muted">
         {f.mode === "manual" && (
-          <ol className="list-decimal space-y-1 pl-5">
-            <li>Sotuvni kassada yakunlang — ekranda ERA uchun roʻyxat (tovar, MXIK, toʻlov turi) chiqadi.</li>
-            <li>PAX A930 dagi ERA ilovasida «Savdo» qilib, xuddi shu tovar va summani uring.</li>
-            <li>ERA chiqargan chekdagi QR-kodni skaner bilan oʻqiting — chek raqami va fiskal imzo avtomatik biriktiriladi.</li>
-            <li>Qaytarishda ham xuddi shunday: ERA’da «Xaridni qaytarish», keyin QR.</li>
-          </ol>
+          <div className="flex flex-col gap-3">
+            <Toggle
+              checked={f.requireScan}
+              onChange={(v) => set("requireScan", v)}
+              label="ERA chekidagi QR-kodni kassada skanerlash"
+              hint={f.requireScan ? "Har chekdan keyin QR soʻraladi; skanerlanmagan cheklar «urilmagan» roʻyxatida turadi" : "Oʻchiq: chek urilgach oyna oʻzi yopiladi, QR soʻralmaydi. Fiskal chekni ERA terminali chiqaradi"}
+            />
+            {f.requireScan && (
+              <ol className="list-decimal space-y-1 pl-5">
+                <li>Sotuvni kassada yakunlang — ekranda ERA uchun roʻyxat (tovar, MXIK, toʻlov turi) chiqadi.</li>
+                <li>PAX A930 dagi ERA ilovasida «Savdo» qilib, xuddi shu tovar va summani uring.</li>
+                <li>ERA chiqargan chekdagi QR-kodni skaner bilan oʻqiting — chek raqami va fiskal imzo avtomatik biriktiriladi.</li>
+              </ol>
+            )}
+          </div>
         )}
         {f.mode === "api" && "ERA·API: sotuv avtomatik ERA serveriga yuboriladi (ERA hujjati asosida sozlanadi)."}
         {f.mode === "off" && "Fiskal chek bilan bogʻlanmaydi (faqat sinov uchun — haqiqiy savdoda ishlatmang)."}
@@ -425,33 +441,247 @@ function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => 
   );
 }
 
-function Backup() {
+function ReceiptPrinter() {
   const toast = useToast();
-  const [busy, setBusy] = useState(false);
+  const { settings } = useSession();
+  const [test, setTest] = useState(false);
+  const [list, setList] = useState<PrinterInfo[] | null>(null);
+  const [selected, setSelected] = useState("");
+  const load = async () => {
+    const d = desktop();
+    if (!d?.printers) return setList([]);
+    const r = await d.printers();
+    setList(r.printers);
+    setSelected(r.selected);
+  };
+  useEffect(() => {
+    void load(); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+  const real = (list ?? []).filter((p) => !p.virtual);
   return (
-    <Card title="Zaxira nusxa">
-      <p className="text-[13px] text-muted">Butun bazaning (tovarlar, sotuvlar, buxgalteriya) toʻliq nusxasini yuklab oling. Har hafta flesh yoki bulutga saqlab qoʻyish tavsiya etiladi.</p>
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
-        <Link href="/download" className={buttonStyles("ghost")}>
-          <MonitorDown /> Windows ilovasini yuklab olish
-        </Link>
+    <div className="rounded-2xl bg-raised p-4 text-[13px] shadow-soft-sm">
+      <p className="font-medium">Chek printeri</p>
+      <p className="mt-1 text-muted">Chek shu printerdan soʻrovsiz chiqadi. «PDF», «XPS», «OneNote» kabi faylga saqlovchi printerlar ishlatilmaydi — chekni PDF qilib saqlash kerak boʻlsa, chek oynasidagi «PDF saqlash» tugmasini bosing.</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Select
+          value={selected}
+          onChange={async (e) => {
+            setSelected(e.target.value);
+            await desktop()?.setPrinter?.(e.target.value);
+            toast("Chek printeri saqlandi");
+          }}
+          className="h-10 min-w-60 flex-1"
+          aria-label="Chek printeri"
+        >
+          <option value="">Avtomatik (asosiy printer, faylga saqlovchilarsiz)</option>
+          {real.map((p) => (
+            <option key={p.name} value={p.name}>
+              {p.displayName || p.name}
+              {p.isDefault ? " (asosiy)" : ""}
+            </option>
+          ))}
+        </Select>
+        <Button variant="soft" onClick={() => void load()}>
+          Yangilash
+        </Button>
         <Button
           variant="soft"
-          busy={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await download("/api/settings/backup", undefined, "uboxpos.db");
-            } catch (e) {
-              toast((e as Error).message, "bad");
-            } finally {
-              setBusy(false);
-            }
+          onClick={() => {
+            setTest(true);
+            window.setTimeout(async () => {
+              const r = await printPage();
+              setTest(false);
+              const err = printError(r);
+              toast(err ?? `Sinov cheki: ${r.printer ?? "printer"}`, err ? "bad" : "ok");
+            }, 150);
           }}
         >
-          <DatabaseBackup /> Zaxira nusxani yuklab olish
+          Sinov chop etish
         </Button>
       </div>
+      {test && (
+        <PrintArea width={settings?.pos.receiptWidth ?? 80}>
+          <div style={{ textAlign: "center", fontWeight: 700 }}>{settings?.pharmacy.name}</div>
+          <div style={{ textAlign: "center" }}>Sinov cheki — printer ishlayapti</div>
+          <div style={{ textAlign: "center" }}>{new Date().toLocaleString("uz-UZ")}</div>
+          <div style={{ height: 12 }} />
+        </PrintArea>
+      )}
+      {list && real.length === 0 && <p className="mt-2 text-sale">Haqiqiy printer topilmadi: printerni ulang va drayverini oʻrnating.</p>}
+    </div>
+  );
+}
+
+const SECTIONS: { key: string; label: string; hint: string }[] = [
+  { key: "kassa", label: "Kassa", hint: "Cheklar, qatorlar, qaytarishlar, smenalar, pul harakatlari" },
+  { key: "klientlar", label: "Klientlar", hint: "Mijozlar, nasiya va toʻlovlar, yetkazib beruvchilar" },
+  { key: "ombor", label: "Ombor", hint: "Tovarlar, narxlar, partiyalar va muddatlar, kirimlar, inventarizatsiya" },
+  { key: "hisobotlar", label: "Hisobotlar", hint: "Umumiy, buxgalteriya (balans, moliyaviy natijalar), soliqlar" },
+  { key: "hujjatlar", label: "Hujjatlar", hint: "Ustav, shartnomalar, litsenziyalar — fayllari bilan" },
+];
+const FORMATS = [
+  ["xlsx", "Excel"],
+  ["pdf", "PDF"],
+  ["csv", "CSV"],
+  ["html", "HTML"],
+  ["json", "JSON"],
+] as const;
+
+type RestoreCheck = { products: number; sales: number; customers: number; documents: number; lastSale: string | null };
+
+function Backup() {
+  const toast = useToast();
+  const [sections, setSections] = useState<string[]>(SECTIONS.map((s) => s.key));
+  const [formats, setFormats] = useState<string[]>(["xlsx", "pdf", "csv"]);
+  const [withDb, setWithDb] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [check, setCheck] = useState<RestoreCheck | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+  const run = async (key: string, params: Record<string, string | boolean>) => {
+    setBusy(key);
+    try {
+      await download("/api/backup/export", params, "zaxira.zip");
+      toast("Tayyor — fayl yuklab olindi");
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pick = async (f: File | null) => {
+    setFile(f);
+    setCheck(null);
+    setError(null);
+    if (!f) return;
+    setBusy("check");
+    try {
+      const body = new FormData();
+      body.append("file", f);
+      setCheck(await api.post<RestoreCheck>("/api/backup/restore/check", body));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restore = async () => {
+    if (!file) return;
+    setBusy("restore");
+    setError(null);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      await api.post("/api/backup/restore", body);
+      auth.clear();
+      // To'liq qayta yuklash: tiklangan bazadagi sozlama va foydalanuvchilar bilan noldan
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    } catch (e) {
+      setConfirm(false);
+      setError((e as Error).message);
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card title="Zaxira: yuklab olish va tiklash" className="xl:col-span-2">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
+            <p className="text-[14px] font-medium">Bitta tugma — toʻliq zaxira</p>
+            <p className="mt-1 text-[13px] text-muted">Hamma boʻlim (Excel, PDF, CSV) va bazaning toʻliq nusxasi — bitta ZIP faylda. Shu faylni yangi kompyuterdagi Ubox POS’ga «Zaxiradan tiklash» orqali yuklasangiz, ish qayerda toʻxtagan boʻlsa — oʻsha yerdan davom etadi.</p>
+            <div className="mt-3 flex justify-end">
+              <Button busy={busy === "full"} disabled={!!busy} onClick={() => run("full", { db: true, formats: "xlsx,pdf,csv" })}>
+                <DatabaseBackup /> Toʻliq zaxirani yuklab olish
+              </Button>
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Yoki tanlab: boʻlimlar</p>
+            <div className="flex flex-col gap-2.5">
+              {SECTIONS.map((sec) => (
+                <div key={sec.key} className="flex items-center justify-between gap-3">
+                  <Toggle checked={sections.includes(sec.key)} onChange={() => setSections((s) => toggle(s, sec.key))} label={sec.label} hint={sec.hint} />
+                  <Button variant="ghost" className="h-9 shrink-0 px-3 text-[13px]" busy={busy === sec.key} disabled={!!busy || !formats.length} onClick={() => run(sec.key, { sections: sec.key, formats: formats.join(",") })}>
+                    Faqat shu
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Formatlar</p>
+            <div className="flex flex-wrap gap-x-5 gap-y-2.5">
+              {FORMATS.map(([k, label]) => (
+                <Toggle key={k} checked={formats.includes(k)} onChange={() => setFormats((s) => toggle(s, k))} label={label} />
+              ))}
+            </div>
+          </div>
+          <Toggle checked={withDb} onChange={setWithDb} label="Bazaning toʻliq nusxasini ham qoʻshish" hint="Tiklash va boshqa kompyuterga koʻchirish uchun kerak" />
+          <div className="flex justify-end">
+            <Button
+              variant="soft"
+              busy={busy === "custom"}
+              disabled={!!busy || !sections.length || (!formats.length && !withDb)}
+              onClick={() => run("custom", { sections: sections.join(","), formats: formats.join(","), db: withDb })}
+            >
+              <Download /> Tanlanganlarni yuklab olish
+            </Button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-4">
+          <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
+            <p className="text-[14px] font-medium">Zaxiradan tiklash (import)</p>
+            <p className="mt-1 text-[13px] text-muted">Toʻliq zaxira paketini (.zip) yoki baza faylini (.db) tanlang. Hozirgi maʼlumotlar tanlangan nusxa bilan almashtiriladi — oldin ular avtomatik «oldin-tiklash» nusxasi boʻlib saqlanadi. Tiklangach hamma qayta kiradi (login va parollar nusxadagidek).</p>
+            <label className={buttonStyles("soft", "mt-3 cursor-pointer")}>
+              <Upload /> Faylni tanlash
+              <input type="file" accept=".zip,.db" className="hidden" onChange={(e) => void pick(e.target.files?.[0] ?? null)} />
+            </label>
+            {file && <p className="mt-2 truncate text-[13px]">{file.name}</p>}
+            {busy === "check" && <p className="mt-2 text-[13px] text-muted">Tekshirilmoqda…</p>}
+            {check && (
+              <div className="mt-3 rounded-xl border border-line p-3 text-[13px]">
+                <p className="font-medium text-ok">Nusxa butun va yaroqli</p>
+                <p className="mt-1 text-muted">
+                  {check.products} ta tovar · {check.sales} ta chek · {check.customers} ta mijoz · {check.documents} ta hujjat
+                  {check.lastSale ? ` · oxirgi sotuv ${formatDateTime(check.lastSale)}` : ""}
+                </p>
+                <div className="mt-3 flex justify-end">
+                  <Button variant="danger" disabled={!!busy} onClick={() => setConfirm(true)}>
+                    Shu nusxadan tiklash
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div className="mt-2">
+              <ErrorNote message={error} />
+            </div>
+          </div>
+          <p className="text-[13px] text-muted">Server har kuni avtomatik nusxa oladi (oxirgi 30 kun). Shunga qaramay haftasiga bir marta toʻliq zaxirani flesh yoki bulutga saqlab qoʻying.</p>
+          <div className="flex justify-end">
+            <Link href="/download" className={buttonStyles("ghost")}>
+              <MonitorDown /> Windows ilovasini yuklab olish
+            </Link>
+          </div>
+        </div>
+      </div>
+      <Confirm
+        open={confirm}
+        danger
+        busy={busy === "restore"}
+        title="Maʼlumotlar zaxiradagi bilan almashtirilsinmi?"
+        text="Hozirgi baza avval «oldin-tiklash» nusxasi boʻlib saqlanadi. Tiklangach barcha foydalanuvchilar qayta kiradi."
+        confirmLabel="Tiklash"
+        onCancel={() => setConfirm(false)}
+        onConfirm={restore}
+      />
     </Card>
   );
 }

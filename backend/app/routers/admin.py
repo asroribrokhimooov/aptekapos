@@ -170,7 +170,7 @@ def _settings_out(group: str, value: dict, me: User) -> dict:
     """Maxfiy kalit hech kimga ochiq berilmaydi; egadan boshqalarga faqat ishiga kerakli sozlamalar."""
     if group == "fiscal":
         if me.role != "owner":
-            return {"mode": value["mode"]}
+            return {"mode": value["mode"], "requireScan": value.get("requireScan", False)}
         return {**value, "apiKey": store.MASK if value.get("apiKey") else ""}
     return value
 

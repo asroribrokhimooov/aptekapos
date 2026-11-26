@@ -31,6 +31,7 @@ DEFAULTS: dict[str, dict] = {
         "markingRequired": False,
         "receiptWidth": 80,
         "autoPrint": True,
+        "autoClose": True,  # chek chop etilgach oyna o'zi yopiladi, kassa yangi sotuvga tayyor
         "returnDays": 14,
     },
     "stock": {
@@ -63,6 +64,9 @@ DEFAULTS: dict[str, dict] = {
     "fiscal": {
         # manual — kassir ERA terminalida (PAX A930) uradi va chekdagi QR-ni skanerlaydi; api — ERA·API (bulut)
         "mode": "manual",
+        # ERA chekidagi QR-kodni kassada skanerlash shartmi. O'chiq bo'lsa — chek urilgach oyna o'zi yopiladi,
+        # sotuvlar «urilmagan» deb navbatda turmaydi (fiskal chekni ERA terminalining o'zi chiqaradi)
+        "requireScan": False,
         "deviceModel": "PAX A930 (ERA)",
         # Fiskal modul raqami (chekda "FM ID", UZ bilan boshlanadi). To'ldirilsa — boshqa apparat cheki qabul qilinmaydi
         "fmId": "",

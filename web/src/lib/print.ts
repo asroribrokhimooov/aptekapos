@@ -1,6 +1,14 @@
 "use client";
 
-type DesktopBridge = { print: () => Promise<{ ok: boolean; reason?: string }> };
+export type PrintResult = { ok: boolean; reason?: string; printer?: string };
+export type PrinterInfo = { name: string; displayName: string; isDefault: boolean; virtual: boolean };
+
+type DesktopBridge = {
+  print: () => Promise<PrintResult>;
+  printers?: () => Promise<{ printers: PrinterInfo[]; selected: string }>;
+  setPrinter?: (name: string) => Promise<{ ok: boolean }>;
+  savePdf?: (name: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean }>;
+};
 
 /** Windows ilovasida ishlayaptimi (desktop/preload.js ko'prigi bor). */
 export function desktop(): DesktopBridge | null {
@@ -8,13 +16,45 @@ export function desktop(): DesktopBridge | null {
   return (window as unknown as { aptekaDesktop?: DesktopBridge }).aptekaDesktop ?? null;
 }
 
+const REASONS: Record<string, string> = {
+  "no-printer": "Chek printeri topilmadi. Sozlamalar → Kassa → «Chek printeri» da printerni tanlang",
+  forbidden: "Chop etishga ruxsat yoʻq",
+};
+
 /**
  * Sahifani (chek/hisobotni) chop etish.
- * Windows ilovasida — so'rov oynasisiz asosiy (default) printerga; printer topilmasa ilova o'zi tanlash oynasini ochadi.
+ * Windows ilovasida — so'rov oynasisiz tanlangan chek printeriga (PDF/XPS kabi «faylga saqlovchi» printerlarga
+ * hech qachon yubormaydi — chek kompyuterga fayl bo'lib saqlanmaydi). Xato bo'lsa — sababi qaytadi.
  * Brauzerda — oddiy window.print() (Kassa.bat dagi --kiosk-printing bilan u ham so'rovsiz chiqadi).
  */
-export function printPage() {
+export async function printPage(): Promise<PrintResult> {
   const d = desktop();
-  if (d) void d.print();
-  else window.print();
+  if (!d) {
+    window.print();
+    return { ok: true };
+  }
+  try {
+    return await d.print();
+  } catch {
+    return { ok: false, reason: "error" };
+  }
+}
+
+export function printError(r: PrintResult): string | null {
+  if (r.ok) return null;
+  return REASONS[r.reason ?? ""] ?? `Chek chop etilmadi${r.reason ? `: ${r.reason}` : ""}`;
+}
+
+/**
+ * Chekni PDF qilib saqlash — faqat foydalanuvchi o'zi bosganda (qayerga saqlashni o'zi tanlaydi).
+ * Brauzerda chop etish oynasi ochiladi: u yerda «PDF sifatida saqlash» tanlanadi.
+ */
+export async function savePdf(name: string): Promise<boolean> {
+  const d = desktop();
+  if (d?.savePdf) {
+    const r = await d.savePdf(name);
+    return r.ok;
+  }
+  window.print();
+  return true;
 }

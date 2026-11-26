@@ -6,12 +6,13 @@ import { api } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
 import { IntegrityCard } from "@/components/integrity";
+import { StatutoryCalendar } from "@/components/statutory";
 import { Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 
-type Tab = "check" | "pnl" | "balance" | "trial" | "journal";
+type Tab = "calendar" | "check" | "pnl" | "balance" | "trial" | "journal";
 
 export default function AccountingPage() {
-  const [tab, setTab] = useState<Tab>("pnl");
+  const [tab, setTab] = useState<Tab>("calendar");
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
   const [card, setCard] = useState<string | null>(null);
   return (
@@ -26,6 +27,7 @@ export default function AccountingPage() {
           value={tab}
           onChange={setTab}
           options={[
+            { value: "calendar", label: "Hisobot kalendari" },
             { value: "check", label: "Tekshiruv" },
             { value: "pnl", label: "Moliyaviy natijalar (2-shakl)" },
             { value: "balance", label: "Balans (1-shakl)" },
@@ -33,8 +35,9 @@ export default function AccountingPage() {
             { value: "journal", label: "Jurnal (provodkalar)" },
           ]}
         />
-        {tab !== "balance" && tab !== "check" && <DateRange value={range} onChange={setRange} />}
+        {tab !== "balance" && tab !== "check" && tab !== "calendar" && <DateRange value={range} onChange={setRange} />}
       </div>
+      {tab === "calendar" && <StatutoryCalendar />}
       {tab === "check" && <IntegrityCard />}
       {tab === "pnl" && <Pnl range={range} />}
       {tab === "balance" && <Balance onAccount={setCard} />}

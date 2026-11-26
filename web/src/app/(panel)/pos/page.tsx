@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Barcode, Clock3, CreditCard, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
+import { AlertTriangle, Barcode, Clock3, CreditCard, FileDown, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
 import { api, ApiError, type Customer, type Paged, type Product, type Sale, type Shift } from "@/lib/api";
-import { printPage } from "@/lib/print";
+import { printError, printPage, savePdf } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
@@ -324,7 +324,11 @@ export default function PosPage() {
             // Fokusni qidiruvga qaytarmaymiz: chek oynasida QR maydoni (ERA cheki uchun) fokusda turadi
             reset();
             loadShift();
-            if (settings?.pos.autoPrint) window.setTimeout(printPage, 150);
+            if (settings?.pos.autoPrint)
+              window.setTimeout(async () => {
+                const err = printError(await printPage());
+                if (err) toast(err, "bad");
+              }, 150);
           }}
         />
       )}
@@ -980,10 +984,26 @@ function PayModal({ open, total, customer, onClose, onPay }: { open: boolean; to
   );
 }
 
+/** Chek urilgach: chop etiladi va (QR skanerlash shart bo'lmasa) bir necha soniyada o'zi yopiladi. */
+const AUTO_CLOSE_SECONDS = 3;
+
 function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => void; onUpdate: (s: Sale) => void }) {
   const { settings } = useSession();
+  const toast = useToast();
   const manual = settings?.fiscal.mode === "manual";
   const needFiscal = sale.fiscal.status === "pending" || sale.fiscal.status === "error";
+  const auto = (settings?.pos.autoClose ?? true) && !needFiscal && sale.paidCredit === 0;
+  const [left, setLeft] = useState<number | null>(auto ? AUTO_CLOSE_SECONDS : null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  }, [onClose]);
+  useEffect(() => {
+    if (left === null) return;
+    const t = window.setTimeout(() => (left <= 1 ? close.current() : setLeft((v) => (v === null ? null : v - 1))), 1000);
+    return () => window.clearTimeout(t);
+  }, [left]);
+  const stop = () => setLeft(null);
   return (
     <Modal
       open
@@ -991,15 +1011,32 @@ function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => 
       title={`Chek № ${sale.number}`}
       footer={
         <>
-          <Button variant="soft" onClick={printPage}>
+          <Button
+            variant="soft"
+            onClick={async () => {
+              stop();
+              const err = printError(await printPage());
+              if (err) toast(err, "bad");
+            }}
+          >
             <Printer /> Chop etish
           </Button>
+          <Button
+            variant="soft"
+            onClick={async () => {
+              stop();
+              if (await savePdf(`chek-${sale.number}`)) toast("Chek PDF qilib saqlandi");
+            }}
+          >
+            <FileDown /> PDF saqlash
+          </Button>
           <Button autoFocus={!(manual && needFiscal)} onClick={onClose}>
-            Yangi sotuv
+            Yangi sotuv{left !== null ? ` (${left})` : ""}
           </Button>
         </>
       }
     >
+      <div onPointerDown={stop} onKeyDown={stop}>
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="neu-inset rounded-2xl p-4">
           <p className="text-[12px] text-muted">Jami</p>
@@ -1032,6 +1069,8 @@ function ReceiptModal({ sale, onClose, onUpdate }: { sale: Sale; onClose: () => 
       )}
       <div className="mt-3">
         <FiscalAttach<Sale> kind="sale" id={sale.id} fiscal={sale.fiscal} onDone={onUpdate} autoFocus={manual && needFiscal} />
+      </div>
+      {left !== null && <p className="mt-3 text-[12px] text-muted">Oyna {left} soniyada oʻzi yopiladi — toʻxtatish uchun oynani bosing.</p>}
       </div>
     </Modal>
   );

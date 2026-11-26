@@ -85,10 +85,15 @@ export const api = {
   del: <T = void>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 
-/** Fayl (Excel, zaxira) — token bilan yuklab olinadi. */
-export async function download(path: string, params?: Params, fallbackName = "fayl.xlsx") {
+/** Fayl mazmuni (token bilan) — ko'rish yoki yuklab olish uchun. */
+export async function fetchFile(path: string, params?: Params, fallbackName = "fayl.xlsx"): Promise<{ blob: Blob; name: string }> {
   const token = auth.get();
-  const res = await fetch(`${API_URL}${path}${qs(params)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}${qs(params)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  } catch {
+    throw new Error("Server bilan aloqa yoʻq");
+  }
   if (!res.ok) {
     let message = "Faylni yuklab boʻlmadi";
     try {
@@ -99,8 +104,13 @@ export async function download(path: string, params?: Params, fallbackName = "fa
   }
   const cd = res.headers.get("Content-Disposition") ?? "";
   const match = /filename\*=UTF-8''([^;]+)/.exec(cd) ?? /filename="?([^";]+)"?/.exec(cd);
-  const name = match ? decodeURIComponent(match[1]) : fallbackName;
-  const url = URL.createObjectURL(await res.blob());
+  return { blob: await res.blob(), name: match ? decodeURIComponent(match[1]) : fallbackName };
+}
+
+/** Fayl (Excel, zaxira) — token bilan yuklab olinadi. Windows ilovasida qayerga saqlashni foydalanuvchi tanlaydi. */
+export async function download(path: string, params?: Params, fallbackName = "fayl.xlsx") {
+  const { blob, name } = await fetchFile(path, params, fallbackName);
+  const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -314,7 +324,7 @@ export type Shift = {
 export type Settings = {
   pharmacy: { name: string; legalName: string; inn: string; address: string; phone: string; receiptHeader: string; receiptFooter: string };
   tax: { regime: "turnover" | "vat"; turnoverRate: number; vatRate: number; profitRate: number; pitRate: number; socialRate: number };
-  pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; returnDays: number };
+  pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; autoClose: boolean; returnDays: number };
   stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
   customers: { defaultCreditLimit: number; overdueDays: number };
   notify: {
@@ -335,7 +345,7 @@ export type Settings = {
     onShiftDiff: boolean;
     onLowStock: boolean;
   };
-  fiscal: { mode: "off" | "manual" | "api"; deviceModel: string; fmId: string; apiUrl: string; apiKey: string };
+  fiscal: { mode: "off" | "manual" | "api"; requireScan: boolean; deviceModel: string; fmId: string; apiUrl: string; apiKey: string };
 };
 
 export type Paged<T> = { total: number; items: T[] };

@@ -24,7 +24,8 @@ export type Area =
   | "audit"
   | "staff"
   | "settings"
-  | "settings-write";
+  | "settings-write"
+  | "documents";
 
 const ALL: Role[] = ["owner", "manager", "accountant", "storekeeper", "cashier"];
 const MANAGE: Role[] = ["owner", "manager"];
@@ -52,6 +53,7 @@ const rules: Record<Area, Role[]> = {
   staff: ["owner"],
   settings: ALL,
   "settings-write": ["owner"],
+  documents: FINANCE,
 };
 
 export const roleLabel: Record<Role, string> = { owner: "Egasi", manager: "Menejer", accountant: "Buxgalter", storekeeper: "Omborchi", cashier: "Kassir" };

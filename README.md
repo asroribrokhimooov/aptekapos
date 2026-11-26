@@ -159,7 +159,8 @@ Har bir operatsiya ikki joyga yoziladi: operatsiyaning o'zi (pul harakati, parti
 
 Aptekadagi fiskal kassa — **PAX A930** (Android smart-terminal) va unda **ERA** virtual kassa ilovasi (chekda «FM ID», «Fiskal imzo» va soliq.uz QR-kodi bor). Ikki rejim bor (Sozlamalar → Fiskal apparat):
 
-**1. ERA terminali (QR skaner) — hozir ishlaydi, standart.**
+**1. ERA terminali — hozir ishlaydi, standart.**
+1.1.5 dan boshlab QR skanerlash **ixtiyoriy** (standart: o'chiq). O'chiq bo'lsa: chek urilgach chek printerdan chiqadi va oyna 3 soniyada o'zi yopiladi, sotuvlar «urilmagan» navbatida turmaydi — fiskal chekni ERA terminalining o'zi chiqaradi. Yoqilsa (Sozlamalar → Fiskal apparat → «ERA chekidagi QR-kodni kassada skanerlash») — quyidagi tartib:
 1. Kassada sotuvni yakunlang — oynada ERA uchun ro'yxat chiqadi: tovarlar, **MXIK kodlari**, narx, to'lov turi (naqd/karta).
 2. A930 dagi ERA'da «Savdo» qilib, shu tovarlar va summani uring.
 3. ERA chiqargan chekdagi **QR-kodni** kassa skaneri bilan o'qiting (kursor «QR-kodni skanerlang» maydonida turadi) — chek raqami, fiskal imzo va FM ID sotuvga avtomatik biriktiriladi. QR o'qilmasa, chek raqamini qo'lda yozing.
@@ -180,9 +181,32 @@ ERA qo'llab-quvvatlash: +998 78 120-23-23, info@era.uz, Telegram: t.me/eramarkin
 
 Har bir tovarda **MXIK (IKPU) kodi** va o'lchov birligi kodi to'ldirilgan bo'lishi kerak (tasnif.soliq.uz) — ERA ham shu kodni talab qiladi.
 
-## Zaxira nusxa
+## Zaxira: yuklab olish va tiklash
 
-Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BACKUP_DIR` ni boshqa diskka yoki Google Drive/OneDrive papkasiga yo'naltiring. Qo'lda: Sozlamalar → «Zaxira nusxani yuklab olish».
+Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BACKUP_DIR` ni boshqa diskka yoki Google Drive/OneDrive papkasiga yo'naltiring.
+
+**Sozlamalar → Zaxira** (faqat ega):
+- **«To'liq zaxirani yuklab olish»** — bitta tugma: barcha bo'limlar (Kassa, Klientlar, Ombor, Hisobotlar, Hujjatlar) Excel, PDF va CSV ko'rinishida + bazaning to'liq nusxasi (`baza/uboxpos.db`) — bitta ZIP paketda.
+- Tanlab: istalgan bo'lim(lar) va format(lar) — Excel, PDF, CSV, HTML, JSON. Bitta bo'lim + bitta format bo'lsa — o'sha fayl o'zi, aks holda ZIP.
+- **«Zaxiradan tiklash»** — paket (.zip) yoki baza (.db) tanlanadi, avval tekshiriladi (nechta tovar, chek, mijoz, hujjat), so'ng hozirgi baza `oldin-tiklash-*.db` bo'lib saqlanadi va nusxa yoziladi. Yangi kompyuterga ko'chirganda ish qayerda to'xtagan bo'lsa — o'sha yerdan davom etadi (ochiq smena, kechiktirilgan cheklar, raqamlash, qarzlar, qoldiqlar, buxgalteriya, hujjatlar, loginlar).
+
+API: `GET /api/backup/export?sections=kassa,ombor&formats=xlsx,pdf&db=true`, `POST /api/backup/restore/check`, `POST /api/backup/restore`.
+
+## Hujjatlar (tekshiruv uchun)
+
+**Boshqaruv → Hujjatlar**: korxona ustavi, ta'sischilar hujjatlari, davlat ro'yxatidan o'tganlik guvohnomasi, litsenziyalar, shartnomalar, xodimlar hujjatlari, sanitariya/veterinariya xulosalari, sertifikatlar. Fayllar (PDF, rasm, Word, Excel, 25 MB gacha) bazada saqlanadi — zaxira paketiga ham kiradi. Amal qilish muddati tugashiga 30 kun qolganda ogohlantiradi. **«Tekshiruv uchun»** — hammasini katta ro'yxatda ochib ko'rsatish, **«Hammasi (ZIP)»** — turlari bo'yicha papkalarda bitta faylda. Ko'rish/yuklash — ega, menejer, buxgalter; o'chirish — ega, menejer.
+
+## Buxgalteriya hisobot kalendari
+
+**Buxgalteriya → Hisobot kalendari**: kichik korxona (MChJ) — veterinariya aptekasi uchun qonunchilikdagi davriy hisobotlar, muddati bilan, davr tugashi bilan tizim ma'lumotidan avtomatik tayyor (PDF/Excel), «Topshirildi» belgisi, yil bo'yicha hammasini bitta ZIP'da olish:
+- har oy, keyingi oyning 15-sanasigacha: aylanmadan olinadigan soliq (SK 470-m.), JShDS va ijtimoiy soliq (SK 389, 407-m.);
+- yillik: aylanma soliq va JShDS/ijtimoiy soliq — 15-fevral; moliyaviy hisobot (1-shakl balans, 2-shakl moliyaviy natijalar) — 1-mart (Nizom, AV 3567-son); mol-mulk solig'i — 1-mart, yer solig'i — 20-yanvar (ob'ekt bo'lsa); statistika hisoboti — stat.uz;
+- QQS rejimida: QQS — har oy 20-sanagacha, foyda solig'i — chorakdan keyingi oyning 20-sanasigacha va yillik 1-mart.
+Muddat shanba/yakshanbaga to'g'ri kelsa — keyingi ish kuni (bayramlar hisobga olinmagan). Qonunchilik o'zgarishi mumkin — buxgalter bilan tekshiring.
+
+## Chek printeri (Windows ilovasi)
+
+Sozlamalar → Kassa → **«Chek printeri»**: chek so'rovsiz shu printerdan chiqadi. «Microsoft Print to PDF», XPS, OneNote kabi faylga saqlovchi printerlar hech qachon ishlatilmaydi — chek kompyuterga avtomatik fayl bo'lib saqlanmaydi. Printer topilmasa kassir «Chek printeri topilmadi» xabarini ko'radi. Chekni PDF qilish kerak bo'lsa — chek oynasidagi **«PDF saqlash»** (qayerga saqlashni o'zingiz tanlaysiz). Tanlov `%APPDATA%\AptekaPOS\desktop.json` da.
 
 ## Yangilash
 

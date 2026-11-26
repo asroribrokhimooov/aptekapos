@@ -10,7 +10,18 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
 
-MAX_BODY = 12 * 1024 * 1024  # Excel import 10 MB + zaxira
+MAX_BODY = 12 * 1024 * 1024  # Excel import 10 MB
+# Kattaroq so'rov faqat shu manzillarga: hujjat fayli (25 MB) va zaxiradan tiklash (butun baza)
+BIG_BODY = {"/api/documents": 26 * 1024 * 1024, "/api/backup/restore": 512 * 1024 * 1024}
+
+
+def body_limit(path: str) -> int:
+    for prefix, limit in BIG_BODY.items():
+        if path == prefix or path.startswith(prefix + "/"):
+            return limit
+    return MAX_BODY
+
+
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 HEADERS = {
@@ -48,7 +59,7 @@ class Guard:
             if not same and origin.rstrip("/").lower() not in self.origins:
                 return JSONResponse({"detail": "Boshqa saytdan yuborilgan so'rov rad etildi"}, 403)
         length = headers.get("content-length", "")
-        if length.isdigit() and int(length) > MAX_BODY:
+        if length.isdigit() and int(length) > body_limit(scope["path"]):
             return JSONResponse({"detail": "So'rov hajmi juda katta"}, 413)
         return None
 
@@ -59,6 +70,7 @@ class Guard:
             return  # websocket ishlatilmaydi
 
         path: str = scope["path"]
+        limit = body_limit(path)
         received = 0
 
         async def limited():
@@ -66,7 +78,7 @@ class Guard:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > MAX_BODY:  # Content-Length siz (bo'lak-bo'lak) yuborilgan katta so'rov
+                if received > limit:  # Content-Length siz (bo'lak-bo'lak) yuborilgan katta so'rov
                     raise ValueError("So'rov hajmi juda katta")
             return message
 
@@ -123,6 +135,7 @@ class Panel:
                     " ".join(("script-src 'self'", *hashes)),
                     "style-src 'self' 'unsafe-inline'",
                     "img-src 'self' data: blob:",
+                    "frame-src 'self' blob:",
                     "font-src 'self' data:",
                     "connect-src 'self'",
                     "object-src 'none'",

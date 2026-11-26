@@ -59,6 +59,13 @@ ACTION_LABELS = {
     "staff.update": "Xodimni o'zgartirdi",
     "settings.update": "Sozlamalarni o'zgartirdi",
     "settings.backup": "Zaxira nusxa oldi",
+    "backup.export": "Ma'lumotlarni yuklab oldi (zaxira)",
+    "backup.restore": "Zaxira nusxadan tikladi",
+    "document.create": "Hujjat yukladi",
+    "document.update": "Hujjatni o'zgartirdi",
+    "document.delete": "Hujjatni o'chirdi",
+    "document.pack": "Barcha hujjatlarni yuklab oldi",
+    "statutory.download": "Buxgalteriya hisobotini yuklab oldi",
     "profile.password": "Parolini almashtirdi",
     "profile.pin": "PIN kodini almashtirdi",
 }

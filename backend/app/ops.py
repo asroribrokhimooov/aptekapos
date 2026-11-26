@@ -535,7 +535,9 @@ async def create_sale(
     sale.cost_total, sale.vat_total = cost_total, vat_total
 
     fiscal_cfg = await store.get(session, "fiscal")
-    sale.fiscal_status = "none" if fiscal_cfg["mode"] == "off" else "pending"
+    # API — chek serverga yuboriladi (natija kutiladi); ERA terminali — QR skanerlash yoqilgan bo'lsagina navbatda turadi
+    tracked = fiscal_cfg["mode"] == "api" or (fiscal_cfg["mode"] == "manual" and fiscal_cfg["requireScan"])
+    sale.fiscal_status = "pending" if tracked else "none"
 
     # Pul harakati
     common = {

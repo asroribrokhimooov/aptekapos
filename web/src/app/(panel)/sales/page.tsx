@@ -2,9 +2,9 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Ban, Printer, RotateCcw, Search } from "lucide-react";
+import { Ban, FileDown, Printer, RotateCcw, Search } from "lucide-react";
 import { api, type Paged, type Sale, type SaleReturn } from "@/lib/api";
-import { printPage } from "@/lib/print";
+import { printError, printPage, savePdf } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { formatDateTime, formatNumber, formatPrice, isoDate, saleStatusLabel } from "@/lib/utils";
@@ -263,8 +263,22 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
       footer={
         sale && (
           <>
-            <Button variant="soft" onClick={printPage}>
+            <Button
+              variant="soft"
+              onClick={async () => {
+                const err = printError(await printPage());
+                if (err) toast(err, "bad");
+              }}
+            >
               <Printer /> Chop etish
+            </Button>
+            <Button
+              variant="soft"
+              onClick={async () => {
+                if (await savePdf(`chek-${sale.number}`)) toast("Chek PDF qilib saqlandi");
+              }}
+            >
+              <FileDown /> PDF saqlash
             </Button>
             {can("pos") && sale.status !== "void" && sale.status !== "returned" && (
               <>

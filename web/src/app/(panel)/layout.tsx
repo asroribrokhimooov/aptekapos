@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Ellipsis,
   FileText,
+  FolderLock,
   Landmark,
   LayoutGrid,
   Lock,
@@ -76,6 +77,7 @@ const groups: { title: string; items: NavItem[] }[] = [
   {
     title: "Boshqaruv",
     items: [
+      { href: "/documents", label: "Hujjatlar", icon: FolderLock, area: "documents" },
       { href: "/audit", label: "Jurnal", icon: ScrollText, area: "audit" },
       { href: "/staff", label: "Xodimlar", icon: ShieldCheck, area: "staff" },
       { href: "/settings", label: "Sozlamalar", icon: Settings, area: "settings" },

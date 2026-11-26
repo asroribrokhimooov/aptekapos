@@ -14,6 +14,7 @@ const csp = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "frame-src 'self' blob:",
   "font-src 'self' data:",
   `connect-src 'self' ${api} ${api.replace("localhost", "127.0.0.1")}`,
   "frame-ancestors 'none'",

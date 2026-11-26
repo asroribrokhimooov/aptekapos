@@ -72,6 +72,7 @@ def prune(keep: int = KEEP) -> None:
         (("auto-*.db",), keep),
         ((f"{MANUAL}-*.db", "aptekapos-*.db"), KEEP_MANUAL),
         (("yangilash-*.db",), 5),
+        (("oldin-tiklash-*.db",), 5),
     )
     for patterns, count in groups:
         files = [f for p in patterns for f in folder().glob(p)]

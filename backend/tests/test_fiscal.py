@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 import httpx
+import pytest
 from conftest import fund, make_product, make_user, receive
 from test_flow import trial_ok
 
@@ -12,11 +13,18 @@ from app.db import now  # noqa: E402
 ERA_QR = "https://ofd.soliq.uz/check?t=UZ210317250177&r=145&c=20261123111832&s=905173425389"
 
 
+@pytest.fixture(autouse=True)
+async def _scan_required(client, owner):
+    """Bu sinovlar QR skanerlash oqimini tekshiradi — sozlamada yoqiladi (standart: o'chiq)."""
+    res = await client.patch("/api/settings/fiscal", json={"requireScan": True}, headers=owner)
+    assert res.status_code == 200, res.text
+
+
 def qr(n: int, sign: str, t: str = "UZ210317250177", when=None) -> str:
     return f"https://ofd.soliq.uz/check?t={t}&r={n}&c={(when or now()):%Y%m%d%H%M%S}&s={sign}"
 
 
-def test_parse_ofd_qr():
+async def test_parse_ofd_qr():
     r = fiscal.parse_ofd_qr(ERA_QR)
     assert r and r.number == "145" and r.sign == "905173425389" and r.terminal == "UZ210317250177"
     assert r.time and r.time.year == 2026 and r.time.hour == 11 and r.time.second == 32

@@ -20,6 +20,7 @@ const DB_DIR = path.join(DATA, "data");
 const DB_FILE = path.join(DB_DIR, "aptekapos.db");
 const LOG_DIR = path.join(DATA, "logs");
 const DEFAULT_BACKUPS = path.join(DATA, "backups");
+const DESKTOP_CFG = path.join(DATA, "desktop.json"); // ilova sozlamalari (chek printeri)
 const PREFERRED_PORT = 8765;
 
 // O'rnatilgan ilovada — resources\, ishlab chiqishda (npm start) — repodagi yig'ilgan fayllar
@@ -355,6 +356,7 @@ const webPreferences = () => ({
   sandbox: true,
   webviewTag: false,
   spellcheck: false,
+  plugins: true, // Hujjatlar bo'limida PDF (ustav, shartnoma) ilova ichida ochilsin
   devTools: !app.isPackaged || process.env.UBOXPOS_DEVTOOLS === "1",
 });
 
@@ -425,16 +427,83 @@ function createWindow() {
 
 app.on("web-contents-created", (_e, contents) => guard(contents));
 
-// Chek va hisobotlar: so'rov oynasisiz asosiy (default) printerga; printer bo'lmasa yoki xato bo'lsa — tanlash oynasi
-ipcMain.handle("apteka:print", (e) => {
-  if (!sameOrigin(e.senderFrame?.url || "")) return { ok: false, reason: "forbidden" };
+// ------------------------------------------------------------------ chop etish
+
+// Faylga "chop etadigan" virtual printerlar: chek ularga yuborilmaydi (aks holda har chek kompyuterga PDF bo'lib saqlanadi)
+const VIRTUAL_PRINTER = /pdf|xps|onenote|fax|document writer|send to|print to file|faylga/i;
+
+function readCfg() {
+  try {
+    return JSON.parse(fs.readFileSync(DESKTOP_CFG, "utf8")) || {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCfg(patch) {
+  const cfg = { ...readCfg(), ...patch };
+  fs.writeFileSync(DESKTOP_CFG, JSON.stringify(cfg, null, 2), "utf8");
+  return cfg;
+}
+
+function isVirtual(p) {
+  return VIRTUAL_PRINTER.test(`${p.name} ${p.displayName || ""} ${(p.options && p.options["printer-make-and-model"]) || ""}`);
+}
+
+/** Chek qaysi printerga: tanlangani (ulangan bo'lsa) → asosiy (virtual bo'lmasa) → birinchi haqiqiy printer. */
+async function receiptPrinter(wc) {
+  const list = await wc.getPrintersAsync();
+  const real = list.filter((p) => !isVirtual(p));
+  const chosen = readCfg().printer;
+  return real.find((p) => p.name === chosen) || real.find((p) => p.isDefault) || real[0] || null;
+}
+
+function trusted(e) {
+  return sameOrigin(e.senderFrame?.url || "");
+}
+
+// Chek va hisobotlar: so'rov oynasisiz chek printeriga. Printer topilmasa — oyna ochilmaydi, faylga saqlanmaydi,
+// sababi kassaga qaytadi (kassir "Printer topilmadi" xabarini ko'radi).
+ipcMain.handle("apteka:print", async (e) => {
+  if (!trusted(e)) return { ok: false, reason: "forbidden" };
   const wc = e.sender;
+  const printer = await receiptPrinter(wc);
+  if (!printer) return { ok: false, reason: "no-printer" };
   return new Promise((resolve) => {
-    wc.print({ silent: true, printBackground: true }, (ok, reason) => {
-      if (ok) return resolve({ ok: true });
-      wc.print({ silent: false, printBackground: true }, (ok2, reason2) => resolve({ ok: ok2, reason: reason2 || reason }));
-    });
+    wc.print({ silent: true, printBackground: true, deviceName: printer.name }, (ok, reason) =>
+      resolve(ok ? { ok: true, printer: printer.displayName || printer.name } : { ok: false, reason: reason || "printer xatosi", printer: printer.name }),
+    );
   });
+});
+
+ipcMain.handle("apteka:printers", async (e) => {
+  if (!trusted(e)) return { printers: [], selected: "" };
+  const list = await e.sender.getPrintersAsync();
+  return {
+    printers: list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault, virtual: isVirtual(p) })),
+    selected: readCfg().printer || "",
+  };
+});
+
+ipcMain.handle("apteka:set-printer", (e, name) => {
+  if (!trusted(e)) return { ok: false };
+  writeCfg({ printer: typeof name === "string" ? name.slice(0, 200) : "" });
+  return { ok: true };
+});
+
+// Chekni PDF qilib saqlash — faqat foydalanuvchi o'zi "PDF saqlash" ni bosganda va qayerga saqlashni o'zi tanlaydi
+ipcMain.handle("apteka:save-pdf", async (e, name) => {
+  if (!trusted(e)) return { ok: false };
+  const base = String(name || "chek").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 80) || "chek";
+  const pick = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, {
+    title: "PDF qilib saqlash",
+    defaultPath: path.join(app.getPath("documents"), `${base}.pdf`),
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (pick.canceled || !pick.filePath) return { ok: false, canceled: true };
+  const data = await e.sender.printToPDF({ printBackground: true, pageSize: "A4" });
+  fs.writeFileSync(pick.filePath, data);
+  return { ok: true, path: pick.filePath };
 });
 
 // ------------------------------------------------------------------ menyu
