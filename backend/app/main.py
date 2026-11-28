@@ -73,7 +73,7 @@ async def lifespan(_: FastAPI):
 settings = get_settings()
 app = FastAPI(
     title="Ubox POS API",
-    version="1.1.7",
+    version="1.1.8",
     lifespan=lifespan,
     docs_url="/docs" if settings.api_docs else None,
     redoc_url=None,
