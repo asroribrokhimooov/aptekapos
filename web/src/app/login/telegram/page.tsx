@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { auth } from "@/lib/api";
+import { auth, lastLogin } from "@/lib/api";
 import { completeRedirect } from "@/lib/telegram";
 import { TelegramIcon } from "@/components/telegram-icon";
 
@@ -24,6 +24,7 @@ export default function TelegramCallback() {
           return;
         }
         auth.set(result.accessToken);
+        lastLogin.set({ username: result.user.username, name: result.user.fullName || result.user.username, method: "telegram" });
         router.replace(result.user.role === "cashier" ? "/pos" : "/");
       },
       (e: Error) => setError(e.message),

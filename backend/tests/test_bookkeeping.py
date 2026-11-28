@@ -209,3 +209,62 @@ async def test_telegram_login(client, owner, monkeypatch):
     r = await client.post("/api/auth/telegram/finish", json={"code": "abc123", "state": start["state"]})
     assert r.status_code == 403
     assert "999" in r.json()["detail"]
+
+
+async def test_telegram_remembers_account(client, owner, monkeypatch):
+    """Telegram orqali kirgan: chiqib, qayta kirsa — o'sha hisob; sessiya eslab qolinadi va o'zi uzayadi."""
+    import jwt as pyjwt
+
+    from app.routers import auth as auth_router
+
+    await client.patch(
+        "/api/settings/telegram", json={"clientId": "9078925086", "clientSecret": "s3cret"}, headers=owner
+    )
+    # Kassirni yaratib, profilidan Telegram'ni biriktiramiz (link)
+    r = await client.post(
+        "/api/staff",
+        json={"username": "kassir1", "password": "Kassir-parol-77", "fullName": "Kassir", "role": "cashier"},
+        headers=owner,
+    )
+    assert r.status_code in (200, 201), r.text
+    tok = (await client.post("/api/auth/login", json={"username": "kassir1", "password": "Kassir-parol-77"})).json()
+    cashier = {"Authorization": f"Bearer {tok['accessToken']}"}
+    start = (await client.post("/api/auth/telegram/link/start", json={}, headers=cashier)).json()
+
+    async def as_222(session, p, code):
+        return {"id": 222, "name": "Kassir TG"}
+
+    monkeypatch.setattr(telegram_auth, "_exchange", as_222)
+    r = await client.post("/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]})
+    assert r.status_code == 200 and r.json()["linked"] is True
+    # Chiqish (token o'chiriladi) va Telegram orqali qayta kirish — ikki marta ham o'sha hisob
+    for _ in range(2):
+        start = (await client.post("/api/auth/telegram/start", json={})).json()
+        r = await client.post("/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["user"]["username"] == "kassir1"
+        claims = pyjwt.decode(r.json()["accessToken"], options={"verify_signature": False})
+        assert claims["rem"] is True and claims["exp"] - claims["iat"] >= 29 * 24 * 3600
+    # Kirish holati bazada saqlanadi (server qayta ishga tushsa ham yo'qolmaydi)
+    from app.db import SessionLocal
+    from app.models import OAuthState
+
+    start = (await client.post("/api/auth/telegram/start", json={})).json()
+    async with SessionLocal() as s:
+        assert await s.get(OAuthState, start["state"]) is not None
+    # Yangilash: 12 soatdan keyin yangi token beriladi
+    headers = {"Authorization": f"Bearer {r.json()['accessToken']}"}
+    assert (await client.post("/api/auth/refresh", headers=headers)).json() == {"refreshed": False}
+    real = auth_router.now_ts
+    monkeypatch.setattr(auth_router, "now_ts", lambda: real() + 13 * 3600)
+    r = await client.post("/api/auth/refresh", headers=headers)
+    assert r.json()["refreshed"] is True and r.json()["accessToken"]
+    # PIN bilan kirish — bir smenalik, uzaytirilmaydi
+    monkeypatch.setattr(auth_router, "now_ts", real)
+    pw = (
+        await client.post(
+            "/api/auth/login", json={"username": "kassir1", "password": "Kassir-parol-77", "remember": False}
+        )
+    ).json()
+    claims = pyjwt.decode(pw["accessToken"], options={"verify_signature": False})
+    assert claims["rem"] is False and claims["exp"] - claims["iat"] <= 15 * 3600

@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import func, select
 
-from app import bookkeeping, integrity, ops, reportdoc, store, xlsx
+from app import bookkeeping, insights, integrity, ops, reportdoc, store, xlsx
 from app.db import now, today
 from app.deps import ServiceDep, Session
 from app.models import (
@@ -1018,6 +1018,18 @@ async def build_overview(session, r: Report) -> None:
         r.notes.append("Hisob tekshiruvida farq bor — panelda Buxgalteriya → Tekshiruv bo'limini oching.")
 
 
+def _insight(key: str):
+    """Panelning «Hisobotlar» bo'limidagi A–Z hisobot (KPI, taqsimotlar, jadvallar, xulosalar) — bot uchun ham."""
+
+    async def build_section(session, r: Report) -> None:
+        data = await insights.build(session, key, r.d1, r.d2)
+        doc = insights.to_report(data, r.d1, r.d2, r.pharmacy, r.generated)
+        r.blocks.extend(doc.blocks)
+        r.notes.extend(doc.notes)
+
+    return build_section
+
+
 SECTIONS = {
     "all": ("📋", "Umumiy hisobot", build_overview),
     "kassa": ("💰", "Kassa va savdo", build_kassa),
@@ -1029,6 +1041,10 @@ SECTIONS = {
     "smena": ("🔒", "Smenalar", build_shifts),
     "kirim": ("🚚", "Kirim (xaridlar)", build_purchases),
     "xarajat": ("💸", "Xarajatlar va ish haqi", build_expenses),
+    "chek": ("🛒", "Cheklar va xaridorlar oqimi", _insight("receipts")),
+    "mijoz": ("👥", "Mijozlar", _insight("customers")),
+    "inv": ("🔎", "Inventarizatsiya", _insight("counts")),
+    "spis": ("🗑", "Hisobdan chiqarish", _insight("writeoffs")),
 }
 
 

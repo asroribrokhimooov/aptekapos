@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api, type Role, type Settings, type User } from "@/lib/api";
+import { api, auth, type Role, type Settings, type User } from "@/lib/api";
 
 /** Bo'limlar: backenddagi rollar siyosatining panel uchun nusxasi (asosiy tekshiruv backendda). */
 export type Area =
@@ -81,6 +81,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [me, setMe] = useState<User | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState(0);
+
+  // «Eslab qolingan» sessiya: faol foydalanuvchining tokeni o'zi uzayadi (server 12 soatdan keyin yangisini beradi)
+  useEffect(() => {
+    const renew = () =>
+      api.post<{ refreshed: boolean; accessToken?: string }>("/api/auth/refresh").then(
+        (r) => r.refreshed && r.accessToken && auth.set(r.accessToken),
+        () => {},
+      );
+    renew();
+    const t = window.setInterval(renew, 60 * 60 * 1000);
+    return () => window.clearInterval(t);
+  }, []);
 
   useEffect(() => {
     let alive = true;

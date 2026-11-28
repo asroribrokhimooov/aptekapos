@@ -108,6 +108,7 @@ async def require_user(
             status.HTTP_403_FORBIDDEN, f"Bu amal sizga ochiq emas (rolingiz: {ROLE_LABELS.get(user.role, user.role)})"
         )
     request.state.user = user
+    request.state.token = payload
     return user
 
 

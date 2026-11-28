@@ -6,13 +6,16 @@ import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
 import { LineChart, ShareBars } from "@/components/charts";
 import { ProductAnalytics } from "@/components/analytics";
+import { SECTION_TABS, SectionReport, type SectionKey } from "@/components/insights";
 import { Badge, Card, DateRange, Empty, ErrorNote, ExportButton, Loading, PageHeader, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 
-type Tab = "analytics" | "sales" | "turnover" | "cashbook" | "debts" | "abc" | "expenses" | "dead" | "value";
+type Detail = "slices" | "turnover" | "cashbook" | "debts" | "abc" | "expenses" | "dead" | "value";
+type Tab = SectionKey | "analytics" | "more";
 
-const TABS: { value: Tab; label: string }[] = [
-  { value: "analytics", label: "Tovar analitikasi" },
-  { value: "sales", label: "Savdo" },
+const TABS: { value: Tab; label: string }[] = [...SECTION_TABS, { value: "analytics", label: "Tovar analitikasi" }, { value: "more", label: "Batafsil jadvallar" }];
+
+const DETAILS: { value: Detail; label: string }[] = [
+  { value: "slices", label: "Savdo kesimlari" },
   { value: "turnover", label: "Tovar aylanmasi" },
   { value: "cashbook", label: "Kassa kitobi" },
   { value: "debts", label: "Qarzlar" },
@@ -23,23 +26,31 @@ const TABS: { value: Tab; label: string }[] = [
 ];
 
 export default function ReportsPage() {
-  const [tab, setTab] = useState<Tab>("analytics");
+  const [tab, setTab] = useState<Tab>("sales");
+  const [detail, setDetail] = useState<Detail>("slices");
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
-  const dated = !["debts", "dead", "value"].includes(tab);
+  const view: Tab | Detail = tab === "more" ? detail : tab;
+  const dated = !["debts", "dead", "value"].includes(view);
   return (
     <>
-      <PageHeader title="Hisobotlar" description="Qaysi tovar koʻp sotilyapti, qaysi biriga talab oshyapti, pul va qarzlar. Har bir hisobotni Excel'ga yuklab olish mumkin" />
-      <Segmented className="mb-4" label="Hisobot" value={tab} onChange={setTab} options={TABS} />
-      {dated && <DateRange className="mb-4" value={range} onChange={setRange} />}
-      {tab === "analytics" && <ProductAnalytics range={range} />}
-      {tab === "sales" && <SalesReport range={range} />}
-      {tab === "turnover" && <Turnover range={range} />}
-      {tab === "cashbook" && <Cashbook range={range} />}
-      {tab === "debts" && <Debts />}
-      {tab === "abc" && <Abc range={range} />}
-      {tab === "expenses" && <Expenses range={range} />}
-      {tab === "dead" && <DeadStock />}
-      {tab === "value" && <StockValue />}
+      <PageHeader title="Hisobotlar" description="Har bir boʻlim boʻyicha toʻliq hisobot: KPI, oldingi davr bilan solishtirish, grafiklar, jadvallar va avtomatik xulosalar. PDF va Excel'ga yuklab olinadi" />
+      <div className="mb-5 flex flex-col gap-3">
+        <Segmented label="Hisobot" value={tab} onChange={setTab} options={TABS} />
+        {tab === "more" && <Segmented label="Jadval" value={detail} onChange={setDetail} options={DETAILS} />}
+        {dated && <DateRange value={range} onChange={setRange} />}
+      </div>
+      <div key={view} className="animate-fade">
+        {tab !== "more" && tab !== "analytics" && <SectionReport section={tab} range={range} />}
+        {view === "analytics" && <ProductAnalytics range={range} />}
+        {view === "slices" && <SalesReport range={range} />}
+        {view === "turnover" && <Turnover range={range} />}
+        {view === "cashbook" && <Cashbook range={range} />}
+        {view === "debts" && <Debts />}
+        {view === "abc" && <Abc range={range} />}
+        {view === "expenses" && <Expenses range={range} />}
+        {view === "dead" && <DeadStock />}
+        {view === "value" && <StockValue />}
+      </div>
     </>
   );
 }

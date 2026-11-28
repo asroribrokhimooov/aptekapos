@@ -24,6 +24,41 @@ export const auth = {
   },
 };
 
+/** Shu qurilmada oxirgi kirgan foydalanuvchi (parol emas!) — chiqqandan keyin bir bosishda qaytish uchun. */
+export type LastLogin = { username: string; name: string; method: "telegram" | "password" | "pin" };
+const LAST_KEY = "aptekapos-last-login";
+
+export const lastLogin = {
+  raw(): string | null {
+    try {
+      return localStorage.getItem(LAST_KEY);
+    } catch {
+      return null;
+    }
+  },
+  parse(raw: string | null): LastLogin | null {
+    try {
+      const v = JSON.parse(raw || "null");
+      return v && typeof v.username === "string" && typeof v.name === "string" && ["telegram", "password", "pin"].includes(v.method) ? v : null;
+    } catch {
+      return null;
+    }
+  },
+  get(): LastLogin | null {
+    return lastLogin.parse(lastLogin.raw());
+  },
+  set(v: LastLogin) {
+    try {
+      localStorage.setItem(LAST_KEY, JSON.stringify(v));
+    } catch {}
+  },
+  clear() {
+    try {
+      localStorage.removeItem(LAST_KEY);
+    } catch {}
+  },
+};
+
 export class ApiError extends Error {
   constructor(
     message: string,

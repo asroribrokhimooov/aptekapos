@@ -17,6 +17,22 @@
   --brass: #2c6a66;
   --sale: #9b2c2c;
   --ok: #2e6b4f;
+  /* Faollik xaritasi (GitHub uslubi): bo'sh + 4 daraja yashil */
+  --heat-0: #e2e0dc;
+  --heat-1: #9be9a8;
+  --heat-2: #40c463;
+  --heat-3: #30a14e;
+  --heat-4: #216e39;
+  /* Grafik turkumlari (validatsiyadan o'tgan, qat'iy tartib) */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-other: #a8a59f;
   --scrim: rgba(28, 27, 25, 0.32);
   color-scheme: light;
 }
@@ -36,6 +52,20 @@
   --brass: #7cc3bb;
   --sale: #e07a7a;
   --ok: #6bb592;
+  --heat-0: #2a2a29;
+  --heat-1: #0e4429;
+  --heat-2: #006d32;
+  --heat-3: #26a641;
+  --heat-4: #39d353;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-other: #6b6965;
   --scrim: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
 }
@@ -477,5 +507,57 @@
   }
   .print-area[data-width="80"] {
     width: 80mm;
+  }
+}
+
+/* Grafik animatsiyalari: chiziq chiziladi, maydon va ustunlar silliq o'sadi */
+@layer utilities {
+  .chart-draw {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: chart-draw 900ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)) forwards;
+  }
+  .chart-draw-area {
+    opacity: 0;
+    animation: chart-fade 700ms 250ms ease-out forwards;
+  }
+  .bar-grow {
+    transform-origin: bottom;
+    animation: bar-grow 600ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  }
+  .donut-seg {
+    animation: chart-fade 500ms ease-out both;
+  }
+}
+@keyframes chart-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes chart-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-draw,
+  .chart-draw-area,
+  .bar-grow,
+  .donut-seg {
+    animation: none;
+    opacity: 1;
+    stroke-dashoffset: 0;
+    stroke-dasharray: none;
   }
 }

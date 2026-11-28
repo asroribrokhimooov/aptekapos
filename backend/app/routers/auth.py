@@ -1,5 +1,6 @@
 """Kirish: login+parol, kassada tezkor PIN, profil."""
 
+import time
 from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -16,13 +17,16 @@ from app.schemas import In, iso
 from app.security import create_token, dummy_hash, hash_async, matching, needs_rehash, verify_async
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-TTL = timedelta(hours=14)
+TTL = timedelta(hours=14)  # kassadagi PIN almashuvi: bir smena
+REMEMBER_TTL = timedelta(days=30)  # login/parol va Telegram: qurilma eslab qoladi, faol foydalanishda o'zi uzayadi
+REFRESH_AFTER = timedelta(hours=12)
 MIN_PASSWORD = 8
 
 
 class LoginIn(In):
     username: str = Field(min_length=1, max_length=60)
     password: str = Field(min_length=1, max_length=200)
+    remember: bool = True
 
 
 class PinIn(In):
@@ -66,8 +70,15 @@ def user_out(u: User) -> dict:
     }
 
 
-def token_out(u: User) -> dict:
-    return {"accessToken": create_token(str(u.id), TTL, typ="user", ver=u.token_version), "user": user_out(u)}
+def token_out(u: User, remember: bool = False) -> dict:
+    """Kirish tokeni. «Eslab qolish» (rem) — 30 kun, aks holda bir smena (14 soat)."""
+    ttl = REMEMBER_TTL if remember else TTL
+    token = create_token(str(u.id), ttl, typ="user", ver=u.token_version, rem=bool(remember), iat=int(now_ts()))
+    return {"accessToken": token, "user": user_out(u), "expiresIn": int(ttl.total_seconds())}
+
+
+def now_ts() -> float:
+    return time.time()
 
 
 async def _release(session) -> None:
@@ -107,7 +118,7 @@ async def login(data: LoginIn, session: Session, request: Request):
     record(session, request, "auth.login", user.username, user=user)
     await session.commit()
     weak = data.password.lower() in WEAK_PASSWORDS or len(data.password) < MIN_PASSWORD
-    return {**token_out(user), "weakPassword": weak}
+    return {**token_out(user, data.remember), "weakPassword": weak}
 
 
 async def _pin_holders(session, exclude: int | None = None) -> list[User]:
@@ -142,6 +153,20 @@ async def pin_login(data: PinIn, session: Session, request: Request):
 @router.get("/me")
 async def me(user: Me):
     return user_out(user)
+
+
+@router.post("/refresh")
+async def refresh(user: Me, request: Request):
+    """Faol foydalanuvchining tokenini uzaytiradi (sirpanuvchi sessiya): «eslab qolingan» qurilma chiqib ketmaydi.
+
+    Parol almashsa yoki xodim o'chirilsa (token_version), eski token bu yerga ham o'tolmaydi.
+    """
+    payload = getattr(request.state, "token", None) or {}
+    remember = bool(payload.get("rem"))
+    issued = float(payload.get("iat") or 0)
+    if not remember or now_ts() - issued < REFRESH_AFTER.total_seconds():
+        return {"refreshed": False}
+    return {**token_out(user, True), "refreshed": True}
 
 
 @router.patch("/me")

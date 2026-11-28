@@ -4,8 +4,8 @@ import Image from "next/image";
 import { Download, KeyRound, ShieldCheck, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { api, auth } from "@/lib/api";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { api, auth, lastLogin, type LastLogin, type User } from "@/lib/api";
 import { telegramConfig, telegramSignIn, type TgConfig, type TokenOut } from "@/lib/telegram";
 import { Button, ErrorNote, Field, Input, Segmented } from "@/components/ui";
 import { TelegramIcon } from "@/components/telegram-icon";
@@ -13,20 +13,35 @@ import { TelegramIcon } from "@/components/telegram-icon";
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"password" | "pin">("password");
-  const [username, setUsername] = useState("");
+  const lastRaw = useSyncExternalStore(
+    () => () => {},
+    () => lastLogin.raw(),
+    () => null,
+  );
+  const last = useMemo(() => lastLogin.parse(lastRaw), [lastRaw]);
+  const [typed, setUsername] = useState<string | null>(null);
+  const username = typed ?? (last?.method === "password" ? last.username : "");
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tg, setTg] = useState<TgConfig | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
+  const [remember, setRemember] = useState(true);
 
   useEffect(() => {
     telegramConfig().then(setTg, () => setTg(null));
-  }, []);
+    // Token hali amal qilsa — kirish sahifasini ko'rsatmay, to'g'ri panelga
+    if (auth.get())
+      api.get<User>("/api/auth/me").then(
+        (u) => router.replace(u.role === "cashier" ? "/pos" : "/"),
+        () => {},
+      );
+  }, [router]);
 
-  const done = ({ accessToken, user }: TokenOut) => {
+  const done = ({ accessToken, user }: TokenOut, method: LastLogin["method"]) => {
     auth.set(accessToken);
+    lastLogin.set({ username: user.username, name: user.fullName || user.username, method });
     router.replace(user.role === "cashier" ? "/pos" : "/");
   };
 
@@ -35,7 +50,8 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      done(mode === "pin" ? await api.post<TokenOut>("/api/auth/pin", { pin }) : await api.post<TokenOut>("/api/auth/login", { username: username.trim(), password }));
+      if (mode === "pin") done(await api.post<TokenOut>("/api/auth/pin", { pin }), "pin");
+      else done(await api.post<TokenOut>("/api/auth/login", { username: username.trim(), password, remember }), "password");
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -48,7 +64,7 @@ export default function LoginPage() {
     setError(null);
     try {
       const r = await telegramSignIn("login");
-      if (r) done(r);
+      if (r) done(r, "telegram");
     } catch (err) {
       setError((err as Error).message);
       setTgBusy(false);
@@ -90,14 +106,14 @@ export default function LoginPage() {
             <Image src="/logo.png" alt="" width={44} height={44} priority className="size-11 object-contain" />
             <span className="text-display text-[22px]">Ubox POS</span>
           </div>
-          <h1 className="text-title mt-6 text-[24px] md:mt-0">Xush kelibsiz</h1>
-          <p className="mt-1 text-[14px] text-muted">Veterinariya aptekasi boshqaruviga kiring</p>
+          <h1 className="text-title mt-6 text-[24px] md:mt-0">{last ? `Qaytganingiz bilan, ${last.name.split(" ")[0]}` : "Xush kelibsiz"}</h1>
+          <p className="mt-1 text-[14px] text-muted">{last?.method === "telegram" && tg?.enabled ? "Telegram orqali bir bosishda davom eting" : "Veterinariya aptekasi boshqaruviga kiring"}</p>
 
           {tg?.enabled && (
             <>
               <button type="button" onClick={viaTelegram} disabled={tgBusy} className="tg-button mt-6 flex h-12 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full text-[15px] font-medium text-white disabled:opacity-60">
                 <TelegramIcon className={tgBusy ? "size-5 animate-pulse" : "size-5"} />
-                {tgBusy ? "Telegram'da tasdiqlang…" : "Telegram orqali kirish"}
+                {tgBusy ? "Telegram'da tasdiqlang…" : last?.method === "telegram" ? `${last.name} sifatida davom etish` : "Telegram orqali kirish"}
               </button>
               <p className="mt-2 text-center text-[12px] text-muted">Telegram ilovangizga «Kirishga ruxsat berasizmi?» soʻrovi keladi</p>
               <div className="my-5 flex items-center gap-3 text-[12px] text-muted">
@@ -123,11 +139,15 @@ export default function LoginPage() {
             {mode === "password" ? (
               <>
                 <Field label="Login">
-                  <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required />
+                  <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
                 </Field>
                 <Field label="Parol">
-                  <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+                  <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!username} required />
                 </Field>
+                <label className="-mt-1 flex cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
+                  <input type="checkbox" className="size-4 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                  Shu qurilmada eslab qolish (30 kun)
+                </label>
               </>
             ) : (
               <>

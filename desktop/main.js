@@ -183,8 +183,12 @@ function portFree(p) {
   });
 }
 
+// Panel manzili (port) o'zgarsa, brauzer xotirasi (kirish tokeni) boshqa manzilga tegishli bo'lib qoladi va
+// foydalanuvchi qayta kirishga majbur bo'ladi. Shuning uchun avval bir nechta doimiy port sinab ko'riladi.
+const FALLBACK_PORTS = [PREFERRED_PORT, 8766, 8767, 8768, 18765, 28765];
+
 async function pickPort() {
-  if (await portFree(PREFERRED_PORT)) return PREFERRED_PORT;
+  for (const p of FALLBACK_PORTS) if (await portFree(p)) return p;
   return new Promise((resolve) => {
     const s = net.createServer();
     s.listen(0, "127.0.0.1", () => {
@@ -592,6 +596,7 @@ ipcMain.handle("apteka:telegram-login", async (e, url, redirectUri) => {
     });
     tgWindow.on("closed", () => {
       tgWindow = null;
+      void session.fromPartition(TG_PARTITION).cookies.flushStore().catch(() => {});
       finish({ ok: false, reason: "closed" });
     });
     void tgWindow.loadURL(url).catch(() => finish({ ok: false, reason: "Telegram sahifasi ochilmadi — internetni tekshiring" }));
@@ -602,6 +607,23 @@ app.whenReady().then(() => {
   // Telegram seansida tg:// kabi tashqi protokollar uchun ruxsat so'rovlari rad etiladi (kamera va h.k. kerak emas)
   const tg = session.fromPartition(TG_PARTITION);
   tg.setPermissionRequestHandler((_wc, _permission, done) => done(false));
+  // Telegram kirish sahifasi telefon raqamini «seans» cookie'sida saqlaydi — ilova yopilganda o'chib ketardi va har safar
+  // raqam qayta so'ralardi. Telegram domenlaridagi seans cookie'larini 1 yillik qilib saqlaymiz (brauzerdagidek eslab qoladi).
+  tg.cookies.on("changed", (_e, cookie, _cause, removed) => {
+    if (removed || !cookie.session) return;
+    const domain = String(cookie.domain || "").replace(/^\./, "");
+    if (!/(^|\.)telegram\.org$/i.test(domain)) return;
+    const { hostOnly, session: _s, ...rest } = cookie;
+    void tg.cookies
+      .set({ ...rest, domain: hostOnly ? undefined : cookie.domain, url: `https://${domain}${cookie.path || "/"}`, expirationDate: Date.now() / 1000 + 365 * 24 * 3600 })
+      .catch(() => {});
+  });
+});
+
+app.on("before-quit", () => {
+  try {
+    void session.fromPartition(TG_PARTITION).cookies.flushStore();
+  } catch {}
 });
 
 // ------------------------------------------------------------------ menyu

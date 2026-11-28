@@ -1,15 +1,18 @@
 """Boshqaruv hisobotlari: savdo kesimlari, tovar aylanma vedomosti, kassa kitobi, qarzlar, o'lik tovar, ABC, xarajatlar."""
 
+import asyncio
 import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from typing import Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 from sqlalchemy import func, select
 
-from app import xlsx
-from app.db import today
+from app import insights, reportdoc, store, xlsx
+from app.db import now, today
 from app.deps import Session, UserDep
 from app.models import (
     Batch,
@@ -32,6 +35,30 @@ from app.schemas import iso, period
 from app.stock import quantities, value_of
 
 router = APIRouter(prefix="/api/reports", tags=["reports"], dependencies=[UserDep])
+
+
+@router.get("/section/{key}")
+async def section_report(
+    key: Literal[tuple(insights.SECTIONS)],  # type: ignore[valid-type]
+    session: Session,
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    format: Literal["json", "pdf", "xlsx"] = "json",
+):
+    """Bo'lim hisoboti (A–Z): KPI (oldingi davr bilan), kunlik grafiklar, taqsimotlar, jadvallar va xulosalar."""
+    _start, _end, d1, d2 = period(date_from, date_to, 30)
+    data = await insights.build(session, key, d1, d2)
+    if format == "json":
+        return data
+    r = insights.to_report(data, d1, d2, await store.get(session, "pharmacy"), now())
+    await session.close()
+    if format == "xlsx":
+        return xlsx.response(await asyncio.to_thread(reportdoc.to_xlsx, r), r.filename + ".xlsx")
+    return Response(
+        await asyncio.to_thread(reportdoc.to_pdf, r),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(r.filename + '.pdf')}"},
+    )
 
 
 async def _products(session) -> dict[int, SimpleNamespace]:

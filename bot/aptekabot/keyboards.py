@@ -30,6 +30,10 @@ SECTIONS = {
     "xarajat": "💸 Xarajat va ish haqi",
     "qarz": "💳 Qarzlar",
     "smena": "🔒 Smenalar",
+    "chek": "🛒 Cheklar",
+    "mijoz": "👥 Mijozlar",
+    "inv": "🔎 Inventarizatsiya",
+    "spis": "🗑 Hisobdan chiqarish",
 }
 GROUPS = {
     "o": ("📆 Oylik", periods.month_options),

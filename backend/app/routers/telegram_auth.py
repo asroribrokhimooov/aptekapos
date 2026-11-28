@@ -16,21 +16,22 @@ import hashlib
 import logging
 import secrets
 import time
-from dataclasses import dataclass
+from datetime import timedelta
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app import store, throttle
 from app.audit import client_ip, record
 from app.config import get_settings
 from app.db import now
 from app.deps import Me, Session
-from app.models import User
+from app.models import OAuthState, User
 from app.routers.auth import token_out, user_out
 from app.schemas import In
 
@@ -45,16 +46,6 @@ SCOPE = "openid profile"
 STATE_TTL = 600  # 10 daqiqa ichida kirish tugallanishi kerak
 
 
-@dataclass
-class Pending:
-    verifier: str
-    redirect_uri: str
-    mode: str  # login | link
-    user_id: int | None
-    expires: float
-
-
-_pending: dict[str, Pending] = {}
 _jwks: tuple[float, dict] | None = None
 
 
@@ -83,14 +74,6 @@ def allowed_redirects() -> set[str]:
     return out
 
 
-def _cleanup() -> None:
-    t = time.monotonic()
-    for k in [k for k, v in _pending.items() if v.expires < t]:
-        _pending.pop(k, None)
-    while len(_pending) > 5000:
-        _pending.pop(next(iter(_pending)))
-
-
 async def _begin(session, data: StartIn, mode: str, user_id: int | None) -> dict:
     client_id, secret = await credentials(session)
     if not client_id or not secret:
@@ -98,11 +81,21 @@ async def _begin(session, data: StartIn, mode: str, user_id: int | None) -> dict
     redirect = data.redirect_uri or get_settings().telegram_redirect_uri
     if redirect not in allowed_redirects():
         raise HTTPException(422, "Qaytish manzili ruxsat etilmagan (TELEGRAM_REDIRECT_URI / CORS_ORIGINS)")
-    _cleanup()
+    await session.execute(delete(OAuthState).where(OAuthState.expires_at < now()))
     state = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    _pending[state] = Pending(verifier, redirect, mode, user_id, time.monotonic() + STATE_TTL)
+    session.add(
+        OAuthState(
+            state=state,
+            verifier=verifier,
+            redirect_uri=redirect,
+            mode=mode,
+            user_id=user_id,
+            expires_at=now() + timedelta(seconds=STATE_TTL),
+        )
+    )
+    await session.commit()
     query = {
         "client_id": client_id,
         "redirect_uri": redirect,
@@ -134,7 +127,7 @@ def _check_claims(claims: dict, client_id: str) -> None:
         raise HTTPException(401, "Telegram tasdig'i eskirgan — qayta urinib ko'ring")
 
 
-async def _exchange(session, p: Pending, code: str) -> dict:
+async def _exchange(session, p: SimpleNamespace, code: str) -> dict:
     client_id, secret = await credentials(session)
     async with httpx.AsyncClient(timeout=20) as client:
         try:
@@ -216,8 +209,19 @@ async def link_start(data: StartIn, session: Session, me: Me):
 async def finish(data: FinishIn, session: Session, request: Request):
     keys = (f"tg-ip:{client_ip(request)}",)
     throttle.check(*keys)
-    p = _pending.pop(data.state, None)
-    if not p or p.expires < time.monotonic():
+    row = await session.get(OAuthState, data.state)
+    p = None
+    if row:
+        p = SimpleNamespace(
+            verifier=row.verifier,
+            redirect_uri=row.redirect_uri,
+            mode=row.mode,
+            user_id=row.user_id,
+            expires_at=row.expires_at,
+        )
+        await session.delete(row)  # bir martalik: qayta yuborilgan kod ishlamaydi
+        await session.commit()
+    if not p or p.expires_at < now():
         throttle.fail(*keys)
         raise HTTPException(401, "Kirish so'rovi eskirgan — «Telegram orqali kirish» ni qayta bosing")
     claims = await _exchange(session, p, data.code)
@@ -258,4 +262,5 @@ async def finish(data: FinishIn, session: Session, request: Request):
     user.last_login_at = now()
     record(session, request, "auth.telegram", user.username, {"telegramId": tid}, user=user)
     await session.commit()
-    return {**token_out(user), "weakPassword": False}
+    # Telegram orqali kirgan qurilma eslab qolinadi (30 kun, faol foydalanishda o'zi uzayadi)
+    return {**token_out(user, remember=True), "weakPassword": False}

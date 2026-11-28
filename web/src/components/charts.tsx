@@ -146,27 +146,44 @@ export function ShareBars({
 
 const weekdays = ["Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya"];
 
-/** Hafta kuni × soat: buyurtmalar soni. Bitta rangning to'qligi — ketma-ket (sequential) shkala. */
-export function Heatmap({ data }: { data: number[][] }) {
+/** Faollik darajasi (GitHub uslubi): 0 — bo'sh, 1–4 — kvartillar bo'yicha. Eng kam faol katak ham ko'rinadi. */
+export function heatLevel(v: number, max: number) {
+  if (v <= 0 || max <= 0) return 0;
+  return Math.min(4, Math.max(1, Math.ceil((v / max) * 4)));
+}
+const HEAT = ["var(--heat-0)", "var(--heat-1)", "var(--heat-2)", "var(--heat-3)", "var(--heat-4)"];
+
+/** Hafta kuni × soat: cheklar soni, GitHub faollik xaritasi kabi yashil shkala. */
+export function Heatmap({ data, unit = "ta chek" }: { data: number[][]; unit?: string }) {
   const [hover, setHover] = useState<{ d: number; h: number } | null>(null);
-  const max = Math.max(1, ...data.flat());
-  const steps = [0.08, 0.22, 0.4, 0.62, 0.85];
-  const level = (v: number) => (v === 0 ? 0 : steps[Math.min(steps.length - 1, Math.floor((v / max) * steps.length))]);
+  const max = Math.max(0, ...data.flat());
   const current = hover ? data[hover.d][hover.h] : null;
+  const total = data.flat().reduce((a, v) => a + v, 0);
+  // Eng gavjum vaqt — matnda ham (rangni ko'ra olmaydiganlar uchun)
+  let peak: { d: number; h: number; v: number } | null = null;
+  data.forEach((row, d) => row.forEach((v, h) => (!peak || v > peak.v) && v > 0 && (peak = { d, h, v })));
+  const p = peak as { d: number; h: number; v: number } | null;
 
   return (
     <div>
-      <div className="mb-3 h-5 text-[13px] text-muted">
-        {hover ? (
-          <>
-            {weekdays[hover.d]}, {String(hover.h).padStart(2, "0")}:00–{String(hover.h + 1).padStart(2, "0")}:00 — <span className="text-price font-medium text-ink">{current} ta chek</span>
-          </>
-        ) : (
-          "Katakchaga olib boring"
-        )}
+      <div className="mb-3 flex min-h-5 flex-wrap items-center justify-between gap-2 text-[13px] text-muted">
+        <span>
+          {hover ? (
+            <>
+              {weekdays[hover.d]}, {String(hover.h).padStart(2, "0")}:00–{String(hover.h + 1).padStart(2, "0")}:00 — <span className="text-price font-medium text-ink">{current} {unit}</span>
+            </>
+          ) : p ? (
+            <>
+              Eng gavjum: <span className="font-medium text-ink">{weekdays[p.d]}, {String(p.h).padStart(2, "0")}:00</span> ({p.v} {unit})
+            </>
+          ) : (
+            "Bu davrda chek yoʻq"
+          )}
+        </span>
+        <span className="text-price text-[12px]">Jami: {total}</span>
       </div>
       <div className="scrollbar-none overflow-x-auto">
-        <div className="grid min-w-[560px] grid-cols-[28px_repeat(24,1fr)] gap-[2px]" onMouseLeave={() => setHover(null)}>
+        <div className="grid min-w-[560px] grid-cols-[28px_repeat(24,1fr)] gap-[3px]" onMouseLeave={() => setHover(null)}>
           <span />
           {Array.from({ length: 24 }, (_, h) => (
             <span key={h} className="text-price text-center text-[10px] text-muted">
@@ -181,18 +198,18 @@ export function Heatmap({ data }: { data: number[][] }) {
                   key={h}
                   onMouseEnter={() => setHover({ d, h })}
                   title={`${weekdays[d]} ${h}:00 — ${v}`}
-                  className={cn("h-5 rounded-[4px]", v === 0 && "bg-sunken", hover?.d === d && hover?.h === h && "ring-2 ring-ink")}
-                  style={v ? { backgroundColor: `color-mix(in oklab, var(--ink) ${level(v) * 100}%, var(--surface-sunken))` } : undefined}
+                  className={cn("h-5 rounded-[4px] outline-1 -outline-offset-1 outline-black/5 transition-transform duration-150 dark:outline-white/5", hover?.d === d && hover?.h === h && "scale-110 ring-2 ring-ink")}
+                  style={{ backgroundColor: HEAT[heatLevel(v, max)] }}
                 />
               ))}
             </div>
           ))}
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-2 text-[11px] text-muted">
+      <div className="mt-3 flex items-center justify-end gap-1.5 text-[11px] text-muted">
         Kam
-        {steps.map((s) => (
-          <span key={s} className="size-3 rounded-[3px]" style={{ backgroundColor: `color-mix(in oklab, var(--ink) ${s * 100}%, var(--surface-sunken))` }} />
+        {HEAT.map((c) => (
+          <span key={c} className="size-3 rounded-[3px] outline-1 -outline-offset-1 outline-black/5 dark:outline-white/5" style={{ backgroundColor: c }} />
         ))}
         Koʻp
       </div>

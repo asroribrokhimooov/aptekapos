@@ -756,3 +756,17 @@ class PeriodClose(Base):
     auto: Mapped[bool] = mapped_column(Boolean, default=False)
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class OAuthState(Base):
+    """Telegram orqali kirishning bir martalik holati (state + PKCE). Bazada — server qayta ishga tushsa ham
+    (Railway deploy, ilova qayta ochilishi) boshlangan kirish yo'qolmaydi."""
+
+    __tablename__ = "oauth_states"
+
+    state: Mapped[str] = mapped_column(String(64), primary_key=True)
+    verifier: Mapped[str] = mapped_column(String(128))
+    redirect_uri: Mapped[str] = mapped_column(String(300))
+    mode: Mapped[str] = mapped_column(String(10))
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
