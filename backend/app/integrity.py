@@ -3,14 +3,28 @@
 Tekshiriladi:
   * jurnal: har bir provodkada debet = kredit;
   * kassa va bank: pul harakatlari yig'indisi = 5010 / 5110 hisoblari qoldig'i;
-  * ombor: partiyalar qiymati = 2900 hisobi; partiya qoldig'i = uning harakatlari yig'indisi;
-  * mijozlar qarzi = 4010, yetkazib beruvchilar qarzi = 6010, xodimlarga ish haqi qarzi = 6710.
+  * ombor: partiyalar qiymati = 2920 + 2810 hisoblari; partiya qoldig'i = uning harakatlari yig'indisi;
+  * mijozlar qarzi = 4010, yetkazib beruvchilar qarzi = 6010 − 4310 (bo'nak), xodimlarga ish haqi qarzi = 6710;
+  * xodimlar avansi = 4210, xodimlar qarzi = 4710, hal qilinmagan kamomadlar = 5910;
+  * asosiy vositalar qiymati = 01xx, to'plangan eskirish = 0200.
 """
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Batch, CashMovement, Customer, Employee, JournalEntry, JournalLine, StockMove, Supplier
+from app.ledger import ASSET_ACCOUNTS, GOODS_ACCOUNTS
+from app.models import (
+    Batch,
+    CashMovement,
+    Customer,
+    Employee,
+    FixedAsset,
+    JournalEntry,
+    JournalLine,
+    Shortage,
+    StockMove,
+    Supplier,
+)
 from app.stock import value_of
 
 
@@ -91,7 +105,13 @@ async def check(session: AsyncSession) -> dict:
     batches = (await session.execute(select(Batch.id, Batch.qty_left, Batch.unit_cost))).all()
     stock_value = sum(value_of(q, c) for _, q, c in batches)
     items.append(
-        _item("stock", "Ombor qiymati (tannarx)", stock_value, bal.get("2900", 0), "Partiyalar qiymati ↔ 2900 hisobi")
+        _item(
+            "stock",
+            "Ombor qiymati (tannarx)",
+            stock_value,
+            sum(bal.get(c, 0) for c in GOODS_ACCOUNTS),
+            "Partiyalar qiymati ↔ 2920 / 2810 hisoblari",
+        )
     )
 
     moved = dict(
@@ -119,9 +139,51 @@ async def check(session: AsyncSession) -> dict:
     )
     payable = int(await session.scalar(select(func.coalesce(func.sum(Supplier.debt), 0))) or 0)
     items.append(
-        _item("suppliers", "Yetkazib beruvchilarga qarz", payable, -bal.get("6010", 0), "Yetkazib beruvchilar ↔ 6010")
+        _item(
+            "suppliers",
+            "Yetkazib beruvchilarga qarz (bo'nak ayirilgan)",
+            payable,
+            -bal.get("6010", 0) - bal.get("4310", 0),
+            "Yetkazib beruvchilar ↔ 6010 − 4310",
+        )
     )
-    salaries = int(await session.scalar(select(func.coalesce(func.sum(Employee.balance), 0))) or 0)
-    items.append(_item("salary", "Xodimlarga ish haqi qarzi", salaries, -bal.get("6710", 0), "Xodimlar ↔ 6710"))
+    emp = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(Employee.balance), 0),
+                func.coalesce(func.sum(Employee.advance), 0),
+                func.coalesce(func.sum(Employee.owed), 0),
+            )
+        )
+    ).one()
+    items.append(_item("salary", "Xodimlarga ish haqi qarzi", int(emp[0]), -bal.get("6710", 0), "Xodimlar ↔ 6710"))
+    items.append(_item("advance", "Xodimlarga berilgan avans", int(emp[1]), bal.get("4210", 0), "Xodimlar ↔ 4210"))
+    items.append(
+        _item("owed", "Xodimlarning qarzi (qarz, kamomad)", int(emp[2]), bal.get("4710", 0), "Xodimlar ↔ 4710")
+    )
+    shortages = int(
+        await session.scalar(
+            select(func.coalesce(func.sum(Shortage.amount - Shortage.resolved), 0)).where(Shortage.status == "open")
+        )
+        or 0
+    )
+    items.append(_item("shortage", "Hal qilinmagan kamomadlar", shortages, bal.get("5910", 0), "Kamomadlar ↔ 5910"))
+    assets = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(FixedAsset.cost), 0), func.coalesce(func.sum(FixedAsset.accumulated), 0)
+            ).where(FixedAsset.status == "active")
+        )
+    ).one()
+    items.append(
+        _item(
+            "assets",
+            "Asosiy vositalar (boshlang'ich qiymat)",
+            int(assets[0]),
+            sum(bal.get(c, 0) for c in ASSET_ACCOUNTS),
+            "Vositalar ro'yxati ↔ 01xx",
+        )
+    )
+    items.append(_item("depreciation", "To'plangan eskirish", int(assets[1]), -bal.get("0200", 0), "Vositalar ↔ 0200"))
 
     return {"ok": all(i["ok"] for i in items), "items": items}

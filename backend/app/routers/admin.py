@@ -168,11 +168,11 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
 
 def _settings_out(group: str, value: dict, me: User) -> dict:
     """Maxfiy kalit hech kimga ochiq berilmaydi; egadan boshqalarga faqat ishiga kerakli sozlamalar."""
-    if group == "fiscal":
-        if me.role != "owner":
-            return {"mode": value["mode"], "requireScan": value.get("requireScan", False)}
-        return {**value, "apiKey": store.MASK if value.get("apiKey") else ""}
-    return value
+    if group == "fiscal" and me.role != "owner":
+        return {"mode": value["mode"], "requireScan": value.get("requireScan", False)}
+    if group == "telegram" and me.role != "owner":
+        return {}
+    return {k: (store.MASK if v else "") if k in store.SECRETS else v for k, v in value.items()}
 
 
 @router.get("/settings")
@@ -187,8 +187,11 @@ async def settings_get(session: Session, me: Me):
 async def settings_patch(group: str, data: dict, session: Session, request: Request, me: Me):
     if group not in store.DEFAULTS:
         raise HTTPException(404, "Bunday bo'lim yo'q")
-    if data.get("apiKey") == store.MASK:
-        data.pop("apiKey")
+    if group in ("fiscal", "telegram", "notify", "accounting") and me.role != "owner":
+        raise HTTPException(403, "Bu sozlamani faqat ega o'zgartiradi")
+    for key in store.SECRETS:
+        if data.get(key) == store.MASK:
+            data.pop(key)
     before = await store.get(session, group)
     try:
         value = await store.patch(session, group, data)
@@ -196,11 +199,15 @@ async def settings_patch(group: str, data: dict, session: Session, request: Requ
         raise HTTPException(422, str(e)) from e
     changes = [
         {"field": k, "from": before.get(k), "to": v}
-        if k != "apiKey"
+        if k not in store.SECRETS
         else {"field": k, "from": "•", "to": "yangi kalit"}
         for k, v in value.items()
         if before.get(k) != v
     ]
+    if group == "accounting" and before.get("stockAccount") != value.get("stockAccount"):
+        from app import bookkeeping
+
+        await bookkeeping.move_goods(session, before["stockAccount"], value["stockAccount"], me)
     if changes:
         record(session, request, "settings.update", group, {"changes": changes})
     await session.commit()

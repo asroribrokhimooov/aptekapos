@@ -7,42 +7,57 @@ import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
 import { IntegrityCard } from "@/components/integrity";
 import { StatutoryCalendar } from "@/components/statutory";
+import { Assets, BookkeepingOverview, Debts, MonthClose, Shortages } from "@/components/bookkeeping";
 import { Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 
-type Tab = "calendar" | "check" | "pnl" | "balance" | "trial" | "journal";
+type Tab = "overview" | "shortages" | "assets" | "debts" | "close" | "calendar" | "check" | "pnl" | "balance" | "trial" | "journal";
+
+const WITH_RANGE: Tab[] = ["overview", "pnl", "trial", "journal"];
 
 export default function AccountingPage() {
-  const [tab, setTab] = useState<Tab>("calendar");
+  const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
   const [card, setCard] = useState<string | null>(null);
   return (
     <>
       <PageHeader
         title="Buxgalteriya"
-        description="Har bir operatsiya (sotuv, kirim, xarajat, ish haqi, soliq) ikki tomonlama provodka bilan avtomatik yoziladi. BHMS 21 hisoblar rejasi asosida"
+        description="Har bir operatsiya ikki tomonlama provodka bilan avtomatik yoziladi (BHMS 21). Oy oxiri ishlari va hisobotlar buxgaltersiz tayyor"
       />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-5 flex flex-col gap-3">
         <Segmented
-          label="Hisobot"
+          label="Boʻlim"
           value={tab}
           onChange={setTab}
           options={[
+            { value: "overview", label: "Ish stoli" },
+            { value: "shortages", label: "Kamomadlar" },
+            { value: "assets", label: "Asosiy vositalar" },
+            { value: "debts", label: "Qarzdorlik va materiallar" },
+            { value: "close", label: "Oy yopish" },
             { value: "calendar", label: "Hisobot kalendari" },
             { value: "check", label: "Tekshiruv" },
-            { value: "pnl", label: "Moliyaviy natijalar (2-shakl)" },
+            { value: "pnl", label: "2-shakl" },
             { value: "balance", label: "Balans (1-shakl)" },
             { value: "trial", label: "Aylanma-saldo" },
-            { value: "journal", label: "Jurnal (provodkalar)" },
+            { value: "journal", label: "Jurnal" },
           ]}
         />
-        {tab !== "balance" && tab !== "check" && tab !== "calendar" && <DateRange value={range} onChange={setRange} />}
+        {WITH_RANGE.includes(tab) && <DateRange value={range} onChange={setRange} />}
       </div>
-      {tab === "calendar" && <StatutoryCalendar />}
-      {tab === "check" && <IntegrityCard />}
-      {tab === "pnl" && <Pnl range={range} />}
-      {tab === "balance" && <Balance onAccount={setCard} />}
-      {tab === "trial" && <Trial range={range} onAccount={setCard} />}
-      {tab === "journal" && <Journal range={range} onAccount={setCard} />}
+      <div key={tab} className="animate-fade">
+        {tab === "overview" && <BookkeepingOverview range={range} onTab={(t) => setTab(t as Tab)} onAccount={setCard} />}
+        {tab === "shortages" && <Shortages />}
+        {tab === "assets" && <Assets />}
+        {tab === "debts" && <Debts />}
+        {tab === "close" && <MonthClose />}
+        {tab === "calendar" && <StatutoryCalendar />}
+        {tab === "check" && <IntegrityCard />}
+        {tab === "pnl" && <Pnl range={range} />}
+        {tab === "balance" && <Balance onAccount={setCard} />}
+        {tab === "trial" && <Trial range={range} onAccount={setCard} />}
+        {tab === "journal" && <Journal range={range} onAccount={setCard} />}
+      </div>
       {card && <AccountCard code={card} range={range} onClose={() => setCard(null)} />}
     </>
   );
@@ -230,7 +245,27 @@ function Trial({ range, onAccount }: { range: Range; onAccount: (c: string) => v
 
 type Entry = { id: number; date: string; refType: string; refId: number | null; description: string; user: string | null; lines: { account: string; name: string; debit: number; credit: number }[] };
 
-const REF_TYPES: Record<string, string> = { sale: "Sotuv", return: "Qaytarish", purchase: "Kirim", cash: "Pul", payroll: "Ish haqi", tax: "Soliq", writeoff: "Hisobdan chiqarish", count: "Inventarizatsiya", opening: "Boshlangʻich", adjust: "Qoldiq tuzatish", shift: "Smena farqi" };
+const REF_TYPES: Record<string, string> = {
+  sale: "Sotuv",
+  return: "Qaytarish",
+  purchase: "Kirim",
+  cash: "Pul",
+  payroll: "Ish haqi",
+  tax: "Soliq",
+  writeoff: "Hisobdan chiqarish",
+  count: "Inventarizatsiya",
+  opening: "Boshlangʻich",
+  adjust: "Qoldiq tuzatish",
+  shift: "Smena farqi",
+  shortage: "Kamomad qarori",
+  asset: "Asosiy vosita",
+  depreciation: "Eskirish",
+  reserve: "Shubhali qarz rezervi",
+  baddebt: "Umidsiz qarz",
+  material: "Material sarfi",
+  goods: "Tovar hisobi oʻtkazmasi",
+  migrate: "Hisoblar rejasi yangilanishi",
+};
 
 function Journal({ range, onAccount }: { range: Range; onAccount: (c: string) => void }) {
   const [account, setAccount] = useState("");

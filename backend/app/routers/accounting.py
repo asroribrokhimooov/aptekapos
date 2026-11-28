@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from app import integrity, xlsx
 from app.deps import Session, UserDep
-from app.ledger import ACCOUNTS
+from app.ledger import ACCOUNTS, GROUPS
 from app.models import JournalEntry, JournalLine, User
 from app.schemas import iso, period
 
@@ -100,6 +100,9 @@ async def pnl(session, start: datetime, end: datetime) -> dict:
     }
 
 
+BALANCE_ALWAYS = ("2920", "4010", "5010", "5110")
+
+
 async def balance_sheet(session, on: date) -> dict:
     end = datetime.combine(on, datetime.max.time())
     t = await turnovers(session, None, end)
@@ -108,8 +111,17 @@ async def balance_sheet(session, on: date) -> dict:
         d, c = t.get(code, (0, 0))
         return d - c
 
-    assets = [{"code": c, "name": ACCOUNTS[c][0], "amount": bal(c)} for c in ("2900", "4010", "4410", "5010", "5110")]
-    liabilities = [{"code": c, "name": ACCOUNTS[c][0], "amount": -bal(c)} for c in ("6010", "6410", "6520", "6710")]
+    # Aktivlar: kontr-aktivlar (0200 eskirish, 4910 rezerv) manfiy bo'lib ko'rinadi — aktivlar sof qiymatda
+    assets = [
+        {"code": c, "name": n, "amount": bal(c)}
+        for c, (n, k) in ACCOUNTS.items()
+        if k in ("A", "C") and (bal(c) or c in BALANCE_ALWAYS)
+    ]
+    liabilities = [
+        {"code": c, "name": n, "amount": -bal(c)}
+        for c, (n, k) in ACCOUNTS.items()
+        if k == "L" and (bal(c) or c in ("6010", "6410"))
+    ]
     retained = -bal("8710")
     # Yopilmagan daromad/xarajat hisoblari (joriy foyda)
     current = -sum(bal(c) for c, (_, k) in ACCOUNTS.items() if k in ("R", "X"))
@@ -134,7 +146,8 @@ async def balance_sheet(session, on: date) -> dict:
 
 @router.get("/accounts")
 async def accounts():
-    return [{"code": c, "name": n, "type": k} for c, (n, k) in ACCOUNTS.items()]
+    group_of = {code: title for _, title, codes in GROUPS for code in codes}
+    return [{"code": c, "name": n, "type": k, "group": group_of.get(c)} for c, (n, k) in ACCOUNTS.items()]
 
 
 @router.get("/journal")

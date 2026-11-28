@@ -348,6 +348,40 @@ async def file_cb(call: CallbackQuery):
         )
 
 
+@router.callback_query(F.data == "pk")
+async def pack_menu_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await call.answer()
+    await show(call, texts.PACK, kb.pack_menu(today()))
+
+
+@router.callback_query(F.data.startswith("p:"))
+async def pack_cb(call: CallbackQuery):
+    span = periods.resolve(call.data.split(":", 1)[1], today())
+    if not span:
+        return await _stale(call)
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer("Buxgalteriya to'plami tayyorlanmoqda…")
+        await send_pack(call.bot, call.from_user.id, *span)
+
+
+async def send_pack(bot, chat: int, d1: date, d2: date) -> None:
+    """Buxgalteriya to'plami: PDF va Excel (balans, 2-shakl, aylanma-saldo, guruhlar, kamomad, asosiy vositalar)."""
+    with contextlib.suppress(TelegramAPIError):
+        await bot.send_chat_action(chat, ChatAction.UPLOAD_DOCUMENT)
+    for fmt in ("pdf", "xlsx"):
+        try:
+            data = await get_api().report_file("bux", d1, d2, fmt)
+        except ApiError as e:
+            await bot.send_message(chat, f"⚠️ {texts.escape(e)}")
+            return
+        await bot.send_document(
+            chat, BufferedInputFile(data, filename("bux", d1, d2, fmt)), caption=caption("bux", d1, d2)
+        )
+
+
 def caption(section: str, d1: date, d2: date) -> str:
     span = f"{d1:%d.%m.%Y}" if d1 == d2 else f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}"
     return f"<b>{texts.escape(kb.SECTIONS[section])}</b>\n📅 {span}"

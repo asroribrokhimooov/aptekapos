@@ -69,6 +69,8 @@
   --shadow-inset-sm: inset 0 0 0 1px var(--edge-inner);
 
   --ease-calm: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 @layer base {
@@ -97,6 +99,37 @@
   ::selection {
     background: var(--ink);
     color: var(--ink-inverse);
+  }
+
+  /* Yupqa, ko'zga tashlanmaydigan aylantirish chizig'i */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--ink-muted) 35%, transparent) transparent;
+  }
+
+  /* Jadval qatorlari: sichqoncha ustida yumshoq yorug'lik */
+  tbody tr {
+    transition: background-color 160ms var(--ease-calm);
+  }
+  @media (hover: hover) {
+    tbody tr:hover {
+      background-color: color-mix(in oklab, var(--surface-sunken) 55%, transparent);
+    }
+  }
+
+  input,
+  select,
+  textarea {
+    transition:
+      box-shadow 160ms var(--ease-calm),
+      background-color 160ms var(--ease-calm);
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    box-shadow:
+      var(--shadow-inset),
+      0 0 0 4px color-mix(in oklab, var(--brass) 18%, transparent);
   }
 }
 
@@ -162,6 +195,54 @@
 }
 
 @layer utilities {
+  .animate-rise {
+    animation: ui-rise 420ms var(--ease-out-soft) both;
+  }
+  .animate-fade {
+    animation: ui-fade 260ms var(--ease-calm) both;
+  }
+  .animate-pop {
+    animation: ui-pop 280ms var(--ease-spring) both;
+  }
+  .stagger > * {
+    animation: ui-rise 420ms var(--ease-out-soft) both;
+  }
+  .stagger > *:nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .stagger > *:nth-child(3) {
+    animation-delay: 80ms;
+  }
+  .stagger > *:nth-child(4) {
+    animation-delay: 120ms;
+  }
+  .stagger > *:nth-child(5) {
+    animation-delay: 160ms;
+  }
+  .stagger > *:nth-child(n + 6) {
+    animation-delay: 200ms;
+  }
+  .lift {
+    transition:
+      transform 200ms var(--ease-out-soft),
+      box-shadow 200ms var(--ease-out-soft);
+  }
+  @media (hover: hover) {
+    .lift:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-soft-lg);
+    }
+  }
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--surface-sunken) 0%,
+      color-mix(in oklab, var(--surface-raised) 70%, var(--surface-sunken)) 45%,
+      var(--surface-sunken) 90%
+    );
+    background-size: 220% 100%;
+    animation: ui-shimmer 1.3s linear infinite;
+  }
   .scrollbar-none {
     scrollbar-width: none;
   }
@@ -192,6 +273,122 @@
   *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+}
+
+/* ---------------- Umumiy harakatlar (silliq paydo bo'lish) ---------------- */
+@keyframes ui-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ui-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-toast {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+@keyframes ui-float {
+  to {
+    transform: translate(-3rem, -2.5rem) scale(1.08);
+  }
+}
+.modal-scrim {
+  animation: ui-fade 200ms var(--ease-calm) both;
+  backdrop-filter: blur(3px);
+}
+.modal-sheet {
+  animation: ui-sheet 320ms var(--ease-out-soft) both;
+}
+.toast-in {
+  animation: ui-toast 300ms var(--ease-spring) both;
+}
+.page-enter {
+  animation: ui-rise 360ms var(--ease-out-soft) both;
+}
+
+/* Kirish sahifasi: yumshoq rangli fon */
+.login-bg {
+  background:
+    radial-gradient(60rem 40rem at 10% -10%, color-mix(in oklab, var(--brass) 16%, transparent), transparent 60%),
+    radial-gradient(50rem 36rem at 110% 110%, color-mix(in oklab, #2aabee 12%, transparent), transparent 60%),
+    var(--surface);
+}
+.login-orb {
+  position: absolute;
+  inset: auto -30% -40% auto;
+  width: 28rem;
+  height: 28rem;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.28), transparent 65%);
+  animation: ui-float 9s ease-in-out infinite alternate;
+}
+.tg-button {
+  background: linear-gradient(180deg, #37b4f0, #229ed9);
+  box-shadow: 0 6px 18px -6px rgba(34, 158, 217, 0.6);
+  transition:
+    transform 160ms var(--ease-calm),
+    box-shadow 160ms var(--ease-calm),
+    filter 160ms var(--ease-calm);
+}
+@media (hover: hover) {
+  .tg-button:hover {
+    filter: brightness(1.05);
+    box-shadow: 0 10px 24px -8px rgba(34, 158, 217, 0.7);
+  }
+}
+.tg-button:active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-orb,
+  .skeleton {
+    animation: none;
   }
 }
 

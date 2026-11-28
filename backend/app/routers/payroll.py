@@ -46,7 +46,7 @@ class RunLinesIn(In):
 def employee_out(e: Employee) -> dict:
     return {
         "id": e.id, "fullName": e.full_name, "position": e.position, "salary": e.salary, "pinfl": e.pinfl, "phone": e.phone,
-        "userId": e.user_id, "balance": e.balance, "hiredAt": iso(e.hired_at), "isActive": e.is_active,
+        "userId": e.user_id, "balance": e.balance, "advance": e.advance, "owed": e.owed, "hiredAt": iso(e.hired_at), "isActive": e.is_active,
     }  # fmt: skip
 
 
@@ -200,16 +200,29 @@ async def run_post(rid: int, session: Session, me: Me, request: Request):
         raise HTTPException(409, "Vedomost qoralama emas")
     if not r.lines:
         raise HTTPException(422, "Vedomostda xodim yo'q")
+    advances: list[tuple[Employee, int]] = []
     for line in r.lines:
         emp = await session.get(Employee, line.employee_id)
         emp.balance += line.net
+        # Berilgan avans (4210) shu oylikdan avtomatik ushlanadi
+        held = min(max(emp.advance, 0), max(line.net, 0))
+        if held:
+            emp.advance -= held
+            emp.balance -= held
+            advances.append((emp, held))
     start, end = month_bounds(r.period)
-    entry_date = min(now(), end - timedelta(seconds=1))
+    entry_date = max(min(now(), end - timedelta(seconds=1)), start)
     await ledger.post(
         session, "payroll", r.id, f"Ish haqi {r.period}",
         [("9420", r.gross_total + r.social_total, 0), ("6710", 0, r.net_total), ("6410", 0, r.pit_total), ("6520", 0, r.social_total)],
-        user_id=me.id, date=max(entry_date, start),
+        user_id=me.id, date=entry_date,
     )  # fmt: skip
+    if advances:
+        held_total = sum(v for _, v in advances)
+        await ledger.post(
+            session, "payroll", r.id, f"Avanslar ish haqidan ushlandi {r.period}: " + ", ".join(e.full_name for e, _ in advances),
+            [("6710", held_total, 0), ("4210", 0, held_total)], user_id=me.id, date=entry_date,
+        )  # fmt: skip
     r.status, r.posted_at = "posted", now()
     record(session, request, "payroll.post", r.period, {"gross": r.gross_total, "net": r.net_total})
     await session.commit()

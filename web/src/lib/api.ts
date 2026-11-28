@@ -346,6 +346,8 @@ export type Settings = {
     onLowStock: boolean;
   };
   fiscal: { mode: "off" | "manual" | "api"; requireScan: boolean; deviceModel: string; fmId: string; apiUrl: string; apiKey: string };
+  accounting: { stockAccount: "2920" | "2810"; autoClose: boolean; doubtfulDays: number; shortageExpenseDays: number };
+  telegram: { clientId: string; clientSecret: string };
 };
 
 export type Paged<T> = { total: number; items: T[] };

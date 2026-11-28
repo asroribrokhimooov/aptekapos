@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     service_token: str = ""
     admin_chat_ids: Annotated[list[int], NoDecode] = Field(default_factory=list)
 
+    # «Telegram orqali kirish» (OpenID Connect, oauth.telegram.org). @BotFather → Bot → Login Widget:
+    # Client ID (bot ID), Client Secret va "Allowed URLs" ga panel manzili hamda qaytish manzili qo'shiladi.
+    telegram_client_id: str = ""
+    telegram_client_secret: str = ""
+    # Telegram kirishdan keyin qaytaradigan manzil (BotFather'da ro'yxatga olingan). Windows ilovasi ham shu manzilni
+    # ishlatadi: ilova oynasi unga yetganda kodni o'zi ushlab oladi (sahifaning o'zi ochilmaydi).
+    telegram_redirect_uri: str = "https://aptekapos.dominusuz.workers.dev/login/telegram/"
+
     backup_dir: str = "./backups"
 
     # Yig'ilgan panel (web/out) papkasi. Berilsa, server panelni ham o'zi beradi — Windows ilovasi shunday ishlaydi.
@@ -102,7 +110,16 @@ class Settings(BaseSettings):
             return [x for x in v if x]
         return v
 
-    @field_validator("admin_username", "admin_password", "admin_password_hash", "admin_reset", mode="before")
+    @field_validator(
+        "admin_username",
+        "admin_password",
+        "admin_password_hash",
+        "admin_reset",
+        "telegram_client_id",
+        "telegram_client_secret",
+        "telegram_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def _strip(cls, v):
         return v.strip() if isinstance(v, str) else v

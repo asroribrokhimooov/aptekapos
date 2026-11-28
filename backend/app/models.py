@@ -204,6 +204,8 @@ class Employee(Base):
     phone: Mapped[str] = mapped_column(String(40), default="")
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     balance: Mapped[int] = mapped_column(Integer, default=0)  # hisoblangan, lekin to'lanmagan (+)
+    advance: Mapped[int] = mapped_column(Integer, default=0)  # berilgan, hali ish haqidan ushlanmagan avans (4210)
+    owed: Mapped[int] = mapped_column(Integer, default=0)  # xodimning bizga qarzi: berilgan qarz, kamomad (4710)
     hired_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
@@ -688,3 +690,69 @@ class DocumentFile(Base):
 
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
     data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+# ---------------------------------------------------------------- Buxgalteriya: kamomad, asosiy vositalar, oy yopish
+
+
+class Shortage(Base):
+    """Kamomad / buzilish (5910): aybdor aniqlanguncha shu yerda turadi, keyin xodimga (4710), boshqa shaxsga (4860)
+    yoki xarajatga (9430) o'tkaziladi."""
+
+    __tablename__ = "shortages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    source: Mapped[str] = mapped_column(String(16))  # count|shift|writeoff|manual
+    ref_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    amount: Mapped[int] = mapped_column(Integer, default=0)
+    resolved: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open|closed
+    resolutions: Mapped[list] = mapped_column(JSON, default=list)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class FixedAsset(Base):
+    """Asosiy vosita (01xx): kompyuter, muzlatkich, kassa apparati, mebel. Eskirish (0200) har oy avtomatik."""
+
+    __tablename__ = "fixed_assets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    inventory_no: Mapped[str] = mapped_column(String(40), default="")
+    account: Mapped[str] = mapped_column(String(8), default="0190")
+    expense_account: Mapped[str] = mapped_column(String(8), default="9420")
+    cost: Mapped[int] = mapped_column(Integer, default=0)
+    salvage: Mapped[int] = mapped_column(Integer, default=0)
+    life_months: Mapped[int] = mapped_column(Integer, default=60)
+    acquired_at: Mapped[date] = mapped_column(Date)
+    accumulated: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(10), default="active", index=True)  # active|disposed
+    disposed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AssetDepreciation(Base):
+    __tablename__ = "asset_depreciation"
+    __table_args__ = (UniqueConstraint("asset_id", "period"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("fixed_assets.id", ondelete="CASCADE"), index=True)
+    period: Mapped[str] = mapped_column(String(7))  # YYYY-MM
+    amount: Mapped[int] = mapped_column(Integer, default=0)
+    entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class PeriodClose(Base):
+    """Oy yopilishi: eskirish, shubhali qarzlar rezervi va boshqa oy oxiri provodkalari bajarilgani."""
+
+    __tablename__ = "period_closes"
+
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)
+    closed_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)
+    summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

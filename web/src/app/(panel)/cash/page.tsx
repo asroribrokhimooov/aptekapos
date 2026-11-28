@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Building2, Coins, HandCoins, Landmark, Minus, PiggyBank, Plus, Receipt, Settings2, Truck, UserRound, Users, type LucideIcon } from "lucide-react";
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Building2, Coins, HandCoins, Landmark, Minus, Package, PiggyBank, Plus, Receipt, Settings2, ShieldCheck, Truck, UserCheck, UserMinus, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
 import { api, type Customer, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
@@ -18,14 +18,21 @@ type Kind = { value: string; label: string; hint: string; icon: LucideIcon; out:
 const KINDS: Kind[] = [
   { value: "expense", label: "Xarajat", hint: "Ijara, svet, transport, xoʻjalik…", icon: Receipt, out: true },
   { value: "supplier_payment", label: "Yetkazib beruvchiga", hint: "Tovar qarzini toʻlash", icon: Truck, out: true },
-  { value: "salary", label: "Ish haqi", hint: "Xodimga oylik yoki avans", icon: UserRound, out: true },
+  { value: "salary", label: "Ish haqi", hint: "Hisoblangan oylikni toʻlash", icon: UserRound, out: true },
+  { value: "advance", label: "Avans", hint: "Oylikdan avtomatik ushlanadi (4210)", icon: Wallet, out: true },
+  { value: "employee_loan", label: "Xodimga qarz", hint: "Xodimning qarzi (4710)", icon: UserMinus, out: true },
+  { value: "material", label: "Material / inventar", hint: "Paket, lenta, jihoz (1010 / 1080)", icon: Package, out: true },
   { value: "tax", label: "Soliq", hint: "Soliq toʻlovi", icon: Landmark, out: true },
   { value: "encashment", label: "Bankka topshirish", hint: "Kassadagi naqdni bankka", icon: Building2, out: true },
   { value: "withdrawal", label: "Egasi oldi", hint: "Shaxsiy ehtiyojga olindi", icon: HandCoins, out: true },
   { value: "customer_payment", label: "Mijoz qarzini toʻladi", hint: "Nasiya qaytdi", icon: Users, out: false },
   { value: "deposit", label: "Pul qoʻshish", hint: "Boshlangʻich qoldiq yoki egasi qoʻshdi", icon: PiggyBank, out: false },
   { value: "other_income", label: "Boshqa daromad", hint: "Sotuvdan tashqari kirim", icon: Coins, out: false },
+  { value: "employee_repay", label: "Xodim qarzini qaytardi", hint: "Qarz yoki kamomad (4710)", icon: UserCheck, out: false },
+  { value: "claim_in", label: "Kamomad undirildi", hint: "Boshqa shaxsdan (4860)", icon: ShieldCheck, out: false },
 ];
+const EMPLOYEE_KINDS = ["salary", "advance", "employee_loan", "employee_repay"];
+const forEmployee = (k: string | null) => !!k && EMPLOYEE_KINDS.includes(k);
 const CASHIER_KINDS = ["expense", "customer_payment", "deposit"];
 const TAXES = [
   { value: "turnover", label: "Aylanmadan olinadigan soliq" },
@@ -256,7 +263,8 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
   const [error, setError] = useState<string | null>(null);
   const cats = useData(() => (kind === "expense" ? api.get<Cat[]>("/api/cash/categories") : Promise.resolve([] as Cat[])), [kind]);
   const suppliers = useData(() => (kind === "supplier_payment" ? api.get<Supplier[]>("/api/suppliers") : Promise.resolve([] as Supplier[])), [kind]);
-  const employees = useData(() => (kind === "salary" ? api.get<Employee[]>("/api/payroll/employees") : Promise.resolve([] as Employee[])), [kind]);
+  const employees = useData(() => (forEmployee(kind) ? api.get<Employee[]>("/api/payroll/employees") : Promise.resolve([] as Employee[])), [kind]);
+  const [account, setAccount] = useState<"1010" | "1080">("1010");
   const supplier = suppliers.data?.find((s) => s.id === supplierId);
   const current = KINDS.find((k) => k.value === kind);
   const realMethod = kind === "encashment" ? "cash" : method;
@@ -272,7 +280,7 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
     (kind !== "expense" || categoryId) &&
     (kind !== "customer_payment" || customer) &&
     (kind !== "supplier_payment" || supplierId) &&
-    (kind !== "salary" || employeeId) &&
+    (!forEmployee(kind) || employeeId) &&
     (kind !== "customer_payment" || !customer || amount <= customer.debt);
 
   const save = async () => {
@@ -286,7 +294,8 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
         categoryId: kind === "expense" ? categoryId : null,
         customerId: kind === "customer_payment" ? customer?.id : null,
         supplierId: kind === "supplier_payment" ? supplierId : null,
-        employeeId: kind === "salary" ? employeeId : null,
+        employeeId: forEmployee(kind) ? employeeId : null,
+        account: kind === "material" ? account : null,
         taxType: kind === "tax" ? taxType : null,
         note,
       });
@@ -389,7 +398,18 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
               </Select>
             </Field>
           )}
-          {kind === "salary" && (
+          {kind === "material" && (
+            <Segmented
+              label="Hisob"
+              value={account}
+              onChange={setAccount}
+              options={[
+                { value: "1010", label: "1010 Materiallar" },
+                { value: "1080", label: "1080 Inventar, xoʻjalik jihozlari" },
+              ]}
+            />
+          )}
+          {forEmployee(kind) && (
             <Field label="Xodim" hint="Hisoblangan ish haqidan ayiriladi; ortigʻi avans boʻladi">
               <Select value={employeeId ?? ""} onChange={(e) => setEmployeeId(Number(e.target.value) || null)}>
                 <option value="">Tanlang</option>

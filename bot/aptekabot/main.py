@@ -132,6 +132,21 @@ async def send_report(bot: Bot, d1: date, d2: date, head: str, *, files: bool = 
             await broadcast(bot, tail)
 
 
+async def send_bux_pack(bot: Bot, d1: date, d2: date) -> None:
+    """Oy boshida: o'tgan oyning buxgalteriya to'plami (PDF + Excel) hammaga."""
+    api = get_api()
+    attach = []
+    for fmt in ("pdf", "xlsx"):
+        content = await api.report_file("bux", d1, d2, fmt)
+        attach.append((content, filename("bux", d1, d2, fmt), caption("bux", d1, d2)))
+    month = f"{texts.MONTHS[d1.month - 1].capitalize()} {d1.year}"
+    text = (
+        f"<b>📒 Buxgalteriya to'plami — {month}</b>\n\n"
+        "Oy yopildi: eskirish va rezervlar hisoblandi. Balans, 2-shakl, aylanma-saldo va hisob guruhlari ilova qilingan."
+    )
+    await broadcast(bot, text, attach)
+
+
 def _hm(hhmm: str, default: tuple[int, int]) -> tuple[int, int]:
     try:
         h, m = (int(x) for x in str(hhmm).split(":"))
@@ -240,6 +255,15 @@ async def run_jobs(bot: Bot, now: datetime, state: dict, save=lambda s: None) ->
         d1, d2 = previous_month(today)
         head = f"📅 {texts.MONTHS[d1.month - 1].capitalize()} oyi yakuni"
         await job("monthly", today, send_report(bot, d1, d2, head))
+
+    if (
+        cfg.get("monthlyReport", True)
+        and today.day == 1
+        and due(now, cfg.get("monthlyReportTime", "09:00"), state.get("monthly_bux"))
+    ):
+        # Oy yopilgach (server o'zi yopadi) buxgalteriya to'plami — buxgalterga tayyor fayllar
+        d1, d2 = previous_month(today)
+        await job("monthly_bux", today, send_bux_pack(bot, d1, d2))
 
     return sent
 

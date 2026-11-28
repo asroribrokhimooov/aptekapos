@@ -31,7 +31,7 @@ const WEB_DIR = app.isPackaged ? path.join(process.resourcesPath, "web") : path.
 const ICON = path.join(__dirname, "build", "icon.png");
 
 // Ilova muhitidan serverga o'tib ketmasligi kerak bo'lgan sozlamalar (faqat .env va biz beradigan qiymatlar amal qiladi)
-const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE"];
+const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE", "TELEGRAM_CLIENT_ID", "TELEGRAM_CLIENT_SECRET", "TELEGRAM_REDIRECT_URI"];
 
 // Standart ega (yig'ishda default-owner.json dan; unda parolning faqat xeshi). Fayl bo'lmasa — tasodifiy parol yaratiladi.
 const DEFAULT_OWNER = (() => {
@@ -152,7 +152,9 @@ function childEnv(extra) {
 /** Standart ega: yangi bazada yaratiladi, eski bazada bir marta tiklanadi. .env da ADMIN_RESET bo'lsa — faqat o'sha amal qiladi. */
 function ownerEnv() {
   if (!DEFAULT_OWNER || readEnv().ADMIN_RESET) return {};
-  return { ADMIN_USERNAME: DEFAULT_OWNER.username, ADMIN_PASSWORD_HASH: DEFAULT_OWNER.passwordHash, ADMIN_RESET: "desktop-default-1" };
+  // Qiymat almashsa (1.1.6: yangi standart parol) — ega logini/paroli bir marta yangilanadi, keyin panelda
+  // almashtirilgan parol qaytib ketmaydi
+  return { ADMIN_USERNAME: DEFAULT_OWNER.username, ADMIN_PASSWORD_HASH: DEFAULT_OWNER.passwordHash, ADMIN_RESET: "desktop-default-2" };
 }
 
 function logStream(name) {
@@ -360,7 +362,20 @@ const webPreferences = () => ({
   devTools: !app.isPackaged || process.env.UBOXPOS_DEVTOOLS === "1",
 });
 
+// Telegram kirish oynasi alohida (preload'siz) seansda: panel ma'lumotlari va ko'prigi unga berilmaydi
+const TG_PARTITION = "persist:telegram-login";
+const TG_ORIGINS = ["https://oauth.telegram.org", "https://telegram.org", "https://core.telegram.org"];
+
+function isTelegramContents(contents) {
+  try {
+    return contents.session === session.fromPartition(TG_PARTITION);
+  } catch {
+    return false;
+  }
+}
+
 function guard(contents) {
+  if (isTelegramContents(contents)) return; // o'z qo'riqchisi telegramLogin() da
   // Panel faqat o'z serveri sahifalarini ochadi; begona sayt ilova ichida (preload bilan) ochilmaydi
   const stay = (e, url) => {
     if (!sameOrigin(url)) {
@@ -504,6 +519,89 @@ ipcMain.handle("apteka:save-pdf", async (e, name) => {
   const data = await e.sender.printToPDF({ printBackground: true, pageSize: "A4" });
   fs.writeFileSync(pick.filePath, data);
   return { ok: true, path: pick.filePath };
+});
+
+// ------------------------------------------------------------------ Telegram orqali kirish
+
+let tgWindow = null;
+
+function telegramOrigin(url) {
+  try {
+    return TG_ORIGINS.includes(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
+
+/** Telegram'ning kirish sahifasini ochadi; qaytish manziliga yetganda (sahifani ochmasdan) manzilni qaytaradi.
+ *  Telegram ilovasi (tg://) tashqarida ochiladi — u yerda «Kirishga ruxsat berasizmi?» so'rovi chiqadi. */
+ipcMain.handle("apteka:telegram-login", async (e, url, redirectUri) => {
+  if (!trusted(e)) return { ok: false, reason: "forbidden" };
+  if (!/^https:\/\/oauth\.telegram\.org\/auth\?/.test(url) || !/^https:\/\//.test(redirectUri)) return { ok: false, reason: "Manzil noto'g'ri" };
+  if (tgWindow && !tgWindow.isDestroyed()) tgWindow.close();
+  const parent = BrowserWindow.fromWebContents(e.sender) || win;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      resolve(result);
+      if (tgWindow && !tgWindow.isDestroyed()) tgWindow.close();
+    };
+    tgWindow = new BrowserWindow({
+      parent,
+      modal: true,
+      width: 520,
+      height: 720,
+      minWidth: 380,
+      minHeight: 520,
+      title: "Telegram orqali kirish",
+      icon: ICON,
+      autoHideMenuBar: true,
+      backgroundColor: "#ffffff",
+      webPreferences: { partition: TG_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false, devTools: !app.isPackaged },
+    });
+    const wc = tgWindow.webContents;
+    const intercept = (ev, target) => {
+      if (target.startsWith(redirectUri)) {
+        ev.preventDefault();
+        finish({ ok: true, url: target });
+        return;
+      }
+      if (/^tg:/i.test(target) || /^https:\/\/t\.me\//i.test(target)) {
+        ev.preventDefault();
+        void shell.openExternal(target); // Telegram ilovasi ochiladi
+        return;
+      }
+      if (!telegramOrigin(target)) {
+        ev.preventDefault();
+        openExternal(target);
+      }
+    };
+    wc.on("will-navigate", intercept);
+    wc.on("will-redirect", intercept);
+    wc.on("will-frame-navigate", (ev) => {
+      if (!ev.isMainFrame && !telegramOrigin(ev.url)) ev.preventDefault();
+    });
+    wc.setWindowOpenHandler(({ url: target }) => {
+      if (target.startsWith(redirectUri)) finish({ ok: true, url: target });
+      else if (/^tg:/i.test(target) || /^https:\/\/t\.me\//i.test(target)) void shell.openExternal(target);
+      else if (telegramOrigin(target)) void wc.loadURL(target);
+      else openExternal(target);
+      return { action: "deny" };
+    });
+    tgWindow.on("closed", () => {
+      tgWindow = null;
+      finish({ ok: false, reason: "closed" });
+    });
+    void tgWindow.loadURL(url).catch(() => finish({ ok: false, reason: "Telegram sahifasi ochilmadi — internetni tekshiring" }));
+  });
+});
+
+app.whenReady().then(() => {
+  // Telegram seansida tg:// kabi tashqi protokollar uchun ruxsat so'rovlari rad etiladi (kamera va h.k. kerak emas)
+  const tg = session.fromPartition(TG_PARTITION);
+  tg.setPermissionRequestHandler((_wc, _permission, done) => done(false));
 });
 
 // ------------------------------------------------------------------ menyu

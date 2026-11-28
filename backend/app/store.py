@@ -61,6 +61,22 @@ DEFAULTS: dict[str, dict] = {
         "onShiftDiff": True,
         "onLowStock": True,
     },
+    "accounting": {
+        # Tovar hisobi: 2920 — chakana savdodagi tovarlar (apteka), 2810 — ombordagi tovarlar (ulgurji / ombor)
+        "stockAccount": "2920",
+        # Oy tugagach o'tgan oy avtomatik yopiladi: asosiy vositalar eskirishi, shubhali qarzlar rezervi
+        "autoClose": True,
+        # Shuncha kundan beri to'lanmagan nasiya — shubhali qarz (4910 rezerv)
+        "doubtfulDays": 90,
+        # Kamomad (5910) shuncha kun ichida hal qilinmasa — oy yopilishida xarajatga (9430) o'tkaziladi. 0 — o'tkazilmaydi
+        "shortageExpenseDays": 0,
+    },
+    "telegram": {
+        # «Telegram orqali kirish» (OpenID Connect): @BotFather → Bot → Login Widget dagi Client ID va Client Secret.
+        # Server .env dagi TELEGRAM_CLIENT_ID / TELEGRAM_CLIENT_SECRET ustun turadi.
+        "clientId": "",
+        "clientSecret": "",
+    },
     "fiscal": {
         # manual — kassir ERA terminalida (PAX A930) uradi va chekdagi QR-ni skanerlaydi; api — ERA·API (bulut)
         "mode": "manual",
@@ -92,6 +108,7 @@ CHOICES: dict[tuple[str, str], tuple] = {
     ("tax", "regime"): ("turnover", "vat"),
     ("fiscal", "mode"): ("off", "manual", "api"),
     ("pos", "receiptWidth"): (58, 80),
+    ("accounting", "stockAccount"): ("2920", "2810"),
 }
 
 # Butun sonli sozlamalarning yuqori chegarasi (berilmagani — 1 trln)
@@ -104,7 +121,10 @@ LIMITS: dict[tuple[str, str], int] = {
     ("stock", "priceRound"): 1_000_000,
     ("customers", "overdueDays"): 3650,
     ("notify", "weeklyReportDay"): 6,
+    ("accounting", "doubtfulDays"): 3650,
+    ("accounting", "shortageExpenseDays"): 3650,
 }
+SECRETS = ("apiKey", "clientSecret")  # panelga ochiq berilmaydigan kalitlar
 MASK = "••••"  # panelga maxfiy kalit o'rnida shu ko'rinadi; qaytib kelsa — "o'zgarmagan"
 
 
@@ -137,6 +157,8 @@ def _coerce(group: str, key: str, value):
         if not (hh.isdigit() and mm.isdigit() and int(hh) < 24 and int(mm) < 60):
             raise ValueError(f"«{key}»: vaqt SS:DD ko'rinishida bo'lsin (masalan 21:00)")
         out = f"{int(hh):02d}:{int(mm):02d}"
+    if key == "clientId" and out and not out.isdigit():
+        raise ValueError("Client ID — faqat raqamlar (bot ID si)")
     if key == "apiUrl" and out and not out.startswith(("https://", "http://localhost", "http://127.0.0.1")):
         # Kalit (token) ochiq tarmoqda ko'rinib qolmasin
         raise ValueError("Fiskal API manzili https:// bilan boshlansin")

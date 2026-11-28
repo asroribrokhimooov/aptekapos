@@ -71,14 +71,19 @@ async def test_schedule(env):
     fake, bot = env
     state = {}
     # 2026-12-01 — seshanba, oyning 1-kuni, 09:10: ertalabgi va oylik hisobot
-    assert await main.run_jobs(bot, datetime(2026, 12, 1, 9, 10), state) == ["morning", "monthly"]
+    assert await main.run_jobs(bot, datetime(2026, 12, 1, 9, 10), state) == ["morning", "monthly", "monthly_bux"]
     assert fake.reports == [("all", date(2026, 11, 1), date(2026, 11, 30))]
     # .env dagi ega (1) va paneldagi xodim (2) — ikkalasiga matn, PDF va Excel
     assert {c for c, _ in bot.messages} == {1, 2}
-    assert [n for c, n in bot.docs if c == 1] == [
+    docs = [n for c, n in bot.docs if c == 1]
+    assert docs[:2] == [
         "Umumiy-hisobot-01.11.2026-30.11.2026.pdf",
         "Umumiy-hisobot-01.11.2026-30.11.2026.xlsx",
     ]
+    # Keyin o'tgan oyning buxgalteriya to'plami (PDF + Excel)
+    assert len(docs) == 4 and all(
+        n.endswith(("01.11.2026-30.11.2026.pdf", "01.11.2026-30.11.2026.xlsx")) for n in docs[2:]
+    )
     assert await main.run_jobs(bot, datetime(2026, 12, 1, 9, 30), state) == []  # takror yuborilmaydi
     assert await main.run_jobs(bot, datetime(2026, 12, 1, 21, 0), state) == ["daily"]
     assert bot.docs[-1][1] == "Umumiy-hisobot-01.12.2026.xlsx"

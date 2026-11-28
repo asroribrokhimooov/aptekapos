@@ -14,9 +14,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
-from app import ledger, notify, store
+from app import bookkeeping, ledger, notify, store
 from app.db import now, today
-from app.ledger import BANK, CASH, money_account, split_vat
+from app.ledger import BANK, CASH, GOODS, money_account, split_vat
 from app.models import (
     Batch,
     CashMovement,
@@ -186,20 +186,19 @@ async def post_purchase(
             p.id,
             f"Boshlang'ich qoldiq {p.number}",
             # Dastlabki qoldiqning QQS i tizimgacha hisobga olingan — ikkinchi marta zachyot qilinmaydi (4410 ga tushmaydi)
-            [("2900", net_total, 0), ("8710", 0, net_total)],
+            [(GOODS, net_total, 0), ("8710", 0, net_total)],
             user_id=user.id,
         )
     elif p.supplier_id:
+        supplier = await session.get(Supplier, p.supplier_id)
         await ledger.post(
             session,
             "purchase",
             p.id,
             f"Kirim {p.number}: {who}",
-            [("2900", net_total, 0), ("4410", vat_total, 0), ("6010", 0, total)],
+            [(GOODS, net_total, 0), ("4410", vat_total, 0), *bookkeeping.supplier_increase(supplier, total)],
             user_id=user.id,
         )
-        supplier = await session.get(Supplier, p.supplier_id)
-        supplier.debt += total
         if paid_now:
             await supplier_payment(
                 session,
@@ -219,7 +218,7 @@ async def post_purchase(
             "purchase",
             p.id,
             f"Kirim {p.number} (naqd xarid)",
-            [("2900", net_total, 0), ("4410", vat_total, 0), (account, 0, total)],
+            [(GOODS, net_total, 0), ("4410", vat_total, 0), (account, 0, total)],
             user_id=user.id,
         )
         shift = await open_shift(session)
@@ -309,12 +308,12 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
         or 0
     )
     amount = net_total + vat
+    debit: list[tuple[str, int, int]] = []
     if p.kind == "opening":
-        credit = "8710"
+        debit = [("8710", amount, 0)]
     elif p.supplier_id:
-        credit = "6010"
         supplier = await session.get(Supplier, p.supplier_id)
-        supplier.debt -= amount
+        debit = bookkeeping.supplier_decrease(supplier, amount)
     else:
         # Pul qaysi usulda to'langan bo'lsa (naqd/karta/o'tkazma) — o'sha hisobga qaytadi
         paid = await session.scalar(
@@ -323,7 +322,7 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
             )
         )
         method = paid.method if paid else "cash"
-        credit = money_account(method)
+        debit = [(money_account(method), amount, 0)]
         shift = await open_shift(session)
         cash_move(
             session,
@@ -341,7 +340,7 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
         "purchase",
         p.id,
         f"Kirim {p.number} bekor qilindi",
-        [(credit, amount, 0), ("2900", 0, net_total), ("4410", 0, vat)],
+        [*debit, (GOODS, 0, net_total), ("4410", 0, vat)],
         user_id=user.id,
     )
     p.status = "cancelled"
@@ -568,7 +567,7 @@ async def create_sale(
             ("9020", 0, total - vat_total),
             ("6410", 0, vat_total),
             ("9120", cost_total, 0),
-            ("2900", 0, cost_total),
+            (GOODS, 0, cost_total),
         ],
         user_id=user.id,
     )
@@ -755,7 +754,7 @@ async def create_return(
             (CASH, 0, split.cash),
             (BANK, 0, split.card + split.transfer),
             ("4010", 0, split.credit),
-            ("2900", cost_total, 0),
+            (GOODS, cost_total, 0),
             ("9120", 0, cost_total),
         ],
         user_id=user.id,
@@ -783,7 +782,15 @@ KINDS = {
     "salary": "Ish haqi to'lovi",
     "tax": "Soliq to'lovi",
     "other_income": "Boshqa daromad",
+    "advance": "Xodimga avans (4210)",
+    "employee_loan": "Xodimga qarz berildi (4710)",
+    "employee_repay": "Xodim qarzini qaytardi (4710)",
+    "material": "Material / inventar xaridi (1010, 1080)",
+    "debtor_out": "Turli debitorga pul berildi (4810)",
+    "debtor_in": "Debitordan pul qaytdi (4810)",
+    "claim_in": "Kamomad summasi undirildi (4860)",
 }
+MATERIAL_ACCOUNTS = {"1010": "Xom ashyo va materiallar", "1080": "Inventar va xo'jalik jihozlari"}
 TAX_ACCOUNTS = {
     "turnover": "6410",
     "vat": "6410",
@@ -807,7 +814,7 @@ async def supplier_payment(
     ref: tuple[str, int] | None = None,
 ) -> None:
     shift = await open_shift(session)
-    supplier.debt -= amount
+    lines = bookkeeping.supplier_decrease(supplier, amount)
     cash_move(
         session, method=method, amount=-amount, kind="supplier_payment", shift_id=shift.id if shift and method == "cash" else None,
         user_id=user.id, supplier_id=supplier.id, note=note or supplier.name, ref_type=ref[0] if ref else "", ref_id=ref[1] if ref else None,
@@ -817,8 +824,8 @@ async def supplier_payment(
         session,
         "cash",
         None,
-        f"To'lov: {supplier.name}",
-        [("6010", amount, 0), (money_account(method), 0, amount)],
+        f"To'lov: {supplier.name}" + (" (bo'nak)" if lines[1][1] else ""),
+        [*lines, (money_account(method), 0, amount)],
         user_id=user.id,
     )
 
@@ -835,6 +842,7 @@ async def cash_operation(
     supplier_id: int | None = None,
     employee_id: int | None = None,
     tax_type: str | None = None,
+    account: str | None = None,
     note: str = "",
 ) -> str:
     if kind not in KINDS:
@@ -977,7 +985,58 @@ async def cash_operation(
             [(acc, amount, 0), ("9390", 0, amount)],
             user_id=user.id,
         )
-    if kind not in ("customer_payment", "deposit", "other_income"):
+    elif kind in ("advance", "employee_loan", "employee_repay"):
+        emp = await session.get(Employee, employee_id) if employee_id else None
+        if not emp:
+            raise HTTPException(422, "Xodimni tanlang")
+        if kind == "employee_repay" and amount > emp.owed:
+            raise HTTPException(
+                422, f"Xodim qarzi {emp.owed:,} so'm — undan ko'p qabul qilib bo'lmaydi".replace(",", " ")
+            )
+        acc_code, sign, title = {
+            "advance": ("4210", -1, "Avans"),
+            "employee_loan": ("4710", -1, "Xodimga qarz"),
+            "employee_repay": ("4710", 1, "Xodim qarzini qaytardi"),
+        }[kind]
+        if kind == "advance":
+            emp.advance += amount
+        else:
+            emp.owed += -sign * amount
+        cash_move(
+            session,
+            method=method,
+            amount=sign * amount,
+            kind=kind,
+            employee_id=emp.id,
+            note=note or emp.full_name,
+            **base,
+        )
+        lines = [(acc_code, amount, 0), (acc, 0, amount)] if sign < 0 else [(acc, amount, 0), (acc_code, 0, amount)]
+        await ledger.post(
+            session, "cash", None, f"{title}: {emp.full_name}. {note}".strip(". "), lines, user_id=user.id
+        )
+    elif kind == "material":
+        if account not in MATERIAL_ACCOUNTS:
+            raise HTTPException(422, "Material yoki inventar hisobini tanlang (1010 / 1080)")
+        cash_move(session, method=method, amount=-amount, kind=kind, note=note or MATERIAL_ACCOUNTS[account], **base)
+        await ledger.post(session, "cash", None, f"{MATERIAL_ACCOUNTS[account]} sotib olindi. {note}".strip(". "),
+                          [(account, amount, 0), (acc, 0, amount)], user_id=user.id)  # fmt: skip
+    elif kind in ("debtor_out", "debtor_in", "claim_in"):
+        code = "4860" if kind == "claim_in" else "4810"
+        if kind != "debtor_out":
+            have = (await bookkeeping.balances(session, None, [code])).get(code, 0)
+            if amount > have:
+                raise HTTPException(
+                    422, f"{code} hisobida {max(have, 0):,} so'm bor — undan ko'p olib bo'lmaydi".replace(",", " ")
+                )
+        out = kind == "debtor_out"
+        cash_move(
+            session, method=method, amount=-amount if out else amount, kind=kind, note=note or KINDS[kind], **base
+        )
+        await ledger.post(session, "cash", None, f"{KINDS[kind]}. {note}".strip(". "),
+                          [(code, amount, 0), (acc, 0, amount)] if out else [(acc, amount, 0), (code, 0, amount)],
+                          user_id=user.id)  # fmt: skip
+    if kind not in ("customer_payment", "deposit", "other_income", "employee_repay", "debtor_in", "claim_in"):
         await ensure_funds(session, method)
     return group
 
@@ -985,7 +1044,7 @@ async def cash_operation(
 async def post_shift_difference(session: AsyncSession, shift: Shift, user: User) -> int:
     """Yopilgan smenadagi kassa farqini hisobga o'tkazadi — shundan keyin tizimdagi naqd pul sanalganiga mos keladi.
 
-    Kamomad: Dt 9430 — Kt 5010; ortiqcha: Dt 5010 — Kt 9390. O'zi avtomatik o'tmaydi: kassir sanashda adashgan
+    Kamomad: Dt 5910 — Kt 5010 (keyin aybdorga yoki xarajatga); ortiqcha: Dt 5010 — Kt 9390. O'zi avtomatik o'tmaydi: kassir sanashda adashgan
     bo'lishi mumkin, shuning uchun ega/menejer/buxgalter tasdiqlaydi.
     """
     if shift.status != "closed":
@@ -1014,9 +1073,12 @@ async def post_shift_difference(session: AsyncSession, shift: Shift, user: User)
         "shift",
         shift.id,
         label,
-        [(CASH, diff, 0), ("9430", max(-diff, 0), 0), ("9390", 0, max(diff, 0))],
+        [(CASH, diff, 0), ("5910", max(-diff, 0), 0), ("9390", 0, max(diff, 0))],
         user_id=user.id,
     )
+    if diff < 0:
+        cashier = shift.user.full_name or shift.user.username if shift.user else ""
+        await bookkeeping.add_shortage(session, "shift", shift.id, -diff, f"{label}. Kassir: {cashier}", user.id)
     shift.difference_posted = True
     return diff
 
@@ -1031,6 +1093,7 @@ WRITEOFF_REASONS = {
     "other": "Boshqa",
     "supplier_return": "Yetkazib beruvchiga qaytarish",
 }
+LOSS_REASONS = ("damaged", "lost")  # kamomad sifatida (5910) — aybdor aniqlanadi
 
 
 async def create_writeoff(
@@ -1083,7 +1146,7 @@ async def create_writeoff(
     if supplier:
         # QQS bilan olingan tovar qaytarilsa, hisobga olingan kirim QQS (4410) ham qaytariladi
         credit_amount = amount if amount is not None else total + vat
-        supplier.debt -= credit_amount
+        settle = bookkeeping.supplier_decrease(supplier, credit_amount)
         # Farq (kelishilgan summa − tannarx − QQS) boshqa daromad/xarajatga
         diff = credit_amount - total - vat
         await ledger.post(
@@ -1092,13 +1155,26 @@ async def create_writeoff(
             w.id,
             f"{label} {w.number}: {supplier.name}",
             [
-                ("6010", credit_amount, 0),
-                ("2900", 0, total),
+                *settle,
+                (GOODS, 0, total),
                 ("4410", 0, vat),
                 ("9390", 0, max(diff, 0)),
                 ("9430", max(-diff, 0), 0),
             ],
             user_id=user.id,
+        )
+    elif reason in LOSS_REASONS:
+        # Singan / yo'qolgan: aybdor aniqlanguncha kamomad (5910) — keyin xodimga, boshqa shaxsga yoki xarajatga
+        await ledger.post(
+            session,
+            "writeoff",
+            w.id,
+            f"Hisobdan chiqarish {w.number}: {label} (kamomad)",
+            [("5910", total, 0), (GOODS, 0, total)],
+            user_id=user.id,
+        )
+        await bookkeeping.add_shortage(
+            session, "writeoff", w.id, total, f"{w.number}: {label}. {note}".strip(". "), user.id
         )
     else:
         await ledger.post(
@@ -1106,7 +1182,7 @@ async def create_writeoff(
             "writeoff",
             w.id,
             f"Hisobdan chiqarish {w.number}: {label}",
-            [("9430", total, 0), ("2900", 0, total)],
+            [("9430", total, 0), (GOODS, 0, total)],
             user_id=user.id,
         )
     return w
@@ -1155,8 +1231,9 @@ async def close_count(session: AsyncSession, count: StockCount, user: User) -> S
     count.status, count.closed_at = "closed", now()
     await ledger.post(
         session, "count", count.id, f"Inventarizatsiya {count.number}",
-        [("9430", shortage, 0), ("2900", 0, shortage), ("2900", surplus, 0), ("9390", 0, surplus)], user_id=user.id,
+        [("5910", shortage, 0), (GOODS, 0, shortage), (GOODS, surplus, 0), ("9390", 0, surplus)], user_id=user.id,
     )  # fmt: skip
+    await bookkeeping.add_shortage(session, "count", count.id, shortage, f"Inventarizatsiya {count.number}", user.id)
     return count
 
 
@@ -1299,8 +1376,8 @@ async def adjust_stock(
     label = f"Qoldiq tuzatildi: {product.name} {before} → {new_qty} ({reason[:80]})"
     if cost < 0:
         await ledger.post(
-            session, "adjust", product.id, label, [("9430", -cost, 0), ("2900", 0, -cost)], user_id=user.id
+            session, "adjust", product.id, label, [("9430", -cost, 0), (GOODS, 0, -cost)], user_id=user.id
         )
     elif cost > 0:
-        await ledger.post(session, "adjust", product.id, label, [("2900", cost, 0), ("9390", 0, cost)], user_id=user.id)
+        await ledger.post(session, "adjust", product.id, label, [(GOODS, cost, 0), ("9390", 0, cost)], user_id=user.id)
     return Adjusted(before, new_qty, cost)

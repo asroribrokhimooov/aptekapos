@@ -25,6 +25,13 @@ def human_date(iso: str) -> str:
     return f"{d.day}-{MONTHS[d.month - 1]}"
 
 
+PACK = (
+    "<b>📥 Buxgalteriya to'plami</b>\n\n"
+    "Buxgaltersiz tayyor hisobotlar: balans (1-shakl), moliyaviy natijalar (2-shakl), aylanma-saldo, "
+    "hisob guruhlari (tovar, xodimlar, yetkazib beruvchilar, soliqlar, yo'qotishlar), kamomadlar va asosiy vositalar.\n\n"
+    "Davrni tanlang — PDF va Excel fayl birdaniga keladi."
+)
+
 MENU = (
     "<b>📊 Hisobotlar</b>\n\nBo'limni tanlang — keyin davrni. Har bir hisobot matn, PDF va Excel ko'rinishida chiqadi."
 )

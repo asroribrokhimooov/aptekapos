@@ -208,12 +208,12 @@ function Shell({ children }: { children: React.ReactNode }) {
                       title={label}
                       aria-current={active(href) ? "page" : undefined}
                       className={cn(
-                        "flex h-10 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-colors hover:text-ink",
+                        "group relative flex h-10 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-[color,background-color,box-shadow] duration-200 hover:bg-sunken/70 hover:text-ink",
                         slim ? "w-11 justify-center" : "px-4",
                         active(href) && "neu-inset text-ink",
                       )}
                     >
-                      <Icon className="size-[18px] shrink-0" />
+                      <Icon className={cn("size-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110", active(href) && "text-brass")} />
                       {!slim && label}
                     </Link>
                   ))}
@@ -253,7 +253,12 @@ function Shell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
-        <main className={cn(pos ? "px-3 pt-3 pb-28 md:px-4 lg:pb-4" : "px-4 pt-4 pb-28 md:px-8 md:pt-8 lg:pb-12")}>{blocked ? <NoAccess /> : children}</main>
+        <main className={cn(pos ? "px-3 pt-3 pb-28 md:px-4 lg:pb-4" : "px-4 pt-4 pb-28 md:px-8 md:pt-8 lg:pb-12")}>
+          {/* Bo'lim almashganda sahifa yumshoq paydo bo'ladi (kassa ekrani — darhol, harakatsiz) */}
+          <div key={pos ? "pos" : pathname} className={pos ? undefined : "page-enter"}>
+            {blocked ? <NoAccess /> : children}
+          </div>
+        </main>
       </div>
 
       <nav aria-label="Boʻlimlar" className="fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(env(safe-area-inset-bottom),12px)] lg:hidden">

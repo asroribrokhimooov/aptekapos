@@ -17,7 +17,15 @@ MAX_EXPORT = 200_000  # Excel faylga eng ko'pi bilan shuncha qator
 
 router = APIRouter(prefix="/api/cash", tags=["cash"], dependencies=[UserDep])
 
-KIND_LABELS = {**ops.KINDS, "sale": "Sotuv", "refund": "Qaytarish", "purchase": "Kirim (xarid) to'lovi"}
+KIND_LABELS = {
+    **ops.KINDS,
+    "sale": "Sotuv",
+    "refund": "Qaytarish",
+    "purchase": "Kirim (xarid) to'lovi",
+    "shift_diff": "Smena farqi",
+    "asset": "Asosiy vosita xaridi",
+    "asset_sale": "Asosiy vosita sotildi",
+}
 METHOD_LABELS = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma (Click/Payme)", "bank": "Bank"}
 TAX_LABELS = {
     "turnover": "Aylanmadan olinadigan soliq",
@@ -40,6 +48,7 @@ class OperationIn(In):
     supplier_id: Id | None = None
     employee_id: Id | None = None
     tax_type: Literal[tuple(TAX_LABELS)] | None = None  # type: ignore[valid-type]
+    account: Literal["1010", "1080"] | None = None
     note: str = Field(default="", max_length=300)
 
 
@@ -184,7 +193,7 @@ async def operations(
 async def create_operation(data: OperationIn, session: Session, me: Me, request: Request):
     group = await ops.cash_operation(
         session, me, data.kind, data.amount, data.method, category_id=data.category_id, customer_id=data.customer_id,
-        supplier_id=data.supplier_id, employee_id=data.employee_id, tax_type=data.tax_type, note=data.note,
+        supplier_id=data.supplier_id, employee_id=data.employee_id, tax_type=data.tax_type, account=data.account, note=data.note,
     )  # fmt: skip
     record(
         session,

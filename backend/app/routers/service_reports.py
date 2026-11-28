@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import func, select
 
-from app import integrity, ops, reportdoc, store, xlsx
+from app import bookkeeping, integrity, ops, reportdoc, store, xlsx
 from app.db import now, today
 from app.deps import ServiceDep, Session
 from app.models import (
@@ -19,7 +19,9 @@ from app.models import (
     Category,
     Employee,
     ExpenseCategory,
+    FixedAsset,
     PayrollRun,
+    PeriodClose,
     Product,
     Purchase,
     PurchaseLine,
@@ -28,6 +30,7 @@ from app.models import (
     SaleReturn,
     SaleReturnLine,
     Shift,
+    Shortage,
     Supplier,
     User,
 )
@@ -453,8 +456,73 @@ async def build_accounting(session, r: Report) -> None:
         )
     )  # fmt: skip
     r.blocks.append(await _expenses_table(session, r.d1, r.d2))
+    await _bookkeeping_blocks(session, r, start, end)
     if not check["ok"]:
         r.notes.append("Hisob tekshiruvida farq bor — panelda Buxgalteriya → Tekshiruv bo'limini oching.")
+
+
+async def _bookkeeping_blocks(session, r: Report, start: datetime, end: datetime) -> None:
+    """Buxgalter tavsiyasidagi hisob guruhlari, kamomadlar, asosiy vositalar va oy yopilishi."""
+    for g in await bookkeeping.groups(session, start, end):
+        r.blocks.append(
+            Table(
+                g["title"],
+                [("Hisob", "text"), ("Nomi", "text"), ("Bosh. qoldiq", "money"), ("Debet", "money"),
+                 ("Kredit", "money"), ("Oxirgi qoldiq", "money")],
+                [[a["code"], a["name"], a["opening"], a["debit"], a["credit"], a["closing"]] for a in g["accounts"]],
+                text=[1, 5],
+                text_limit=10,
+            )
+        )  # fmt: skip
+    open_rows = list(
+        await session.scalars(select(Shortage).where(Shortage.status == "open").order_by(Shortage.created_at))
+    )
+    if open_rows:
+        r.blocks.append(
+            Table(
+                "Hal qilinmagan kamomadlar (5910)",
+                [("Sana", "date"), ("Manba", "text"), ("Izoh", "text"), ("Summa", "money"), ("Qoldi", "money")],
+                [[s.created_at, bookkeeping.SHORTAGE_SOURCES.get(s.source, s.source), s.description, s.amount,
+                  s.amount - s.resolved] for s in open_rows],
+                totals=["Jami", "", "", sum(s.amount for s in open_rows), sum(s.amount - s.resolved for s in open_rows)],
+                text=[1, 4],
+                text_limit=10,
+            )
+        )  # fmt: skip
+        r.notes.append(
+            f"{len(open_rows)} ta kamomad hal qilinmagan — panelda Buxgalteriya → Kamomadlar: aybdorga yoki xarajatga o'tkazing."
+        )
+    assets = list(await session.scalars(select(FixedAsset).where(FixedAsset.status == "active")))
+    if assets:
+        r.blocks.append(
+            Table(
+                "Asosiy vositalar va eskirish (01xx / 0200)",
+                [("Nomi", "text"), ("Hisob", "text"), ("Qiymati", "money"), ("Eskirgan", "money"),
+                 ("Qoldiq qiymat", "money"), ("Oylik eskirish", "money")],
+                [[a.name, a.account, a.cost, a.accumulated, a.cost - a.accumulated,
+                  bookkeeping.monthly_depreciation(a)] for a in assets],
+                totals=["Jami", "", sum(a.cost for a in assets), sum(a.accumulated for a in assets),
+                        sum(a.cost - a.accumulated for a in assets), ""],
+                text=[0, 4],
+                text_limit=10,
+            )
+        )  # fmt: skip
+    closes = list(await session.scalars(select(PeriodClose).order_by(PeriodClose.period.desc()).limit(6)))
+    if closes:
+        r.blocks.append(
+            Stats(
+                "Oy yopilishi",
+                [
+                    Stat(
+                        month_label(date.fromisoformat(c.period + "-01")),
+                        f"yopilgan{' (avtomatik)' if c.auto else ''}: eskirish "
+                        f"{reportdoc.fmt((c.summary or {}).get('depreciation', 0), 'money')}",
+                        "text",
+                    )
+                    for c in closes
+                ],
+            )
+        )
 
 
 async def build_taxes(session, r: Report) -> None:

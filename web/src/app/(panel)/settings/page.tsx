@@ -8,6 +8,8 @@ import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
 import { roleLabel, useSession } from "@/lib/session";
 import { formatDateTime } from "@/lib/utils";
 import { PrintArea } from "@/components/receipt";
+import { TelegramIcon } from "@/components/telegram-icon";
+import { telegramConfig, telegramSignIn } from "@/lib/telegram";
 import { Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
@@ -28,6 +30,7 @@ export default function SettingsPage() {
             <StockCustomers stock={settings.stock} customers={settings.customers} onSaved={reload} />
             <Notify value={settings.notify} onSaved={reload} />
             <Fiscal value={settings.fiscal} onSaved={reload} />
+            {settings.telegram && <TelegramLogin value={settings.telegram} onSaved={reload} />}
             <Backup />
           </>
         )}
@@ -105,6 +108,7 @@ function Profile() {
             Saqlash
           </Button>
         </div>
+        <TelegramLink />
         <p className="mt-2 text-[14px] font-medium">Loginni almashtirish</p>
         <div className="grid grid-cols-2 gap-3">
           <Input placeholder="Yangi login (lotin harf, raqam)" value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="username" />
@@ -166,6 +170,70 @@ function Profile() {
         </div>
         <ErrorNote message={error} />
       </div>
+    </Card>
+  );
+}
+
+function TelegramLink() {
+  const { me, setMe } = useSession();
+  const toast = useToast();
+  const [enabled, setEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    telegramConfig().then(
+      (c) => setEnabled(c.enabled),
+      () => setEnabled(false),
+    );
+  }, []);
+  if (!enabled || !me) return null;
+  const link = async () => {
+    setBusy(true);
+    try {
+      const r = await telegramSignIn("link", "/settings");
+      if (r?.user) {
+        setMe(r.user);
+        toast("Telegram akkaunt biriktirildi — endi Telegram orqali kira olasiz");
+      }
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="neu-inset mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+      <span className="flex min-w-0 items-center gap-3">
+        <span className="tg-button grid size-9 shrink-0 place-items-center rounded-full text-white">
+          <TelegramIcon className="size-4" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-[14px] font-medium">Telegram orqali kirish</span>
+          <span className="block text-[12px] text-muted">{me.telegramId ? `Biriktirilgan: ID ${me.telegramId}` : "Biriktirilmagan — parolsiz kirish uchun ulang"}</span>
+        </span>
+      </span>
+      <Button variant="soft" busy={busy} onClick={link}>
+        {me.telegramId ? "Boshqa akkaunt" : "Telegram'ni ulash"}
+      </Button>
+    </div>
+  );
+}
+
+function TelegramLogin({ value, onSaved }: { value: Settings["telegram"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("telegram", value, onSaved);
+  return (
+    <Card title="Telegram orqali kirish (OpenID)">
+      <p className="-mt-2 mb-4 text-[13px] text-muted">
+        @BotFather → botingiz → <b>Login Widget</b>: Client ID va Client Secret shu yerga. «Allowed URLs» ga panel manzili va qaytish manzili (<code className="text-[12px]">…/login/telegram/</code>) qoʻshilgan boʻlsin. Server .env dagi TELEGRAM_CLIENT_ID / TELEGRAM_CLIENT_SECRET ustun turadi.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Client ID (bot ID)">
+          <Input value={f.clientId} onChange={(e) => set("clientId", e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="9078925086" />
+        </Field>
+        <Field label="Client Secret">
+          <Input type="password" value={f.clientSecret} onChange={(e) => set("clientSecret", e.target.value)} autoComplete="off" />
+        </Field>
+      </div>
+      {footer}
     </Card>
   );
 }

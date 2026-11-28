@@ -109,7 +109,7 @@ def datas(method):
 async def test_start_and_any_text_open_menu(chat):
     calls = await chat.say("/start")
     assert "Ali &lt;b&gt;" in calls[0].text and calls[0].reply_markup.remove_keyboard
-    assert datas(calls[1]) == [f"s:{k}" for k in keyboards.SECTIONS]
+    assert datas(calls[1]) == [*(f"s:{k}" for k in keyboards.SECTIONS), "pk"]
     for text in ("salom", "/kassa", "📊 Bugun"):
         assert "s:kassa" in datas(last(await chat.say(text), SendMessage))
 

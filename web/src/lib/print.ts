@@ -4,6 +4,8 @@ export type PrintResult = { ok: boolean; reason?: string; printer?: string };
 export type PrinterInfo = { name: string; displayName: string; isDefault: boolean; virtual: boolean };
 
 type DesktopBridge = {
+  /** Telegram orqali kirish oynasi: qaytish manziliga yetganda to'liq manzilni qaytaradi */
+  telegramLogin?: (url: string, redirectUri: string) => Promise<{ ok: boolean; url?: string; reason?: string }>;
   print: () => Promise<PrintResult>;
   printers?: () => Promise<{ printers: PrinterInfo[]; selected: string }>;
   setPrinter?: (name: string) => Promise<{ ok: boolean }>;

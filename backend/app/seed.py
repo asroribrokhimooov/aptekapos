@@ -128,4 +128,7 @@ async def bootstrap() -> None:
             session.add_all(ExpenseCategory(name=n, account=a) for n, a in EXPENSES)
         if not await session.scalar(select(func.count()).select_from(Category)):
             session.add_all(Category(name=n, position=i) for i, n in enumerate(CATEGORIES))
+        from app import bookkeeping
+
+        await bookkeeping.migrate(session)
         await session.commit()

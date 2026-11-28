@@ -80,7 +80,7 @@ export function Select({ className, children, ...props }: React.SelectHTMLAttrib
 
 export function Card({ className, children, title, actions }: { className?: string; children: ReactNode; title?: ReactNode; actions?: ReactNode }) {
   return (
-    <section className={cn("neu rounded-[24px] p-5 md:p-6", className)}>
+    <section className={cn("neu animate-rise rounded-[24px] p-5 md:p-6", className)}>
       {(title || actions) && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           {title && <h2 className="text-title text-[17px]">{title}</h2>}
@@ -141,7 +141,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
 
 export function Stat({ label, value, hint, tone, className }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "bad" | "warn"; className?: string }) {
   return (
-    <div className={cn("neu min-w-0 rounded-[20px] p-4", className)}>
+    <div className={cn("neu lift min-w-0 rounded-[20px] p-4", className)}>
       <p className="text-[12.5px] text-muted">{label}</p>
       <p className={cn("text-price text-title mt-1 truncate text-[22px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-brass")}>{value}</p>
       {hint && <div className="mt-1 text-[12px] text-muted">{hint}</div>}
@@ -150,23 +150,28 @@ export function Stat({ label, value, hint, tone, className }: { label: string; v
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="neu-inset rounded-[20px] p-8 text-center text-[14px] text-muted">{children}</p>;
+  return <p className="neu-inset animate-fade rounded-[20px] p-8 text-center text-[14px] text-muted">{children}</p>;
 }
 
 export function ErrorNote({ message }: { message: string | null | undefined }) {
   if (!message) return null;
   return (
-    <p role="alert" className="neu-inset rounded-2xl px-4 py-3 text-[14px] text-sale">
+    <p role="alert" className="neu-inset animate-pop rounded-2xl px-4 py-3 text-[14px] text-sale">
       {message}
     </p>
   );
 }
 
-export function Loading({ label = "Yuklanmoqda…" }: { label?: string }) {
+export function Loading({ label = "Yuklanmoqda…", rows = 4 }: { label?: string; rows?: number }) {
   return (
-    <p className="flex items-center gap-2 py-6 text-[14px] text-muted">
-      <Loader2 className="size-4 animate-spin" /> {label}
-    </p>
+    <div role="status" aria-label={label} className="animate-fade py-3">
+      <span className="sr-only">{label}</span>
+      <div className="flex flex-col gap-2.5">
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="skeleton h-9 rounded-xl" style={{ width: `${100 - ((i * 13) % 30)}%`, animationDelay: `${i * 90}ms` }} />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -180,7 +185,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
           role="radio"
           aria-checked={o.value === value}
           onClick={() => onChange(o.value)}
-          className={cn("h-9 shrink-0 cursor-pointer rounded-full px-4 text-[13px] font-medium whitespace-nowrap text-muted transition-colors", o.value === value && "bg-raised text-ink shadow-soft-sm")}
+          className={cn("h-9 shrink-0 cursor-pointer rounded-full px-4 text-[13px] font-medium whitespace-nowrap text-muted transition-[color,background-color,box-shadow] duration-200 hover:text-ink", o.value === value && "bg-raised text-ink shadow-soft-sm")}
         >
           {o.label}
         </button>
@@ -235,12 +240,12 @@ export function Modal({ open, onClose, title, children, footer, wide, className,
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
-      <button type="button" aria-label="Yopish" onClick={requestClose} className="absolute inset-0 cursor-default bg-scrim" />
+      <button type="button" aria-label="Yopish" onClick={requestClose} className="modal-scrim absolute inset-0 cursor-default bg-scrim" />
       <div
         ref={panel}
         tabIndex={-1}
         className={cn(
-          "relative flex max-h-[92dvh] outline-none w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg sm:rounded-[28px]",
+          "modal-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg outline-none sm:rounded-[28px]",
           wide === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
           className,
         )}
@@ -396,7 +401,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex flex-col items-center gap-2 px-4 lg:bottom-6" aria-live="polite">
         {items.map((t) => (
-          <div key={t.id} className={cn("neu-lg pointer-events-auto max-w-md rounded-2xl px-4 py-3 text-[14px]", t.tone === "bad" && "text-sale", t.tone === "ok" && "text-ink")}>
+          <div key={t.id} role="status" className={cn("neu-lg toast-in pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl px-4 py-3 text-[14px]", t.tone === "bad" && "text-sale", t.tone === "ok" && "text-ink")}>
+            <span className={cn("size-2 shrink-0 rounded-full", t.tone === "bad" ? "bg-sale" : t.tone === "ok" ? "bg-ok" : "bg-brass")} />
             {t.text}
           </div>
         ))}

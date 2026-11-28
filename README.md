@@ -113,6 +113,9 @@ powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\d
    OWNER_TELEGRAM_ID=
    ADMIN_IDS=[]
    RAILWAY_DEPLOYMENT_DRAINING_SECONDS=10
+   TELEGRAM_CLIENT_ID=    # Telegram orqali kirish (ixtiyoriy) — @BotFather → Login Widget
+   TELEGRAM_CLIENT_SECRET=
+   TELEGRAM_REDIRECT_URI=https://aptekapos.<akkaunt>.workers.dev/login/telegram/
    ```
    `ADMIN_USERNAME` / `ADMIN_PASSWORD` faqat bo'sh bazada, birinchi ishga tushishda o'qiladi. Parol unutilsa: `ADMIN_PASSWORD` ga
    yangisini, `ADMIN_RESET` ga `1` (keyingi safar `2`, `3`…) yozib Deploy qiling — baza o'chmaydi, har bir qiymat bir marta ishlaydi.
@@ -191,6 +194,34 @@ Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BAC
 - **«Zaxiradan tiklash»** — paket (.zip) yoki baza (.db) tanlanadi, avval tekshiriladi (nechta tovar, chek, mijoz, hujjat), so'ng hozirgi baza `oldin-tiklash-*.db` bo'lib saqlanadi va nusxa yoziladi. Yangi kompyuterga ko'chirganda ish qayerda to'xtagan bo'lsa — o'sha yerdan davom etadi (ochiq smena, kechiktirilgan cheklar, raqamlash, qarzlar, qoldiqlar, buxgalteriya, hujjatlar, loginlar).
 
 API: `GET /api/backup/export?sections=kassa,ombor&formats=xlsx,pdf&db=true`, `POST /api/backup/restore/check`, `POST /api/backup/restore`.
+
+## Telegram orqali kirish
+
+Kirish sahifasida **«Telegram orqali kirish»** tugmasi: Telegram sahifasi ochiladi, telefoningizdagi Telegram'da «Kirishga ruxsat berasizmi?» so'rovi chiqadi — tasdiqlaysiz va panelga parolsiz kirasiz. Login/parol bilan kirish ham qoladi.
+
+1. @BotFather → botingiz → **Bot Settings → Login Widget**: *Client ID* va *Client Secret* ni oling, **Allowed URLs** ga panel manzili va qaytish manzilini qo'shing:
+   `https://aptekapos.<akkaunt>.workers.dev` va `https://aptekapos.<akkaunt>.workers.dev/login/telegram/`.
+2. Kalitlarni serverga yozing: `.env` da `TELEGRAM_CLIENT_ID` / `TELEGRAM_CLIENT_SECRET` (Railway → Variables; Windows ilovasida *Fayl → Sozlamalar faylini ochish*) yoki ega sifatida **Sozlamalar → Telegram orqali kirish**. Secret hech qachon `.exe` ichiga kirmaydi.
+3. Har bir foydalanuvchi bir marta **Sozlamalar → Profil → «Telegram'ni ulash»** bosadi. `OWNER_TELEGRAM_ID` dagi akkaunt egaga o'zi biriktiriladi.
+
+Windows ilovasida Telegram sahifasi ilova ichidagi alohida oynada ochiladi (panel ma'lumotlari unga berilmaydi), Telegram ilovasi tashqarida ochiladi.
+
+## Buxgalteriya (buxgaltersiz)
+
+Har bir amal (sotuv, kirim, qaytarish, to'lov, oylik, soliq, hisobdan chiqarish, inventarizatsiya, smena farqi) o'zi ikki tomonlama provodka bo'ladi. **Buxgalteriya → Ish stoli** — hisob guruhlari bo'yicha qoldiq va aylanmalar:
+
+| Guruh | Hisoblar |
+|---|---|
+| Tovar va materiallar | 2920 (chakana savdodagi tovar; Sozlamada 2810 ombor), 1010 materiallar, 1080 inventar |
+| Xodimlar | 4210 avanslar (oylikdan o'zi ushlanadi), 4710 xodim qarzi / kamomad, 6710 ish haqi |
+| Yetkazib beruvchilar va qarzdorlik | 6010 qarz, 4310 bo'nak (keyingi kirimda yopiladi), 4810, 4860 kamomad undirish, 4910 shubhali qarz rezervi |
+| Soliq | 6410 soliqlar, 6520 ijtimoiy soliq |
+| Xarajat va yo'qotishlar | 5910 kamomad (qaror kutilmoqda), 9430 boshqa xarajatlar, 0200 eskirish |
+
+- **Kamomadlar**: inventarizatsiya, kassa, singan/yo'qolgan tovar 5910 ga tushadi; qaror — xodimdan (4710), boshqa shaxsdan (4860) yoki xarajatga (9430).
+- **Asosiy vositalar** (01xx): eskirish har oy to'g'ri chiziqli usulda o'zi hisoblanadi (Dt 94xx — Kt 0200), chiqarishda qoldiq qiymat xarajatga, sotuv — 9390.
+- **Oy yopish**: har oy 1-kuni o'tgan oy avtomatik yopiladi — eskirish, shubhali qarz rezervi (N kundan ortiq to'lanmagan nasiya), muddati o'tgan kamomadlar.
+- **Tayyor hisobotlar to'plami**: balans (1-shakl), 2-shakl, aylanma-saldo, guruhlar, kamomad va asosiy vositalar — PDF/Excel. Telegram botda **«📥 Buxgalteriya to'plami»** tugmasi; oy boshida o'zi yuboriladi.
 
 ## Hujjatlar (tekshiruv uchun)
 

@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app import backup, notify
+from app import bookkeeping as books
 from app.config import get_settings
 from app.db import engine
 from app.guard import Guard, Panel
@@ -19,6 +20,7 @@ from app.routers import (
     accounting,
     admin,
     auth,
+    bookkeeping,
     cash,
     catalog,
     dashboard,
@@ -34,6 +36,7 @@ from app.routers import (
     shifts,
     statutory,
     taxes,
+    telegram_auth,
 )
 from app.routers import (
     backup as backup_router,
@@ -56,11 +59,12 @@ async def lifespan(_: FastAPI):
     for problem in fatal + weak:
         log.warning("Xavfsizlik: %s", problem)
     await bootstrap()
-    task = asyncio.create_task(backup.loop())
+    tasks = [asyncio.create_task(backup.loop()), asyncio.create_task(books.loop())]
     yield
-    task.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
     await notify.close()
     await engine.dispose()
 
@@ -68,7 +72,7 @@ async def lifespan(_: FastAPI):
 settings = get_settings()
 app = FastAPI(
     title="Ubox POS API",
-    version="1.1.5",
+    version="1.1.6",
     lifespan=lifespan,
     docs_url="/docs" if settings.api_docs else None,
     redoc_url=None,
@@ -87,6 +91,7 @@ app.add_middleware(Guard, allowed_hosts=settings.allowed_hosts, origins=settings
 
 for r in (
     auth.router,
+    telegram_auth.router,
     admin.router,
     backup_router.router,
     documents.router,
@@ -102,6 +107,7 @@ for r in (
     reports.router,
     statutory.router,
     accounting.router,
+    bookkeeping.router,
     taxes.router,
     dashboard.router,
     dashboard.service,

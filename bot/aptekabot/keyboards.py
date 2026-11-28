@@ -8,6 +8,8 @@ f:<pdf|xlsx>:<bo'lim>:<davr>   o'sha hisobot fayl ko'rinishida
 b:<davr>                  shu davr uchun boshqa bo'lim
 c:<bo'lim>:<yyyymm>:<boshlanish|0>   kalendar
 d:<bo'lim>:<boshlanish|0>:<yyyymmdd> kalendarda kun tanlandi
+pk                        buxgalteriya to'plami: davr tanlash
+p:<davr>                  buxgalteriya to'plami: PDF + Excel birdaniga
 """
 
 import calendar
@@ -56,7 +58,18 @@ def _sections(make) -> list[list[InlineKeyboardButton]]:
 
 
 def menu() -> InlineKeyboardMarkup:
-    return _kb(_sections(lambda k: f"s:{k}"))
+    return _kb([*_sections(lambda k: f"s:{k}"), [_b("📥 Buxgalteriya to'plami (PDF + Excel)", "pk")]])
+
+
+def pack_menu(t: date) -> InlineKeyboardMarkup:
+    """Tayyor buxgalteriya hisobotlari: balans, 2-shakl, aylanma-saldo, hisob guruhlari — bir bosishda ikkala fayl."""
+    months = [(name, key) for name, key in periods.month_options(t) if key.startswith("o")][:4]
+    quarters = periods.quarter_options(t)[:2]
+    years = periods.year_options(t)[:1]
+    rows = _pairs([_b(name, f"p:{key}") for name, key in months])
+    rows += [[_b(name, f"p:{key}") for name, key in quarters + years]]
+    rows.append([_b("⬅️ Bosh menyu", "menu")])
+    return _kb(rows)
 
 
 def period_menu(section: str) -> InlineKeyboardMarkup:
