@@ -24,6 +24,7 @@ LIMITS = {
     "ok": 5,  # tasdiqlash PIN kodi — bitta kassir
     "ok-all": 20,  # tasdiqlash PIN kodi — hammasi birga
     "pw": 5,  # profilda joriy parolni tekshirish
+    "reset-ip": 10,  # parolni tiklash: yangi havola yoki noto'g'ri kod — bitta kompyuterdan
 }
 
 _fails: dict[str, list[float]] = {}

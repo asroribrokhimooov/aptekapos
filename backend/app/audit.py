@@ -76,6 +76,8 @@ ACTION_LABELS = {
     "statutory.download": "Buxgalteriya hisobotini yuklab oldi",
     "profile.password": "Parolini almashtirdi",
     "profile.pin": "PIN kodini almashtirdi",
+    "profile.setup": "Login va parolini yaratdi (Telegram orqali birinchi kirish)",
+    "auth.reset": "Parolni Telegram bot orqali tikladi",
 }
 
 

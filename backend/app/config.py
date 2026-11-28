@@ -15,7 +15,21 @@ def _id_list(v):
 
 
 # Hujjatlardagi namunaviy (hammaga ma'lum) qiymatlar — ish rejimida qabul qilinmaydi
-WEAK_PASSWORDS = {"apteka-admin", "admin", "password", "12345678", "qwerty123"}
+# Panel ham shu ro'yxatni tekshiradi (web/src/components/password-rules.tsx) — ikkalasi bir xil bo'lsin
+WEAK_PASSWORDS = {
+    "apteka-admin",
+    "admin",
+    "password",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "qwerty123",
+    "parol123",
+    "11111111",
+    "00000000",
+    "admin123",
+    "apteka123",
+}
 
 
 class Settings(BaseSettings):
@@ -64,6 +78,10 @@ class Settings(BaseSettings):
     # Telegram kirishdan keyin qaytaradigan manzil (BotFather'da ro'yxatga olingan). Windows ilovasi ham shu manzilni
     # ishlatadi: ilova oynasi unga yetganda kodni o'zi ushlab oladi (sahifaning o'zi ochilmaydi).
     telegram_redirect_uri: str = "https://aptekapos.dominusuz.workers.dev/login/telegram/"
+    # Parolni tiklash boti (alohida bot, @BotFather): foydalanuvchi saytdagi havola orqali Start bosadi va 4 xonali
+    # kod oladi. Bot faqat kimdir parolni tiklayotgan paytda (sahifa ochiq) so'rov yuboradi — doimiy ishlamaydi.
+    reset_bot_token: str = ""
+    reset_bot_username: str = ""
 
     backup_dir: str = "./backups"
 
@@ -118,6 +136,8 @@ class Settings(BaseSettings):
         "telegram_client_id",
         "telegram_client_secret",
         "telegram_redirect_uri",
+        "reset_bot_token",
+        "reset_bot_username",
         mode="before",
     )
     @classmethod

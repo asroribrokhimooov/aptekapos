@@ -167,6 +167,9 @@ export type User = {
   telegramId: number | null;
   notify: boolean;
   hasPin: boolean;
+  credentialsSet?: boolean;
+  /** Telegram orqali birinchi kirish: login va parol yaratilmaguncha panel yopiq */
+  setupRequired?: boolean;
   isActive: boolean;
   createdAt: string;
   lastLoginAt: string | null;

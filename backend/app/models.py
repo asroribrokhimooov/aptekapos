@@ -50,6 +50,9 @@ class User(Base):
     notify: Mapped[bool] = mapped_column(Boolean, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     token_version: Mapped[int] = mapped_column(Integer, default=0)
+    # Login va parolni foydalanuvchining o'zi yaratganmi (Telegram orqali birinchi kirish / parolni tiklash).
+    # Yo'q bo'lsa — Telegram orqali kirgandan keyin panel ochilishidan oldin login va parol yaratish so'raladi.
+    credentials_set: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -770,3 +773,18 @@ class OAuthState(Base):
     mode: Mapped[str] = mapped_column(String(10))
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class PasswordReset(Base):
+    """Parolni Telegram bot orqali tiklash: sayt havola beradi → botda Start → bot 4 xonali kod yuboradi."""
+
+    __tablename__ = "password_resets"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    telegram_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # botda Start bosgan akkaunt
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # shu Telegram bog'langan xodim
+    code_hash: Mapped[str] = mapped_column(String(64), default="")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)

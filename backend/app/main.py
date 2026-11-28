@@ -28,6 +28,7 @@ from app.routers import (
     download,
     inventory,
     partners,
+    password_reset,
     payroll,
     pos,
     purchases,
@@ -92,6 +93,7 @@ app.add_middleware(Guard, allowed_hosts=settings.allowed_hosts, origins=settings
 for r in (
     auth.router,
     telegram_auth.router,
+    password_reset.router,
     admin.router,
     backup_router.router,
     documents.router,

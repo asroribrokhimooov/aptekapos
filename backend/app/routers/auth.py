@@ -20,6 +20,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 TTL = timedelta(hours=14)  # kassadagi PIN almashuvi: bir smena
 REMEMBER_TTL = timedelta(days=30)  # login/parol va Telegram: qurilma eslab qoladi, faol foydalanishda o'zi uzayadi
 REFRESH_AFTER = timedelta(hours=12)
+SETUP_TTL = timedelta(minutes=30)  # Telegram orqali birinchi kirish: faqat login va parol yaratish uchun
 MIN_PASSWORD = 8
 
 
@@ -38,9 +39,17 @@ class PasswordIn(In):
     new_password: str = Field(min_length=MIN_PASSWORD, max_length=200)
 
 
+USERNAME = r"^[A-Za-z0-9_.-]+$"
+
+
+class SetupIn(In):
+    username: str = Field(min_length=3, max_length=60, pattern=USERNAME)
+    password: str = Field(min_length=MIN_PASSWORD, max_length=200)
+
+
 class UsernameIn(In):
     password: str = Field(max_length=200)
-    username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=3, max_length=60, pattern=USERNAME)
 
 
 class PinSetIn(In):
@@ -64,17 +73,30 @@ def user_out(u: User) -> dict:
         "telegramId": u.telegram_id,
         "notify": u.notify,
         "hasPin": bool(u.pin_hash),
+        "credentialsSet": bool(u.credentials_set),
         "isActive": u.is_active,
         "createdAt": iso(u.created_at),
         "lastLoginAt": iso(u.last_login_at),
     }
 
 
-def token_out(u: User, remember: bool = False) -> dict:
-    """Kirish tokeni. «Eslab qolish» (rem) — 30 kun, aks holda bir smena (14 soat)."""
+def token_out(u: User, remember: bool = False, *, setup: bool = False) -> dict:
+    """Kirish tokeni. «Eslab qolish» (rem) — 30 kun, aks holda bir smena (14 soat).
+
+    ``setup`` — Telegram orqali birinchi kirish: token 30 daqiqalik va faqat login/parol yaratishga ruxsat beradi
+    (deps.require_user boshqa so'rovlarni rad etadi), panel shundan keyin ochiladi.
+    """
+    if setup:
+        token = create_token(str(u.id), SETUP_TTL, typ="user", ver=u.token_version, setup=True, iat=int(now_ts()))
+        return {
+            "accessToken": token,
+            "user": user_out(u),
+            "expiresIn": int(SETUP_TTL.total_seconds()),
+            "setupRequired": True,
+        }
     ttl = REMEMBER_TTL if remember else TTL
     token = create_token(str(u.id), ttl, typ="user", ver=u.token_version, rem=bool(remember), iat=int(now_ts()))
-    return {"accessToken": token, "user": user_out(u), "expiresIn": int(ttl.total_seconds())}
+    return {"accessToken": token, "user": user_out(u), "expiresIn": int(ttl.total_seconds()), "setupRequired": False}
 
 
 def now_ts() -> float:
@@ -151,8 +173,35 @@ async def pin_login(data: PinIn, session: Session, request: Request):
 
 
 @router.get("/me")
-async def me(user: Me):
-    return user_out(user)
+async def me(user: Me, request: Request):
+    payload = getattr(request.state, "token", None) or {}
+    return {**user_out(user), "setupRequired": bool(payload.get("setup"))}
+
+
+@router.post("/setup")
+async def setup_credentials(data: SetupIn, user: Me, session: Session, request: Request):
+    """Telegram orqali birinchi kirgan foydalanuvchi o'z login va parolini yaratadi — keyin ikkala usulda kiradi."""
+    payload = getattr(request.state, "token", None) or {}
+    if user.credentials_set and not payload.get("setup"):
+        raise HTTPException(409, "Login va parol allaqachon yaratilgan — Sozlamalar → Profil'da almashtiring")
+    if data.password.lower() in WEAK_PASSWORDS:
+        raise HTTPException(422, "Bu parol juda oddiy — boshqasini tanlang")
+    if data.password.lower() == data.username.lower():
+        raise HTTPException(422, "Parol login bilan bir xil bo'lmasin")
+    taken = select(User.id).where(func.lower(User.username) == data.username.lower(), User.id != user.id)
+    if await session.scalar(taken):
+        raise HTTPException(409, "Bu login band — boshqasini tanlang")
+    await _release(session)
+    stored = await hash_async(data.password)
+    user = await session.get(User, user.id, populate_existing=True)
+    old = user.username
+    user.username = data.username
+    user.password_hash = stored
+    user.credentials_set = True
+    user.token_version += 1  # 30 daqiqalik «birinchi kirish» tokeni endi ishlamaydi
+    record(session, request, "profile.setup", user.username, {"oldUsername": old}, user=user)
+    await session.commit()
+    return token_out(user, remember=True)
 
 
 @router.post("/refresh")
@@ -197,10 +246,12 @@ async def change_password(data: PasswordIn, user: Me, session: Session, request:
     stored = await hash_async(data.new_password)
     user = await session.get(User, user.id, populate_existing=True)
     user.password_hash = stored
+    user.credentials_set = True
     user.token_version += 1
     record(session, request, "profile.password", user.username)
     await session.commit()
-    return token_out(user)
+    # Shu qurilmadagi sessiya turi saqlanadi: «eslab qolingan» bo'lsa — yana 30 kunlik token
+    return token_out(user, remember=bool((getattr(request.state, "token", None) or {}).get("rem")))
 
 
 @router.post("/me/username")

@@ -83,6 +83,9 @@ def allowed(role: str, method: str, path: str) -> bool:
     return False
 
 
+SETUP_PATHS = {"/api/auth/me", "/api/auth/setup"}
+
+
 def _bearer(authorization: str | None) -> str | None:
     if authorization and authorization.lower().startswith("bearer "):
         return authorization[7:].strip()
@@ -103,6 +106,9 @@ async def require_user(
     user = await session.get(User, int(payload["sub"]))
     if not user or not user.is_active or payload.get("ver") != user.token_version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sessiya tugagan, qayta kiring")
+    if payload.get("setup") and request.url.path not in SETUP_PATHS:
+        # Telegram orqali birinchi kirish: login va parol yaratilmaguncha panelning boshqa qismlari yopiq
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Avval o'zingizga login va parol yarating")
     if not allowed(user.role, request.method, request.url.path):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"Bu amal sizga ochiq emas (rolingiz: {ROLE_LABELS.get(user.role, user.role)})"

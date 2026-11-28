@@ -10,7 +10,7 @@ import { desktop } from "@/lib/print";
  */
 
 export type TgConfig = { enabled: boolean; clientId: string; redirectUri: string };
-export type TokenOut = { accessToken: string; user: User; weakPassword?: boolean };
+export type TokenOut = { accessToken: string; user: User; weakPassword?: boolean; setupRequired?: boolean };
 type Start = { url: string; state: string; redirectUri: string };
 type Mode = "login" | "link";
 

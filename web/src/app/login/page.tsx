@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { api, auth, lastLogin, type LastLogin, type User } from "@/lib/api";
+import { finishSignIn } from "@/lib/signin";
 import { telegramConfig, telegramSignIn, type TgConfig, type TokenOut } from "@/lib/telegram";
 import { Button, ErrorNote, Field, Input, Segmented } from "@/components/ui";
 import { TelegramIcon } from "@/components/telegram-icon";
@@ -27,23 +28,24 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [tg, setTg] = useState<TgConfig | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
+  const [resetOn, setResetOn] = useState(false);
   const [remember, setRemember] = useState(true);
 
   useEffect(() => {
     telegramConfig().then(setTg, () => setTg(null));
+    api.get<{ enabled: boolean }>("/api/auth/reset/config").then(
+      (r) => setResetOn(r.enabled),
+      () => setResetOn(false),
+    );
     // Token hali amal qilsa — kirish sahifasini ko'rsatmay, to'g'ri panelga
     if (auth.get())
       api.get<User>("/api/auth/me").then(
-        (u) => router.replace(u.role === "cashier" ? "/pos" : "/"),
+        (u) => router.replace(u.setupRequired ? "/login/setup/" : u.role === "cashier" ? "/pos" : "/"),
         () => {},
       );
   }, [router]);
 
-  const done = ({ accessToken, user }: TokenOut, method: LastLogin["method"]) => {
-    auth.set(accessToken);
-    lastLogin.set({ username: user.username, name: user.fullName || user.username, method });
-    router.replace(user.role === "cashier" ? "/pos" : "/");
-  };
+  const done = (r: TokenOut, method: LastLogin["method"]) => router.replace(finishSignIn(r, method));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,7 +117,7 @@ export default function LoginPage() {
                 <TelegramIcon className={tgBusy ? "size-5 animate-pulse" : "size-5"} />
                 {tgBusy ? "Telegram'da tasdiqlang…" : last?.method === "telegram" ? `${last.name} sifatida davom etish` : "Telegram orqali kirish"}
               </button>
-              <p className="mt-2 text-center text-[12px] text-muted">Telegram ilovangizga «Kirishga ruxsat berasizmi?» soʻrovi keladi</p>
+              <p className="mt-2 text-center text-[12px] text-muted">{last ? "Telegram ilovangizga «Kirishga ruxsat berasizmi?» soʻrovi keladi" : "Birinchi marta? Telegram orqali kiring — keyin oʻzingizga login va parol yaratasiz"}</p>
               <div className="my-5 flex items-center gap-3 text-[12px] text-muted">
                 <span className="h-px flex-1 bg-line" /> yoki <span className="h-px flex-1 bg-line" />
               </div>
@@ -144,10 +146,17 @@ export default function LoginPage() {
                 <Field label="Parol">
                   <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!username} required />
                 </Field>
-                <label className="-mt-1 flex cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
-                  <input type="checkbox" className="size-4 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                  Shu qurilmada eslab qolish (30 kun)
-                </label>
+                <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
+                    <input type="checkbox" className="size-4 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                    Shu qurilmada eslab qolish (30 kun)
+                  </label>
+                  {resetOn && (
+                    <Link href="/login/reset/" className="text-[13px] text-brass underline-offset-4 hover:underline">
+                      Parolni unutdingizmi?
+                    </Link>
+                  )}
+                </div>
               </>
             ) : (
               <>

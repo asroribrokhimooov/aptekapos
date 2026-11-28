@@ -90,8 +90,33 @@ def pct(part: float, whole: float) -> float:
     return round(part / whole * 100, 1) if whole else 0.0
 
 
-def kpi(key: str, label: str, value, kind: str = "money", prev=None, *, invert: bool = False, hint: str = "") -> dict:
-    return {"key": key, "label": label, "value": value, "kind": kind, "prev": prev, "invert": invert, "hint": hint}
+def kpi(
+    key: str,
+    label: str,
+    value,
+    kind: str = "money",
+    prev=None,
+    *,
+    invert: bool = False,
+    hint: str = "",
+    spark: str = "",
+) -> dict:
+    """``spark`` — shu bo'limdagi kunlik qator kaliti: KPI kartasida kichik grafik (trend) chiziladi."""
+    return {
+        "key": key,
+        "label": label,
+        "value": value,
+        "kind": kind,
+        "prev": prev,
+        "invert": invert,
+        "hint": hint,
+        "spark": spark,
+    }
+
+
+def gauge(kpi_key: str, good: float, warn: float, *, invert: bool = False, max_value: float = 100) -> dict:
+    """Ko'rsatkich halqasi: KPI qiymati me'yor bilan (good / warn chegaralari). invert — kichigi yaxshi."""
+    return {"kpi": kpi_key, "good": good, "warn": warn, "invert": invert, "max": max_value}
 
 
 def share_rows(items: dict[str, float] | list[tuple[str, float]], limit: int = 12, hints: dict | None = None) -> list:
@@ -294,8 +319,8 @@ async def sales(session, d1: date, d2: date) -> dict:
     avg = round(net / n) if n else 0
     old_avg = round(old["net"] / old["count"]) if old["count"] else 0
     kpis = [
-        kpi("net", "Sof sotuv", net, prev=old["net"], hint="sotuv − qaytarish"),
-        kpi("profit", "Yalpi foyda", profit, prev=old["profit"]),
+        kpi("net", "Sof sotuv", net, prev=old["net"], hint="sotuv − qaytarish", spark="net"),
+        kpi("profit", "Yalpi foyda", profit, prev=old["profit"], spark="profit"),
         kpi("margin", "Marja", pct(profit, net), "pct", prev=pct(old["profit"], old["net"])),
         kpi("count", "Cheklar", n, "int", prev=old["count"]),
         kpi("avg", "O'rtacha chek", avg, prev=old_avg),
@@ -381,8 +406,8 @@ async def sales(session, d1: date, d2: date) -> dict:
             series("profit", "Yalpi foyda", daily_profit, d1, d2),
         ],
         "breakdowns": [
-            breakdown("category", "Kategoriyalar", share_rows(by_cat, 8), chart="donut"),
-            breakdown("payment", "To'lov turi", share_rows(by_pay), chart="donut"),
+            breakdown("category", "Kategoriyalar", share_rows(by_cat, 8), chart="treemap"),
+            breakdown("payment", "To'lov turi", share_rows(by_pay), chart="strip"),
             breakdown("cashier", "Kassirlar", share_rows(by_cashier)),
             breakdown(
                 "hour",
@@ -495,8 +520,8 @@ async def receipts(session, d1: date, d2: date) -> dict:
     avg = round(sum(totals) / n) if n else 0
     old_avg = round(sum(s.total for s in old["sales"]) / old["count"]) if old["count"] else 0
     kpis = [
-        kpi("count", "Cheklar soni", n, "int", prev=old["count"]),
-        kpi("avg", "O'rtacha chek", avg, prev=old_avg),
+        kpi("count", "Cheklar soni", n, "int", prev=old["count"], spark="count"),
+        kpi("avg", "O'rtacha chek", avg, prev=old_avg, spark="avg"),
         kpi("median", "Median chek", round(median(totals)) if totals else 0, hint="cheklarning yarmi shundan kichik"),
         kpi("max", "Eng katta chek", max(totals) if totals else 0),
         kpi("lines", "Chekdagi tovar turi", lines_avg, "num", hint="o'rtacha qator"),
@@ -567,7 +592,17 @@ async def receipts(session, d1: date, d2: date) -> dict:
                 "int",
                 chart="columns",
             ),
-            breakdown("payment", "To'lov usuli (cheklar soni)", share_rows(pay_count), "int", chart="donut"),
+            breakdown("payment", "To'lov usuli (cheklar soni)", share_rows(pay_count), "int", chart="strip"),
+            breakdown(
+                "clock",
+                "Sutka davomida cheklar",
+                [
+                    {"name": f"{h:02d}", "value": c, "share": pct(c, n), "hint": f"{h:02d}:00–{h + 1:02d}:00"}
+                    for h, c in enumerate(sum(heat[d][h] for d in range(7)) for h in range(24))
+                ],
+                "int",
+                chart="clock",
+            ),
         ],
         "heatmap": heat,
         "tables": [
@@ -713,8 +748,8 @@ async def money_section(session, d1: date, d2: date) -> dict:
     supplier = -sum(m.amount for m in moves if m.kind in ("supplier_payment", "purchase") and m.amount < 0)
     tax_paid = sum(taxes.values())
     kpis = [
-        kpi("in", "Kirim (tushum)", inc, prev=o_inc),
-        kpi("out", "Chiqim", out, prev=o_out, invert=True),
+        kpi("in", "Kirim (tushum)", inc, prev=o_inc, spark="in"),
+        kpi("out", "Chiqim", out, prev=o_out, invert=True, spark="out"),
         kpi("flow", "Sof pul oqimi", inc - out, prev=o_inc - o_out),
         kpi("expense", "Xarajatlar", exp, prev=o_exp, invert=True, hint=f"sotuvning {pct(exp, revenue)}%"),
         kpi("cash", "Kassa qoldig'i", closing["cash"], hint="davr oxirida"),
@@ -773,7 +808,7 @@ async def money_section(session, d1: date, d2: date) -> dict:
             breakdown("expense", "Xarajatlar turlari", share_rows(by_cat, 10), chart="donut"),
             breakdown("out", "Chiqim qayerga ketdi", share_rows(out_kind, 10)),
             breakdown("in", "Kirim manbalari", share_rows(in_kind, 10)),
-            breakdown("method", "Kirim usuli", share_rows(by_method), chart="donut"),
+            breakdown("method", "Kirim usuli", share_rows(by_method), chart="strip"),
             breakdown("tax", "To'langan soliqlar", share_rows(taxes)),
         ],
         "heatmap": None,
@@ -882,7 +917,7 @@ async def suppliers(session, d1: date, d2: date) -> dict:
         ])  # fmt: skip
     sup_rows.sort(key=lambda r: -(r[2] + max(0, r[5])))
     kpis = [
-        kpi("total", "Kirim (xarid) summasi", total, prev=sum(p.total for p in old)),
+        kpi("total", "Kirim (xarid) summasi", total, prev=sum(p.total for p in old), spark="purchases"),
         kpi("count", "Kirim hujjatlari", len(cur), "int", prev=len(old)),
         kpi("avg", "O'rtacha kirim", round(total / len(cur)) if cur else 0),
         kpi("suppliers", "Faol yetkazib beruvchi", len({p.supplier_id for p in cur if p.supplier_id}), "int"),
@@ -918,7 +953,7 @@ async def suppliers(session, d1: date, d2: date) -> dict:
                 "supplier",
                 "Yetkazib beruvchilar ulushi",
                 share_rows({(sup[k].name if k in sup else "Ko'rsatilmagan"): v["sum"] for k, v in by_sup.items()}, 8),
-                chart="donut",
+                chart="treemap",
             ),
             breakdown("debt", "Qarzimiz kimga", share_rows({s.name: s.debt for s in sup.values() if s.debt > 0}, 10)),
         ],
@@ -1051,9 +1086,23 @@ async def counts(session, d1: date, d2: date) -> dict:
     return {
         "kpis": kpis,
         "series": [],
-        "breakdowns": [breakdown("category", "Kamomad kategoriyalar bo'yicha", share_rows(by_cat, 8), chart="donut")]
-        if by_cat
-        else [],
+        "breakdowns": [
+            breakdown(
+                "result",
+                "Sanash natijasi (qatorlar)",
+                share_rows(
+                    {
+                        "Mos keldi": matched,
+                        "Kam chiqdi": sum(p["short"] for p in per.values()),
+                        "Ortiq chiqdi": sum(p["surplus"] for p in per.values()),
+                    }
+                ),
+                "int",
+                chart="strip",
+            ),
+            breakdown("category", "Kamomad kategoriyalar bo'yicha", share_rows(by_cat, 8), chart="donut"),
+        ],
+        "gauges": [gauge("accuracy", 98, 90)] if counted else [],
         "heatmap": None,
         "tables": [
             table(
@@ -1167,7 +1216,9 @@ async def writeoffs(session, d1: date, d2: date) -> dict:
     revenue = (await _sales_core(session, d1, d2))["net"]
     expired = sum(w.total_cost for w in docs if w.reason == "expired")
     kpis = [
-        kpi("loss", "Yo'qotish (tannarxda)", loss_total, prev=old_total, invert=True, hint="qaytarishsiz"),
+        kpi(
+            "loss", "Yo'qotish (tannarxda)", loss_total, prev=old_total, invert=True, hint="qaytarishsiz", spark="loss"
+        ),
         kpi("docs", "Hujjatlar", len(docs), "int"),
         kpi("qty", "Chiqarilgan miqdor", qty, "num", hint="barcha birliklarda"),
         kpi("rate", "Sotuvga nisbatan", pct(loss_total, revenue), "pct", invert=True),
@@ -1201,8 +1252,9 @@ async def writeoffs(session, d1: date, d2: date) -> dict:
         "series": [series("loss", "Yo'qotish", daily, d1, d2)],
         "breakdowns": [
             breakdown("reason", "Sabablar", share_rows(by_reason), chart="donut"),
-            breakdown("category", "Kategoriyalar", share_rows(by_cat, 8)),
+            breakdown("category", "Kategoriyalar", share_rows(by_cat, 8), chart="treemap"),
         ],
+        "gauges": [gauge("rate", 1, 2, invert=True, max_value=5)] if revenue else [],
         "heatmap": None,
         "tables": [
             table(
@@ -1356,13 +1408,28 @@ async def customers(session, d1: date, d2: date) -> dict:
                 "debtAge",
                 "Qarzlar muddati bo'yicha",
                 [{"name": k, "value": v, "share": pct(v, debt_total), "hint": ""} for k, v in buckets.items()],
-                chart="columns",
+                chart="strip",
             ),
             breakdown(
                 "type",
                 "Xaridorlar",
                 share_rows({"Ro'yxatdagi mijozlar": known_sum, "Oddiy xaridorlar": anon["sum"]}),
-                chart="donut",
+                chart="strip",
+            ),
+            breakdown(
+                "visits",
+                "Mijozlar necha marta keldi",
+                [
+                    {"name": k, "value": v, "share": pct(v, len(per)), "hint": ""}
+                    for k, v in {
+                        "1 marta": sum(1 for p in per.values() if p["count"] == 1),
+                        "2–3 marta": sum(1 for p in per.values() if 2 <= p["count"] <= 3),
+                        "4–9 marta": sum(1 for p in per.values() if 4 <= p["count"] <= 9),
+                        "10+ marta": sum(1 for p in per.values() if p["count"] >= 10),
+                    }.items()
+                ],
+                "int",
+                chart="columns",
             ),
         ],
         "heatmap": None,
@@ -1422,6 +1489,7 @@ async def stock(session, d1: date, d2: date) -> dict:
     by_cat: dict[str, float] = defaultdict(float)
     expired_v = soon_v = 0
     expiring = []
+    shelf = {"Muddati o'tgan": 0, "0–30 kun": 0, "31–60 kun": 0, "61–90 kun": 0}
     for pid, left, cost, exp, bno, name, cat, _min, unit in batches:
         v = round(left * cost)
         value += v
@@ -1429,10 +1497,13 @@ async def stock(session, d1: date, d2: date) -> dict:
         by_cat[cats.get(cat or 0, "Kategoriyasiz")] += v
         if exp and exp < t:
             expired_v += v
+            shelf["Muddati o'tgan"] += v
             expiring.append([name, bno or "—", exp, (exp - t).days, left, unit, v])
         elif exp and (exp - t).days <= 90:
             soon_v += v
-            expiring.append([name, bno or "—", exp, (exp - t).days, left, unit, v])
+            days_left = (exp - t).days
+            shelf["0–30 kun" if days_left <= 30 else "31–60 kun" if days_left <= 60 else "61–90 kun"] += v
+            expiring.append([name, bno or "—", exp, days_left, left, unit, v])
     low = [[name, per.get(pid, 0), mn, unit] for pid, name, mn, unit in products if mn and per.get(pid, 0) <= mn]
     zero = [p for p in products if per.get(p[0], 0) == 0]
     start, end = bounds(d1, d2)
@@ -1488,7 +1559,13 @@ async def stock(session, d1: date, d2: date) -> dict:
         "kpis": kpis,
         "series": [],
         "breakdowns": [
-            breakdown("category", "Ombor qiymati kategoriyalar bo'yicha", share_rows(by_cat, 8), chart="donut")
+            breakdown("category", "Ombor qiymati kategoriyalar bo'yicha", share_rows(by_cat, 8), chart="treemap"),
+            breakdown(
+                "shelf",
+                "Muddati tugashiga qancha qoldi (qiymat)",
+                [{"name": k, "value": v, "share": pct(v, sum(shelf.values())), "hint": ""} for k, v in shelf.items()],
+                chart="columns",
+            ),
         ],
         "heatmap": None,
         "tables": [
@@ -1539,6 +1616,7 @@ async def build(session, key: str, d1: date, d2: date) -> dict:
         "to": d2.isoformat(),
         "prevFrom": p1.isoformat(),
         "prevTo": p2.isoformat(),
+        "gauges": [],
         **data,
     }
 
@@ -1571,7 +1649,7 @@ def to_report(data: dict, d1: date, d2: date, pharmacy: dict, generated: datetim
                 [("Nomi", "text"), ("Summa" if b["kind"] == "money" else "Soni", _kind(b["kind"])), ("Ulush", "pct")],
                 rows,
                 # Telegram matnida: ulushlar (soat/kun ustunlari faqat faylda — matnda 24 qator ortiqcha)
-                text=None if b["chart"] == "columns" else [0, 1, 2],
+                text=None if b["chart"] in ("columns", "clock") else [0, 1, 2],
                 text_limit=6,
             )
         )

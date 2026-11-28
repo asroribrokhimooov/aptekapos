@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api, auth, type Role, type Settings, type User } from "@/lib/api";
 
@@ -78,6 +79,7 @@ type SessionValue = {
 const SessionContext = createContext<SessionValue>({ me: null, settings: null, setMe: () => {}, can: () => false, reload: () => {} });
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [me, setMe] = useState<User | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState(0);
@@ -96,10 +98,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let alive = true;
-    api.get<User>("/api/auth/me").then(
-      (data) => alive && setMe(data),
-      () => {},
-    );
+    api.get<User>("/api/auth/me").then((data) => {
+      if (!alive) return;
+      // Telegram orqali birinchi kirish: login va parol yaratilmaguncha panel ochilmaydi
+      if (data.setupRequired) router.replace("/login/setup/");
+      else setMe(data);
+    }, () => {});
     api.get<Settings>("/api/settings").then(
       (data) => alive && setSettings(data),
       () => {},
@@ -107,7 +111,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [version]);
+  }, [version, router]);
 
   const can = useCallback((area: Area) => allowed(me?.role, area), [me]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);

@@ -262,5 +262,6 @@ async def finish(data: FinishIn, session: Session, request: Request):
     user.last_login_at = now()
     record(session, request, "auth.telegram", user.username, {"telegramId": tid}, user=user)
     await session.commit()
-    # Telegram orqali kirgan qurilma eslab qolinadi (30 kun, faol foydalanishda o'zi uzayadi)
-    return {**token_out(user, remember=True), "weakPassword": False}
+    # Telegram orqali kirgan qurilma eslab qolinadi (30 kun, faol foydalanishda o'zi uzayadi).
+    # Login va parolini hali o'zi yaratmagan bo'lsa — avval shuni yaratadi (keyin ikkala usulda kira oladi).
+    return {**token_out(user, remember=True, setup=not user.credentials_set), "weakPassword": False}

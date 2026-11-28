@@ -6,19 +6,20 @@ import { api, download } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, formatShort } from "@/lib/utils";
 import { Delta, Heatmap, ShareBars, pct } from "@/components/charts";
+import { Clock, FlowChart, Gauge, Sparkline, Strip, Treemap, seriesColor, type GaugeSpec } from "@/components/insight-charts";
 import { Button, Card, Empty, ErrorNote, Loading, Segmented, Table, Td, Th, useToast, type Range } from "@/components/ui";
 
 // ---------------------------------------------------------------- turlar (backend: app/insights.py)
 
 export type Kind = "money" | "int" | "num" | "pct" | "text" | "date" | "datetime";
-type Kpi = { key: string; label: string; value: number | null; kind: Kind; prev: number | null; invert: boolean; hint: string };
+type Kpi = { key: string; label: string; value: number | null; kind: Kind; prev: number | null; invert: boolean; hint: string; spark?: string };
 type Point = { date: string; value: number };
 type Series = { key: string; label: string; kind: Kind; points: Point[]; prev?: Point[] };
 type Row = { name: string; value: number; share: number; hint: string };
-type Breakdown = { key: string; title: string; kind: Kind; chart: "donut" | "bars" | "columns"; rows: Row[] };
+type Breakdown = { key: string; title: string; kind: Kind; chart: "donut" | "bars" | "columns" | "treemap" | "strip" | "clock"; rows: Row[] };
 type TableData = { key: string; title: string; columns: { label: string; kind: Kind }[]; rows: (string | number | null)[][]; totals: (string | number | null)[] | null };
 type Fact = { tone: "ok" | "warn" | "bad" | "info"; text: string };
-export type SectionData = { key: string; title: string; from: string; to: string; prevFrom: string; prevTo: string; kpis: Kpi[]; series: Series[]; breakdowns: Breakdown[]; heatmap: number[][] | null; tables: TableData[]; facts: Fact[] };
+export type SectionData = { key: string; title: string; from: string; to: string; prevFrom: string; prevTo: string; kpis: Kpi[]; series: Series[]; breakdowns: Breakdown[]; heatmap: number[][] | null; tables: TableData[]; facts: Fact[]; gauges?: GaugeSpec[] };
 
 export const SECTION_TABS = [
   { value: "sales", label: "Sotuvlar" },
@@ -32,9 +33,7 @@ export const SECTION_TABS = [
 ] as const;
 export type SectionKey = (typeof SECTION_TABS)[number]["value"];
 
-/** Turkum ranglari — qat'iy tartibda (rang tartib raqamiga emas, qatorga bog'langan); 9-chi va keyingilari «Boshqalar». */
-const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--series-5)", "var(--series-6)", "var(--series-7)", "var(--series-8)"];
-const color = (i: number, name?: string) => (name?.startsWith("Boshqalar") || i >= SERIES.length ? "var(--series-other)" : SERIES[i]);
+const color = seriesColor;
 
 export function fmt(v: string | number | null | undefined, kind: Kind) {
   if (v === null || v === undefined || v === "") return "—";
@@ -53,6 +52,7 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
   const { data, error, loading } = useData(() => api.get<SectionData>(`/api/reports/section/${section}`, { from: range.from, to: range.to }), [section, range.from, range.to]);
   if (error) return <ErrorNote message={error} />;
   if (!data || (loading && data.key !== section)) return <Loading rows={6} />;
+  const gauges = data.gauges ?? [];
   return (
     <div className={cn("flex flex-col gap-6 transition-opacity duration-300", loading && "opacity-60")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -61,8 +61,20 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
         </p>
         <ExportPair section={section} range={range} />
       </div>
-      <KpiGrid kpis={data.kpis} />
-      {data.facts.length > 0 && <Facts facts={data.facts} />}
+      <KpiGrid kpis={data.kpis.filter((k) => !gauges.some((g) => g.kpi === k.key))} series={data.series} />
+      {gauges.length > 0 ? (
+        <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+          <div className="flex flex-col gap-3">
+            {gauges.map((g) => {
+              const k = data.kpis.find((x) => x.key === g.kpi);
+              return k && k.value !== null ? <Gauge key={g.kpi} label={k.label} value={k.value} spec={g} /> : null;
+            })}
+          </div>
+          {data.facts.length > 0 && <Facts facts={data.facts} />}
+        </div>
+      ) : (
+        data.facts.length > 0 && <Facts facts={data.facts} />
+      )}
       {data.series.length > 0 && <Trends series={data.series} />}
       {data.heatmap && (
         <Card title="Xaridorlar qachon koʻp keladi" actions={<span className="text-[12px] text-muted">hafta kuni × soat, cheklar soni</span>}>
@@ -74,8 +86,8 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
           {data.breakdowns
             .filter((b) => b.rows.some((r) => r.value))
             .map((b) => (
-              <Card key={b.key} title={b.title} className={b.chart === "columns" && b.rows.length > 12 ? "lg:col-span-2" : undefined}>
-                {b.chart === "donut" ? <Donut rows={b.rows} kind={b.kind} /> : b.chart === "columns" ? <Columns rows={b.rows} kind={b.kind} /> : <ShareBars rows={b.rows.map((r) => ({ key: r.name, name: r.name, revenue: r.value, share: r.share }))} value={(r) => fmt(r.revenue, b.kind)} />}
+              <Card key={b.key} title={b.title} className={(b.chart === "columns" && b.rows.length > 12) || b.chart === "treemap" ? "lg:col-span-2" : undefined}>
+                <BreakdownChart b={b} />
               </Card>
             ))}
         </div>
@@ -85,6 +97,24 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
       ))}
     </div>
   );
+}
+
+function BreakdownChart({ b }: { b: Breakdown }) {
+  const f = (v: number) => fmt(v, b.kind);
+  switch (b.chart) {
+    case "donut":
+      return <Donut rows={b.rows} kind={b.kind} />;
+    case "columns":
+      return <Columns rows={b.rows} kind={b.kind} />;
+    case "treemap":
+      return <Treemap rows={b.rows} format={f} />;
+    case "strip":
+      return <Strip rows={b.rows} format={f} />;
+    case "clock":
+      return <Clock rows={b.rows} format={(v) => `${formatNumber(v)} ta chek`} />;
+    default:
+      return <ShareBars rows={b.rows.map((r) => ({ key: r.name, name: r.name, revenue: r.value, share: r.share }))} value={(r) => fmt(r.revenue, b.kind)} />;
+  }
 }
 
 function ExportPair({ section, range }: { section: string; range: Range }) {
@@ -114,7 +144,7 @@ function ExportPair({ section, range }: { section: string; range: Range }) {
 
 // ---------------------------------------------------------------- KPI
 
-function KpiGrid({ kpis }: { kpis: Kpi[] }) {
+function KpiGrid({ kpis, series }: { kpis: Kpi[]; series: Series[] }) {
   return (
     <div className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
       {kpis.map((k) => (
@@ -140,6 +170,7 @@ function KpiGrid({ kpis }: { kpis: Kpi[] }) {
               <span className="truncate">{k.hint}</span>
             )}
           </div>
+          {k.spark && <Sparkline points={series.find((s) => s.key === k.spark)?.points ?? []} invert={k.invert} />}
         </div>
       ))}
     </div>
@@ -173,13 +204,25 @@ function Facts({ facts }: { facts: Fact[] }) {
 // ---------------------------------------------------------------- trendlar
 
 function Trends({ series }: { series: Series[] }) {
-  const [active, setActive] = useState(series[0].key);
+  const inflow = series.find((x) => x.key === "in");
+  const outflow = series.find((x) => x.key === "out");
+  const flow = inflow && outflow && inflow.points.length > 1;
+  const options = [...(flow ? [{ value: "flow", label: "Kirim va chiqim" }] : []), ...series.filter((x) => !flow || (x.key !== "in" && x.key !== "out")).map((x) => ({ value: x.key, label: x.label }))];
+  const [active, setActive] = useState(options[0].value);
+  if (flow && active === "flow") {
+    const net = inflow.points.reduce((a, p) => a + p.value, 0) - outflow.points.reduce((a, p) => a + p.value, 0);
+    return (
+      <Card title={<Segmented label="Grafik" value={active} onChange={setActive} options={options} />} actions={<span className="text-price text-[13px] text-muted">Sof: {fmt(net, "money")}</span>}>
+        <FlowChart inflow={inflow.points} outflow={outflow.points} format={(v) => fmt(v, "money")} short={(v) => short(v, "money")} />
+      </Card>
+    );
+  }
   const s = series.find((x) => x.key === active) ?? series[0];
   const total = s.points.reduce((a, p) => a + p.value, 0);
   const isLevel = s.key === "balance" || s.key === "avg"; // qoldiq va o'rtacha — yig'ilmaydi
   return (
     <Card
-      title={series.length > 1 ? <Segmented label="Grafik" value={s.key} onChange={setActive} options={series.map((x) => ({ value: x.key, label: x.label }))} /> : s.label}
+      title={options.length > 1 ? <Segmented label="Grafik" value={s.key} onChange={setActive} options={options} /> : s.label}
       actions={!isLevel && <span className="text-price text-[13px] text-muted">Jami: {fmt(total, s.kind)}</span>}
     >
       <TrendChart key={s.key} s={s} />
@@ -253,7 +296,7 @@ function TrendChart({ s, height = 240 }: { s: Series; height?: number }) {
             </defs>
             {prev && <path d={path(prev)} className="fill-none stroke-muted" strokeWidth={1.5} strokeDasharray="5 4" vectorEffect="non-scaling-stroke" opacity={0.7} />}
             <path d={area} fill={`url(#grad-${s.key})`} className="chart-draw-area" />
-            <path d={line} fill="none" stroke="var(--series-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="chart-draw" pathLength={1} />
+            <path d={line} fill="none" stroke="var(--series-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="chart-draw" />
           </svg>
           {a && hover !== null && (
             <>

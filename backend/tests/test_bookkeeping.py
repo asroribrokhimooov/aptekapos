@@ -237,6 +237,13 @@ async def test_telegram_remembers_account(client, owner, monkeypatch):
     monkeypatch.setattr(telegram_auth, "_exchange", as_222)
     r = await client.post("/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]})
     assert r.status_code == 200 and r.json()["linked"] is True
+    # Birinchi Telegram kirishi: login/parolni hali o'zi yaratmagan — avval yaratadi (30 daqiqalik cheklangan token)
+    start = (await client.post("/api/auth/telegram/start", json={})).json()
+    r = await client.post("/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]})
+    assert r.status_code == 200 and r.json()["setupRequired"] is True
+    setup = {"Authorization": f"Bearer {r.json()['accessToken']}"}
+    r = await client.post("/api/auth/setup", json={"username": "kassir1", "password": "Kassir-parol-77"}, headers=setup)
+    assert r.status_code == 200, r.text
     # Chiqish (token o'chiriladi) va Telegram orqali qayta kirish — ikki marta ham o'sha hisob
     for _ in range(2):
         start = (await client.post("/api/auth/telegram/start", json={})).json()

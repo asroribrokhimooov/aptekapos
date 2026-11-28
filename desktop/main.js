@@ -31,7 +31,7 @@ const WEB_DIR = app.isPackaged ? path.join(process.resourcesPath, "web") : path.
 const ICON = path.join(__dirname, "build", "icon.png");
 
 // Ilova muhitidan serverga o'tib ketmasligi kerak bo'lgan sozlamalar (faqat .env va biz beradigan qiymatlar amal qiladi)
-const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE", "TELEGRAM_CLIENT_ID", "TELEGRAM_CLIENT_SECRET", "TELEGRAM_REDIRECT_URI"];
+const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE", "TELEGRAM_CLIENT_ID", "TELEGRAM_CLIENT_SECRET", "TELEGRAM_REDIRECT_URI", "RESET_BOT_TOKEN", "RESET_BOT_USERNAME"];
 
 // Standart ega (yig'ishda default-owner.json dan; unda parolning faqat xeshi). Fayl bo'lmasa — tasodifiy parol yaratiladi.
 const DEFAULT_OWNER = (() => {
