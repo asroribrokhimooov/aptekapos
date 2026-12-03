@@ -90,11 +90,8 @@ export UV_PYTHON_INSTALL_DIR=/opt/uv-python # xizmat foydalanuvchisi ham o'qiy o
 (
   cd "$APP/web"
   pnpm install --frozen-lockfile
-  rm -rf .next-desktop
-  APTEKA_DESKTOP=1 pnpm build
-  [ -f .next-desktop/pos/index.html ] || { echo "Panel yig'ilmadi"; exit 1; }
-  rm -rf out
-  mv .next-desktop out
+  node scripts/build-local.mjs
+  [ -f out/pos/index.html ] || { echo "Panel yig'ilmadi"; exit 1; }
 )
 chmod -R go+rX "$APP/backend/app" "$APP/backend/.venv" "$APP/bot/aptekabot" "$APP/bot/.venv" "$APP/web/out"
 [ ! -d /opt/uv-python ] || chmod -R go+rX /opt/uv-python

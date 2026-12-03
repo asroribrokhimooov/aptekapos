@@ -15,7 +15,7 @@ from app.db import now, search, search_words, starts_with
 from app.deps import COSTS, FINANCE, MANAGE, Me, Session, UserDep, approver
 from app.models import Barcode, Batch, HeldCart, Product, Sale, SaleLine, SaleReturn, User
 from app.routers.catalog import product_out
-from app.schemas import MAX_LINES, Id, In, Money, Price, Qty, iso, period
+from app.schemas import MAX_LINES, Day, Id, In, Money, Price, Qty, iso, period
 from app.stock import quantities, sellable
 
 MAX_HELD = 200  # kechiktirilgan cheklar soni chegarasi
@@ -61,11 +61,6 @@ async def scan_q(session: Session, code: str = Query(min_length=1, max_length=30
     return await scan(code, session)
 
 
-def _gtin_variants(gtin: str) -> list[str]:
-    """GTIN-14 → bazada saqlanishi mumkin bo'lgan ko'rinishlar: 14, 13 (EAN-13) va boshidagi nollarsiz."""
-    return list(dict.fromkeys(x for x in (gtin, gtin[1:] if gtin.startswith("0") else "", gtin.lstrip("0")) if x))
-
-
 @router.get("/scan/{code}")
 async def scan(code: str, session: Session):
     """Shtrix-kod (yoki ichki kod). Javobda qaysi birlik ekani ham bor."""
@@ -81,7 +76,7 @@ async def scan(code: str, session: Session):
         # DataMatrix (markirovka) ichidan GTIN ni ajratish: 01 + 14 raqam
         if code.startswith("01") and len(code) > 16:
             gtin = code[2:16]
-            bc = await session.scalar(select(Barcode).where(Barcode.code.in_(_gtin_variants(gtin))).limit(1))
+            bc = await session.scalar(select(Barcode).where(Barcode.code.in_(ops.gtin_variants(gtin))).limit(1))
             product = await session.get(Product, bc.product_id) if bc else None
             if product:
                 out = (await _with_stock(session, [product]))[0]
@@ -139,8 +134,19 @@ class PaymentsIn(In):
     credit: Money = 0
 
 
+class PrescriptionIn(In):
+    """Retsept: veterinar va retsept raqami (kamida bittasi), hayvon egasi va hayvon — retseptlar jurnali uchun."""
+
+    vet: str = Field(default="", max_length=120)
+    number: str = Field(default="", max_length=60)
+    date: Day | None = None
+    owner: str = Field(default="", max_length=120)
+    animal: str = Field(default="", max_length=120)
+
+
 class SaleIn(In):
     lines: list[CartLineIn] = Field(max_length=MAX_LINES)
+    prescription: PrescriptionIn | None = None
     payments: PaymentsIn
     customer_id: Id | None = None
     discount: Money = 0
@@ -180,6 +186,7 @@ def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner
         "paidCredit": s.paid_credit,
         "returnedTotal": s.returned_total,
         "note": s.note,
+        "prescription": s.prescription,
         "approvedBy": (users or {}).get(s.approved_by or 0),
         "fiscal": {
             "status": s.fiscal_status,
@@ -201,6 +208,7 @@ def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner
                 "total": line.total,
                 "vatRate": line.vat_rate,
                 "vat": line.vat,
+                "withdrawal": line.withdrawal or "",
                 "cost": line.cost if costs else None,
                 "ikpuCode": line.ikpu_code,
                 "markingCodes": line.marking_codes or [],
@@ -239,6 +247,18 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref, Sale.user_id == me.id))
         if done:
             return sale_out(done, await _user_names(session), role=me.role)
+    rx = list(
+        await session.scalars(
+            select(Product.name).where(
+                Product.id.in_({x.product_id for x in data.lines}), Product.prescription.is_(True)
+            )
+        )
+    )
+    rx_data = data.prescription
+    if rx and not (rx_data and (rx_data.vet.strip() or rx_data.number.strip())):
+        raise HTTPException(
+            422, f"Retsept bilan beriladi: {', '.join(rx)}. Veterinar F.I.Sh. yoki retsept raqamini kiriting"
+        )
     approved = (
         await approver(session, me, data.approve_pin, "Ruxsat")
         if data.approve_pin
@@ -266,6 +286,8 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         approved_by=approved,
     )
     sale.client_ref = data.client_ref or None
+    if rx and rx_data:
+        sale.prescription = {**rx_data.model_dump(mode="json"), "products": rx}
     if data.held_id:
         held = await session.get(HeldCart, data.held_id)
         if held:
@@ -474,12 +496,27 @@ async def skip_return_fiscal(rid: int, session: Session, me: Me, request: Reques
 class HeldIn(In):
     label: str = Field(default="", max_length=80)
     payload: dict
+    # Ochilgan kechiktirilgan chek qayta kechiktirilsa — eskisi o'rniga yoziladi (mazmuni yangisida saqlanadi)
+    replace_id: Id | None = None
+
+
+def _held_out(h: HeldCart, names: dict[int, str]) -> dict:
+    return {
+        "id": h.id,
+        "label": h.label,
+        "payload": h.payload,
+        "createdAt": iso(h.created_at),
+        "userId": h.user_id,
+        "user": names.get(h.user_id or 0, ""),
+    }
 
 
 @router.get("/held")
 async def held_list(session: Session):
-    rows = await session.scalars(select(HeldCart).order_by(HeldCart.id.desc()).limit(MAX_HELD))
-    return [{"id": h.id, "label": h.label, "payload": h.payload, "createdAt": iso(h.created_at)} for h in rows]
+    rows = list(await session.scalars(select(HeldCart).order_by(HeldCart.id.desc()).limit(MAX_HELD)))
+    ids = {h.user_id for h in rows if h.user_id}
+    names = {u.id: u.full_name or u.username for u in await session.scalars(select(User).where(User.id.in_(ids)))}
+    return [_held_out(h, names) for h in rows]
 
 
 @router.post("/held", status_code=201)
@@ -488,18 +525,25 @@ async def held_create(data: HeldIn, session: Session, me: Me):
         raise HTTPException(413, "Juda katta")
     if (await session.scalar(select(func.count()).select_from(HeldCart))) >= MAX_HELD:
         raise HTTPException(409, f"Kechiktirilgan cheklar juda ko'p ({MAX_HELD}) — eskilarini o'chiring")
+    if data.replace_id and (old := await session.get(HeldCart, data.replace_id)):
+        await session.delete(old)
     h = HeldCart(label=data.label, payload=data.payload, user_id=me.id)
     session.add(h)
     await session.commit()
-    return {"id": h.id, "label": h.label, "payload": h.payload, "createdAt": iso(h.created_at)}
+    return _held_out(h, {me.id: me.full_name or me.username})
 
 
 @router.delete("/held/{hid}", status_code=204)
-async def held_delete(hid: int, session: Session):
+async def held_delete(hid: int, session: Session, me: Me, request: Request):
+    """Kechiktirilgan chekni o'chirish: faqat uni kechiktirgan kassir yoki ega/menejer."""
     h = await session.get(HeldCart, hid)
-    if h:
-        await session.delete(h)
-        await session.commit()
+    if not h:
+        return
+    if h.user_id not in (None, me.id) and me.role not in MANAGE:
+        raise HTTPException(403, "Boshqa kassir kechiktirgan chekni faqat ega yoki menejer o'chira oladi")
+    record(session, request, "pos.held-delete", h.label or f"#{h.id}", {"by": me.username})
+    await session.delete(h)
+    await session.commit()
 
 
 # ---------------------------------------------------------------- Qaytarish / bekor qilish
@@ -526,6 +570,17 @@ async def sale_return(sid: int, data: ReturnIn, session: Session, me: Me, reques
     days = int((await store.get(session, "pos"))["returnDays"] or 0)
     if days and sale.created_at < now() - timedelta(days=days) and me.role != "owner":
         raise HTTPException(403, f"Qaytarish muddati ({days} kun) o'tgan — faqat ega qaytara oladi")
+    chosen = {x.line_id for x in data.lines} if data.lines else {line.id for line in sale.lines}
+    ids = {line.product_id for line in sale.lines if line.id in chosen}
+    locked = list(
+        await session.scalars(select(Product.name).where(Product.id.in_(ids), Product.non_returnable.is_(True)))
+    )
+    if locked and len(data.reason.strip()) < 5:
+        raise HTTPException(
+            422,
+            f"Sifatli holda qaytarib olinmaydi: {', '.join(locked)}. Nuqson bo'lsa — sababini yozing "
+            "(masalan: «qadoq buzilgan», «muddati noto'g'ri»)",
+        )
     ret = await ops.create_return(
         session,
         sale,
@@ -629,6 +684,7 @@ async def sales(
     payment: str | None = None,  # cash|card|transfer|credit
     fiscal_filter: str | None = Query(None, alias="fiscal"),  # pending — fiskal chek urilmagan/xato
     lines: bool = False,  # qatorlar bilan (smenadagi barcha cheklarni chop etish uchun)
+    rx: bool = False,  # retseptlar jurnali: faqat retseptli preparat sotilgan cheklar
     page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=500),
     format: str = "json",
@@ -653,6 +709,8 @@ async def sales(
         stmt = stmt.where(Sale.status == status)
     if customer_id:
         stmt = stmt.where(Sale.customer_id == customer_id)
+    if rx:
+        stmt = stmt.where(Sale.prescription.is_not(None))
     col = {
         "cash": Sale.paid_cash,
         "card": Sale.paid_card,
@@ -670,6 +728,38 @@ async def sales(
         )
     ).one()
     users = await _user_names(session)
+    if format == "xlsx" and rx:
+        rows = list(await session.scalars(stmt.order_by(Sale.id)))
+        data = xlsx.workbook(
+            "Retseptlar jurnali",
+            [
+                "Chek",
+                "Sana",
+                "Preparatlar",
+                "Veterinar",
+                "Retsept №",
+                "Retsept sanasi",
+                "Hayvon egasi",
+                "Hayvon",
+                "Kassir",
+            ],
+            [
+                [
+                    s.number,
+                    s.created_at,
+                    ", ".join((s.prescription or {}).get("products", [])),
+                    (s.prescription or {}).get("vet", ""),
+                    (s.prescription or {}).get("number", ""),
+                    (s.prescription or {}).get("date") or "",
+                    (s.prescription or {}).get("owner", ""),
+                    (s.prescription or {}).get("animal", ""),
+                    users.get(s.user_id or 0, ""),
+                ]
+                for s in rows
+            ],
+            subtitle=f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}",
+        )
+        return xlsx.response(data, f"retseptlar-{d1}-{d2}.xlsx")
     if format == "xlsx":
         rows = list(await session.scalars(stmt.order_by(Sale.id)))
         data = xlsx.workbook(

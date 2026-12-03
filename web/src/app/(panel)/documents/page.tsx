@@ -6,7 +6,7 @@ import { api, download, fetchFile } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate } from "@/lib/utils";
-import { Badge, Button, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useToast } from "@/components/ui";
+import { Badge, Button, Confirm, DateInput, Empty, ErrorNote, Field, Input, Loading, Modal, PageHeader, Select, Textarea, useToast } from "@/components/ui";
 
 type Doc = {
   id: number;
@@ -129,7 +129,7 @@ export default function DocumentsPage() {
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="relative min-w-60 flex-1">
           <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nomi, raqami yoki tomon boʻyicha qidirish" className="pl-11" />
+          <Input aria-label="Nomi, raqami yoki tomon boʻyicha qidirish" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nomi, raqami yoki tomon boʻyicha qidirish" className="pl-11" />
         </div>
         <Select value={category} onChange={(e) => setCategory(e.target.value)} className="h-11 w-72" aria-label="Hujjat turi">
           <option value="">Barcha turlar</option>
@@ -309,10 +309,10 @@ function DocForm({ doc, meta, defaultCategory, onClose, onSaved }: { doc: Doc | 
             <Input value={f.number} onChange={(e) => set("number", e.target.value)} />
           </Field>
           <Field label="Sanasi">
-            <Input type="date" value={f.docDate} onChange={(e) => set("docDate", e.target.value)} />
+            <DateInput value={f.docDate} onChange={(v) => set("docDate", v)} />
           </Field>
           <Field label="Amal qilish muddati" hint="Litsenziya, shartnoma uchun — tugashidan 30 kun oldin ogohlantiradi">
-            <Input type="date" value={f.validUntil} onChange={(e) => set("validUntil", e.target.value)} />
+            <DateInput value={f.validUntil} onChange={(v) => set("validUntil", v)} />
           </Field>
           <Field label="Tomon / bergan idora">
             <Input value={f.party} onChange={(e) => set("party", e.target.value)} placeholder="Kontragent, taʼsischi yoki idora" />

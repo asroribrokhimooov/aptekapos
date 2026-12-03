@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
+from sqlalchemy import select
 from starlette.background import BackgroundTask
 
 from app import backup as backup_mod
@@ -16,6 +17,7 @@ from app import export, restore
 from app.audit import record
 from app.db import SessionLocal, create_schema, engine, now
 from app.deps import Session, UserDep
+from app.models import User
 
 router = APIRouter(prefix="/api/backup", tags=["backup"], dependencies=[UserDep])
 log = logging.getLogger("aptekapos.backup")
@@ -149,6 +151,8 @@ async def restore_upload(request: Request, session: Session, file: UploadFile = 
             live = restore.live_path()
             safety = await backup_mod.make("oldin-tiklash")
             actor = getattr(request.state, "user", None)
+            async with SessionLocal() as s:
+                before = {uid: tv for uid, tv in await s.execute(select(User.id, User.token_version))}
             await engine.dispose()  # bo'sh ulanishlar yopiladi — eski sxema keshida qolmaydi
             try:
                 await asyncio.to_thread(restore.copy_into, db, live)
@@ -157,6 +161,17 @@ async def restore_upload(request: Request, session: Session, file: UploadFile = 
                 raise HTTPException(500, f"Tiklab bo'lmadi, hozirgi ma'lumotlar o'zgarmadi: {e}") from e
             await engine.dispose()
             await create_schema()  # eski versiya nusxasi bo'lsa — yangi ustun/jadvallar qo'shiladi
+            await asyncio.to_thread(restore.import_docs, upload)
+            from app import docstore
+
+            async with SessionLocal() as s:
+                await docstore.migrate(s)  # eski versiya nusxasidagi (bazadagi) fayllar diskka
+            # Barcha eski sessiyalar bekor: nusxadagi token versiyasi eski bo'lishi mumkin — tiklashdan oldin
+            # bekor qilingan (masalan, ishdan ketgan xodimning) tokeni qayta kuchga kirmasin
+            async with SessionLocal() as s:
+                for user in await s.scalars(select(User)):
+                    user.token_version = max(user.token_version or 0, before.get(user.id, 0)) + 1
+                await s.commit()
         except restore.BadBackup as e:
             raise HTTPException(422, str(e)) from e
         finally:

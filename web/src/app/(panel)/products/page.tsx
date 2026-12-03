@@ -2,12 +2,21 @@
 
 import { useRef, useState } from "react";
 import { Download, FileUp, Plus, Search, Tags, Trash2 } from "lucide-react";
-import { api, download, type Category, type Paged, type Product } from "@/lib/api";
+import { api, ApiError, download, type Category, type Paged, type Product } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, qtyWithPacks } from "@/lib/utils";
 import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
-import { ProductCard, QuickProduct } from "@/components/product-tools";
+import { ProductCard, QuickProduct, UNIT_CHOICES } from "@/components/product-tools";
+
+/** Ixtiyoriy butun son: bo'sh — null; harorat uchun minus ham mumkin. */
+const optInt = (raw: string): number | null => {
+  const t = raw.replace(/\D/g, "").slice(0, 4);
+  return t === "" ? null : Number(t);
+};
+/** Harorat matni: «-18», «+2», «8» → son yoki null (yozish jarayonida «-» qoldiriladi). */
+const tempText = (raw: string) => raw.replace(/[^\d+-]/g, "").replace(/(?!^)[+-]/g, "").slice(0, 4);
+const tempValue = (t: string): number | null => (/^[+-]?\d+$/.test(t) ? Number(t) : null);
 
 const ANIMALS = ["qoramol", "qoʻy-echki", "parranda", "it", "mushuk", "ot", "quyon", "baliq", "asalari"];
 
@@ -68,7 +77,7 @@ export default function ProductsPage() {
         <div className="mb-4 flex flex-wrap gap-3">
           <div className="relative min-w-60 flex-1">
             <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-            <Input
+            <Input aria-label="Nom, kod, modda, ishlab chiqaruvchi yoki shtrix-kod"
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
@@ -112,7 +121,35 @@ export default function ProductsPage() {
           <Empty>{q ? "Hech narsa topilmadi" : "Tovar yoʻq. «Yangi tovar» tugmasi yoki Excel import orqali qoʻshing"}</Empty>
         ) : (
           <>
-            <Table>
+            {/* Telefonda — kartochkalar: nom, qoldiq va narx to'liq ko'rinadi */}
+            <ul className="-mx-1 flex flex-col gap-2 md:hidden">
+              {list.data.items.map((p) => {
+                const def = p.units.find((u) => u.isDefault) ?? p.units[0];
+                return (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => open(p)} className="neu-press flex w-full cursor-pointer flex-col gap-1.5 rounded-2xl px-4 py-3 text-left">
+                      <span className="flex flex-wrap items-center gap-1.5 text-[14.5px] font-medium">
+                        {p.name}
+                        {p.prescription && <Badge tone="warn">Retsept</Badge>}
+                        {!p.isActive && <Badge>arxiv</Badge>}
+                      </span>
+                      {(p.activeSubstance || p.manufacturer) && <span className="text-[12.5px] text-muted">{[p.activeSubstance, p.manufacturer].filter(Boolean).join(" · ")}</span>}
+                      <span className="flex items-end justify-between gap-3 text-[13px]">
+                        <span className={cn("min-w-0", p.stock.sellable === 0 ? "text-sale" : p.lowStock ? "text-warn" : "text-muted")}>
+                          {qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}
+                          {p.stock.nearestExpiry && <span className="block text-muted">muddat {formatDate(p.stock.nearestExpiry)}</span>}
+                        </span>
+                        <span className="text-price shrink-0 text-right text-[15px] font-medium">
+                          {formatNumber(def?.price)}
+                          <span className="block text-[12px] font-normal text-muted">/{def?.name}</span>
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <Table className="hidden md:block">
               <thead>
                 <tr>
                   <Th>Nomi</Th>
@@ -139,7 +176,7 @@ export default function ProductsPage() {
                       </Td>
                       <Td className="text-muted">{p.category ?? "—"}</Td>
                       <Td right>
-                        <span className={cn(p.stock.sellable === 0 ? "text-sale" : p.lowStock && "text-brass")}>{qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
+                        <span className={cn(p.stock.sellable === 0 ? "text-sale" : p.lowStock && "text-warn")}>{qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
                         {p.stock.expired > 0 && <span className="block text-[12px] text-sale">{p.stock.expired} muddati oʻtgan</span>}
                       </Td>
                       <Td className="whitespace-nowrap text-muted">{formatDate(p.stock.nearestExpiry)}</Td>
@@ -208,7 +245,8 @@ export default function ProductsPage() {
 }
 
 type UnitForm = { id?: number; name: string; factor: number; price: number; isDefault: boolean };
-type Form = {
+type Form = Omit<FormBase, "storageMin" | "storageMax"> & { storageMin: string; storageMax: string };
+type FormBase = {
   name: string;
   code: string;
   categoryId: number | null;
@@ -222,6 +260,15 @@ type Form = {
   marked: boolean;
   prescription: boolean;
   storage: string;
+  registrationNo: string;
+  country: string;
+  dosageForm: string;
+  storageMin: number | null;
+  storageMax: number | null;
+  /** Oziq-ovqat uchun hayvon: so'yishgacha / sutgacha kutish (karantin), kun */
+  withdrawalMeat: number | null;
+  withdrawalMilk: number | null;
+  nonReturnable: boolean;
   minStock: number;
   note: string;
   isActive: boolean;
@@ -243,6 +290,14 @@ const empty: Form = {
   marked: false,
   prescription: false,
   storage: "",
+  registrationNo: "",
+  country: "",
+  dosageForm: "",
+  storageMin: "",
+  storageMax: "",
+  withdrawalMeat: null,
+  withdrawalMilk: null,
+  nonReturnable: false,
   minStock: 0,
   note: "",
   isActive: true,
@@ -269,6 +324,14 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
           marked: product.marked,
           prescription: product.prescription,
           storage: product.storage,
+          registrationNo: product.registrationNo ?? "",
+          country: product.country ?? "",
+          dosageForm: product.dosageForm ?? "",
+          storageMin: product.storageMin == null ? "" : String(product.storageMin),
+          storageMax: product.storageMax == null ? "" : String(product.storageMax),
+          withdrawalMeat: product.withdrawalMeat ?? null,
+          withdrawalMilk: product.withdrawalMilk ?? null,
+          nonReturnable: Boolean(product.nonReturnable),
           minStock: product.minStock,
           note: product.note,
           isActive: product.isActive,
@@ -281,21 +344,27 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState(false);
+  const [duplicate, setDuplicate] = useState<string | null>(null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
+  const locked = Boolean(product?.hasMoves);
+  const ikpuBad = f.ikpuCode !== "" && f.ikpuCode.length !== 17;
 
-  const save = async () => {
+  const save = async (allowDuplicate = false) => {
+    if (ikpuBad) return setError("IKPU (MXIK) kodi 17 ta raqam boʻlsin");
+    if (!f.baseUnit.trim()) return setError("Asosiy birlik nomini yozing");
     setBusy(true);
     setError(null);
-    const units = f.units.map((u) => (u.factor === 1 ? { ...u, name: f.baseUnit } : u));
+    const units = f.units.map((u) => (u.factor === 1 ? { ...u, name: f.baseUnit.trim() } : { ...u, name: u.name.trim() }));
     try {
-      const body = { ...f, units, code: f.code || null };
+      const body = { ...f, baseUnit: f.baseUnit.trim(), units, code: f.code || null, allowDuplicate, storageMin: tempValue(f.storageMin), storageMax: tempValue(f.storageMax) };
       if (product) await api.put(`/api/products/${product.id}`, body);
       else await api.post("/api/products", body);
       toast("Saqlandi");
       onSaved();
     } catch (e) {
-      setError((e as Error).message);
       setBusy(false);
+      if (e instanceof ApiError && e.status === 409 && /nomli tovar/.test(e.message)) setDuplicate(e.message);
+      else setError((e as Error).message);
     }
   };
 
@@ -317,7 +386,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
       open
       onClose={onClose}
       wide="xl"
-      title={product ? product.name : "Yangi tovar"}
+      title={product ? `Tovar: ${product.name}` : "Yangi tovar — batafsil"}
       footer={
         !readOnly && (
           <>
@@ -329,7 +398,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
             <Button variant="soft" onClick={onClose}>
               Bekor
             </Button>
-            <Button busy={busy} disabled={!f.name.trim()} onClick={save}>
+            <Button busy={busy} disabled={!f.name.trim()} title={!f.name.trim() ? "Avval tovar nomini yozing" : undefined} onClick={() => save()}>
               Saqlash
             </Button>
           </>
@@ -338,7 +407,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
     >
       <fieldset disabled={readOnly} className="grid gap-6 lg:grid-cols-2">
         <div className="flex flex-col gap-3">
-          <Field label="Nomi">
+          <Field label="Nomi *">
             <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -379,11 +448,11 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
             </div>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="IKPU (MXIK) kodi" hint="17 xonali, soliq.uz katalogidan">
+            <Field label="IKPU (MXIK) kodi" hint="17 raqam, tasnif.soliq.uz katalogidan — fiskal chek uchun" error={ikpuBad ? `17 ta raqam boʻlsin (hozir ${f.ikpuCode.length})` : undefined}>
               <Input inputMode="numeric" value={f.ikpuCode} onChange={(e) => set("ikpuCode", e.target.value.replace(/\D/g, "").slice(0, 17))} />
             </Field>
-            <Field label="Qadoq kodi">
-              <Input value={f.packageCode} onChange={(e) => set("packageCode", e.target.value)} />
+            <Field label="Qadoq kodi" hint="tasnif.soliq.uz: IKPU ichidagi qadoq turi kodi">
+              <Input inputMode="numeric" value={f.packageCode} onChange={(e) => set("packageCode", e.target.value.replace(/\D/g, "").slice(0, 20))} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -402,10 +471,44 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
             </Field>
           </div>
           <Field label="Saqlash sharoiti">
-            <Input value={f.storage} onChange={(e) => set("storage", e.target.value)} placeholder="Masalan: +2…+8 °C, qorongʻi joyda" />
+            <Input value={f.storage} onChange={(e) => set("storage", e.target.value)} placeholder="Masalan: qorongʻi, quruq joyda" />
           </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Saqlash harorati, °C (min)">
+              <Input value={f.storageMin} onChange={(e) => set("storageMin", tempText(e.target.value))} placeholder="+2" />
+            </Field>
+            <Field label="Saqlash harorati, °C (max)">
+              <Input value={f.storageMax} onChange={(e) => set("storageMax", tempText(e.target.value))} placeholder="+8" />
+            </Field>
+          </div>
+          <p className="-mb-1 pt-2 text-[13px] font-medium">Veterinariya preparati</p>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Roʻyxatdan oʻtganlik guvohnomasi №">
+              <Input value={f.registrationNo} onChange={(e) => set("registrationNo", e.target.value)} />
+            </Field>
+            <Field label="Dori shakli">
+              <Input value={f.dosageForm} onChange={(e) => set("dosageForm", e.target.value)} list="dosage-forms" placeholder="inyeksiya eritmasi" />
+            </Field>
+            <Field label="Ishlab chiqarilgan mamlakat">
+              <Input value={f.country} onChange={(e) => set("country", e.target.value)} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Goʻsht uchun kutish, kun" hint="Soʻyishgacha (karantin)">
+              <Input inputMode="numeric" value={f.withdrawalMeat ?? ""} onChange={(e) => set("withdrawalMeat", optInt(e.target.value))} placeholder="—" />
+            </Field>
+            <Field label="Sut uchun kutish, kun" hint="Sutni isteʼmol qilishgacha">
+              <Input inputMode="numeric" value={f.withdrawalMilk ?? ""} onChange={(e) => set("withdrawalMilk", optInt(e.target.value))} placeholder="—" />
+            </Field>
+          </div>
+          <datalist id="dosage-forms">
+            {["inyeksiya eritmasi", "tabletka", "kukun", "suspenziya", "maz", "sprey", "tomchi", "vaksina", "boluslar", "premiks"].map((x) => (
+              <option key={x} value={x} />
+            ))}
+          </datalist>
           <div className="flex flex-col gap-3 pt-1">
-            <Toggle checked={f.prescription} onChange={(v) => set("prescription", v)} label="Retsept boʻyicha" hint="Kassada ogohlantirish chiqadi" />
+            <Toggle checked={f.prescription} onChange={(v) => set("prescription", v)} label="Retsept boʻyicha" hint="Kassada veterinar va retsept raqami soʻraladi, retseptlar jurnaliga yoziladi" />
+            <Toggle checked={f.nonReturnable} onChange={(v) => set("nonReturnable", v)} label="Sifatli holda qaytarilmaydi" hint="Qaytarishda nuqson sababi yozilishi shart" />
             <Toggle checked={f.marked} onChange={(v) => set("marked", v)} label="Markirovkalangan (DataMatrix)" hint="Sotuvda har qadoq kodi skanerlanadi" />
             <Toggle checked={f.isActive} onChange={(v) => set("isActive", v)} label="Faol (sotuvda)" />
           </div>
@@ -419,12 +522,21 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
                 <Plus /> Birlik
               </Button>
             </div>
-            <p className="mb-3 text-[12px] text-muted">Asosiy birlik — eng kichigi (tabletka, ml, dona). Qoldiq shu birlikda yuritiladi. Katta birlik nechta asosiy birlikdan iborat ekanini yozing.</p>
+            <p className="mb-3 text-[12px] text-muted">
+              Asosiy birlik — eng kichigi (tabletka, ml, dona). Qoldiq shu birlikda yuritiladi. Katta birlik nechta asosiy birlikdan iborat ekanini yozing. ★ — kassada tovar tanlanganda avtomatik qoʻshiladigan birlik.
+            </p>
+            {locked && (
+              <p className="mb-3 rounded-xl bg-warn/10 px-3 py-2 text-[12px] text-ink">
+                Omborda harakati bor: asosiy birlik va mavjud birliklarning koeffitsiyenti qulflangan (aks holda qoldiq notoʻgʻri boʻlib qoladi). Yangi birlik qoʻshish va narxni oʻzgartirish mumkin.
+              </p>
+            )}
             <div className="flex flex-col gap-2">
               {f.units.map((u, i) => (
                 <div key={i} className="grid grid-cols-[1fr_90px_130px_auto] items-end gap-2">
                   <Field label={u.factor === 1 ? "Asosiy birlik" : "Nomi"}>
                     <Input
+                      list="unit-choices"
+                      disabled={locked && u.factor === 1 && u.id !== undefined}
                       value={u.factor === 1 ? f.baseUnit : u.name}
                       onChange={(e) => {
                         if (u.factor === 1) set("baseUnit", e.target.value);
@@ -440,7 +552,8 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
                   <Field label={`= ${f.baseUnit}`}>
                     <Input
                       inputMode="numeric"
-                      disabled={u.factor === 1 && i === f.units.findIndex((x) => x.factor === 1)}
+                      disabled={(u.factor === 1 && i === f.units.findIndex((x) => x.factor === 1)) || (locked && u.id !== undefined)}
+                      aria-label={`${u.name || "Birlik"} ichida nechta ${f.baseUnit}`}
                       value={u.factor}
                       onChange={(e) => set("units", f.units.map((x, j) => (j === i ? { ...x, factor: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) } : x)))}
                       className="text-price h-11"
@@ -450,10 +563,10 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
                     <MoneyInput value={u.price} onValue={(v) => set("units", f.units.map((x, j) => (j === i ? { ...x, price: v } : x)))} className="h-11" />
                   </Field>
                   <div className="flex h-11 items-center gap-1">
-                    <button type="button" title="Kassada standart" onClick={() => set("units", f.units.map((x, j) => ({ ...x, isDefault: j === i })))} className={cn("neu-press grid size-10 cursor-pointer place-items-center rounded-full text-[11px] font-semibold", u.isDefault && "bg-ink! text-inverse")}>
+                    <button type="button" title="Kassada standart birlik: tovar skanerlansa yoki tanlansa shu birlik qoʻshiladi" aria-label="Kassada standart birlik" aria-pressed={u.isDefault} onClick={() => set("units", f.units.map((x, j) => ({ ...x, isDefault: j === i })))} className={cn("neu-press grid size-10 cursor-pointer place-items-center rounded-full text-[11.5px] font-semibold", u.isDefault && "bg-ink! text-inverse")}>
                       ★
                     </button>
-                    {f.units.length > 1 && !(u.factor === 1 && f.units.filter((x) => x.factor === 1).length === 1) && (
+                    {f.units.length > 1 && !(u.factor === 1 && f.units.filter((x) => x.factor === 1).length === 1) && !(locked && u.id !== undefined) && (
                       <button type="button" aria-label="Oʻchirish" onClick={() => set("units", f.units.filter((_, j) => j !== i))} className="grid size-10 cursor-pointer place-items-center rounded-full text-muted hover:text-sale">
                         <Trash2 className="size-4" />
                       </button>
@@ -484,7 +597,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
                 setBarcode("");
               }}
             >
-              <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Skanerlang va Enter" className="h-11" />
+              <Input aria-label="Skanerlang va Enter" value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Skanerlang va Enter" className="h-11" />
               <Button type="submit" variant="soft" className="h-11">
                 Qoʻshish
               </Button>
@@ -521,7 +634,7 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
               </div>
               <div>
                 <p className="text-muted">Muddati oʻtgan</p>
-                <p className={cn("text-price mt-0.5 text-[15px]", product.stock.expired && "text-sale")}>{product.stock.expired}</p>
+                <p className={cn("text-price mt-0.5 text-[15px]", product.stock.expired && "text-sale")}>{product.stock.expired ? qtyWithPacks(product.stock.expired, product.baseUnit, product.units) : "—"}</p>
               </div>
               {product.stock.value !== undefined && product.stock.value !== null && (
                 <div>
@@ -536,6 +649,22 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
       <div className="mt-4">
         <ErrorNote message={error} />
       </div>
+      <datalist id="unit-choices">
+        {UNIT_CHOICES.map((u) => (
+          <option key={u} value={u} />
+        ))}
+      </datalist>
+      <Confirm
+        open={!!duplicate}
+        title="Bu nomli tovar bor"
+        text={`${duplicate ?? ""}. Baribir alohida tovar sifatida saqlansinmi?`}
+        confirmLabel="Baribir saqlash"
+        onCancel={() => setDuplicate(null)}
+        onConfirm={() => {
+          setDuplicate(null);
+          save(true);
+        }}
+      />
       <Confirm open={del} danger title="Tovarni oʻchirasizmi?" text="Agar tovar boʻyicha kirim yoki sotuv boʻlgan boʻlsa, u oʻchirilmaydi — arxivga oʻtkaziladi." onCancel={() => setDel(false)} onConfirm={remove} confirmLabel="Oʻchirish" />
     </Modal>
   );
@@ -564,7 +693,7 @@ function CategoriesModal({ open, onClose, onChanged, items }: { open: boolean; o
           setName("");
         }}
       >
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Yangi kategoriya" />
+        <Input aria-label="Yangi kategoriya" value={name} onChange={(e) => setName(e.target.value)} placeholder="Yangi kategoriya" />
         <Button type="submit" disabled={!name.trim()}>
           Qoʻshish
         </Button>
@@ -573,6 +702,7 @@ function CategoriesModal({ open, onClose, onChanged, items }: { open: boolean; o
         {items.map((c) => (
           <li key={c.id} className="flex items-center gap-2">
             <Input
+              aria-label="Kategoriya nomi"
               value={edit[c.id] ?? c.name}
               onChange={(e) => setEdit({ ...edit, [c.id]: e.target.value })}
               onBlur={() => edit[c.id] !== undefined && edit[c.id] !== c.name && run(() => api.patch(`/api/categories/${c.id}`, { name: edit[c.id], position: c.position }))}

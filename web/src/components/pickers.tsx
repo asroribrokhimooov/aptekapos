@@ -36,7 +36,7 @@ export function PinModal({ open, reason, onClose, onPin }: { open: boolean; reas
           if (pin.length >= 4) onPin(pin);
         }}
       >
-        <Input autoFocus type="password" inputMode="numeric" placeholder="Ega yoki menejer PIN kodi" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))} className="text-price text-center text-[22px] tracking-[0.4em]" />
+        <Input aria-label="Ega yoki menejer PIN kodi" autoFocus type="password" inputMode="numeric" placeholder="Ega yoki menejer PIN kodi" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))} className="text-price text-center text-[22px] tracking-[0.4em]" />
       </form>
     </Modal>
   );
@@ -122,7 +122,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
         <>
           <div className="relative">
             <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ism, telefon yoki manzil" className="pl-11" />
+            <Input aria-label="Ism, telefon yoki manzil" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ism, telefon yoki manzil" className="pl-11" />
           </div>
           <ul className="mt-3 flex flex-col gap-1">
             {items.map((c) => (
@@ -135,7 +135,7 @@ export function CustomerPicker({ open, onClose, onPick }: { open: boolean; onClo
                     <span className="block truncate text-[14px] font-medium">{c.name}</span>
                     <span className="block truncate text-[12px] text-muted">{[c.phone, c.address].filter(Boolean).join(" · ") || "—"}</span>
                   </span>
-                  {c.debt > 0 && <span className={cn("text-price text-[13px]", c.overdue ? "text-sale" : "text-brass")}>{formatPrice(c.debt)}</span>}
+                  {c.debt > 0 && <span className={cn("text-price text-[13px]", c.overdue ? "text-sale" : "text-warn")}>{formatPrice(c.debt)}</span>}
                 </button>
               </li>
             ))}
@@ -195,6 +195,7 @@ export function ProductSearch({ onPick, placeholder = "Tovar nomi, kod yoki shtr
     <div ref={box} className="relative">
       <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
       <Input
+        aria-label="Tovar qidirish"
         autoFocus={autoFocus}
         value={q}
         onChange={(e) => setQ(e.target.value)}

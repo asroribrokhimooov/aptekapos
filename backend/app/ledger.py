@@ -8,13 +8,46 @@ qarzdorlik, soliqlar, xarajat va yo'qotishlar. Tovar hisobi — sozlamaga ko'ra 
 operatsiyalar `GOODS` taxallusini yozadi, `post()` uni haqiqiy hisobga almashtiradi.
 """
 
+from contextvars import ContextVar
+from datetime import date as Date
 from datetime import datetime
 
-from sqlalchemy import delete
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db import now
-from app.models import JournalEntry, JournalLine
+from app.db import now, today
+from app.models import BalanceSnapshot, JournalEntry, JournalLine, PeriodClose
+
+# Oyni yopish jarayonining o'z provodkalari (eskirish, rezerv) qulfdan o'tadi
+closing: ContextVar[bool] = ContextVar("closing", default=False)
+GRACE_DAY = 25  # avtomatik yopilgan oyga keyingi oyning shu kunigacha ish haqi/soliq yozish mumkin
+
+
+def _grace_end(period: str) -> Date:
+    y, m = int(period[:4]), int(period[5:7])
+    y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return Date(y, m, GRACE_DAY)
+
+
+async def check_open(session: AsyncSession, when: datetime | None) -> None:
+    """Yopilgan oyga yozuv qo'shish/o'chirish taqiqlanadi: topshirilgan hisobot bazadagi raqamdan farq qilmasin.
+    Qo'lda yopilgan oy — darhol qulf; avtomatik yopilgan oy — keyingi oyning 25-sanasigacha ochiq (ish haqi va
+    soliq o'sha oy sanasi bilan yoziladi)."""
+    if when is None or closing.get():
+        return
+    current = today().replace(day=1)
+    if when.date() >= current:
+        return
+    period = f"{when:%Y-%m}"
+    row = await session.get(PeriodClose, period)
+    if row and (not row.auto or today() > _grace_end(period)):
+        raise HTTPException(
+            409,
+            f"{period} oyi yopilgan — unga yozuv kiritib bo'lmaydi. Kerak bo'lsa, Buxgalteriya → Oy yopilishi "
+            "bo'limida oyni qayta oching (buxgalter bilan kelishib).",
+        )
+
 
 # kod: (nomi, turi) — turi: A aktiv, C aktivni kamaytiruvchi (kontr-aktiv), L majburiyat, E kapital,
 # R daromad, X xarajat
@@ -38,21 +71,34 @@ ACCOUNTS: dict[str, tuple[str, str]] = {
     "4860": ("Kamomad va yo'qotishlar bo'yicha undiriladigan summalar", "A"),
     "4910": ("Shubhali qarzlar bo'yicha rezerv", "C"),
     "5010": ("Kassa (milliy valyutada)", "A"),
-    "5110": ("Hisob-kitob schyoti (karta, o'tkazma)", "A"),
+    "5110": ("Hisob-kitob schyoti (bank)", "A"),
+    "5710": ("Yo'ldagi pul mablag'lari (karta/o'tkazma, bankka hali tushmagan)", "A"),
     "5910": ("Kamomad va qimmatliklarning buzilishidan yo'qotishlar", "A"),
     "6010": ("Yetkazib beruvchilarga to'lanadigan schyotlar", "L"),
-    "6410": ("Byudjetga to'lovlar bo'yicha qarz (soliqlar)", "L"),
+    "6410": ("Byudjetga to'lovlar bo'yicha qarz (umumiy, eski yozuvlar)", "L"),
+    "6411": ("Byudjetga qarz: aylanmadan olinadigan soliq", "L"),
+    "6412": ("Byudjetga qarz: QQS", "L"),
+    "6413": ("Byudjetga qarz: foyda solig'i", "L"),
+    "6414": ("Byudjetga qarz: JShDS", "L"),
+    "6415": ("Byudjetga qarz: mol-mulk, yer va boshqa soliqlar", "L"),
+    "6416": ("Byudjetga qarz: dividend solig'i", "L"),
     "6520": ("Davlat maqsadli fondlariga to'lovlar (ijtimoiy soliq)", "L"),
+    "6521": ("Davlat maqsadli fondlari: INPS (jamg'arib boriladigan pensiya)", "L"),
+    "6610": ("Ta'sischilarga dividendlar bo'yicha qarz", "L"),
     "6710": ("Mehnatga haq to'lash bo'yicha xodimlarga qarz", "L"),
-    "8710": ("Taqsimlanmagan foyda / ta'sischi mablag'i", "E"),
+    "8330": ("Ta'sischilarning ulushlari (qo'shilgan mablag')", "E"),
+    "8710": ("Taqsimlanmagan foyda (qoplanmagan zarar)", "E"),
     "9020": ("Tovarlarni sotishdan daromad", "R"),
     "9040": ("Sotilgan tovarlarning qaytarilishi", "R"),
     "9120": ("Sotilgan tovarlar tannarxi", "X"),
+    "9210": ("Asosiy vositalarning chiqib ketishi (oraliq hisob)", "X"),
+    "9310": ("Asosiy vositalar chiqib ketishidan foyda", "R"),
     "9390": ("Boshqa operatsion daromadlar", "R"),
     "9410": ("Sotish xarajatlari", "X"),
     "9420": ("Ma'muriy xarajatlar", "X"),
     "9430": ("Boshqa operatsion xarajatlar", "X"),
-    "9810": ("Soliq xarajatlari (aylanma / foyda solig'i)", "X"),
+    "9810": ("Daromad (foyda) solig'i bo'yicha xarajatlar", "X"),
+    "9820": ("Foydadan to'lanadigan boshqa soliqlar (aylanma solig'i)", "X"),
 }
 
 # Buxgalter tavsiyasi: savdoda eng kerakli schyotlar shu guruhlarda kuzatiladi (panel va hisobot to'plami)
@@ -60,7 +106,7 @@ GROUPS: list[tuple[str, str, list[str]]] = [
     ("goods", "Tovar va materiallar hisobi", ["2810", "2920", "1010", "1080"]),
     ("staff", "Xodimlar bilan hisob-kitoblar", ["4210", "4710", "6710"]),
     ("partners", "Yetkazib beruvchilar va qarzdorlik", ["4310", "4860", "4810", "4910", "6010"]),
-    ("taxes", "Soliq va majburiy to'lovlar", ["6410", "6520"]),
+    ("taxes", "Soliq va majburiy to'lovlar", ["6411", "6412", "6413", "6414", "6415", "6416", "6410", "6520", "6521"]),
     ("losses", "Xarajatlar va yo'qotishlar", ["5910", "9430", "0200"]),
 ]
 
@@ -71,6 +117,23 @@ EXPENSE_ACCOUNTS = ("9410", "9420", "9430")
 
 CASH = "5010"
 BANK = "5110"
+TRANSIT = "5710"  # karta/o'tkazma bilan tushgan, bankka hali o'tmagan pul (ekvayring)
+
+# Soliq turi -> byudjet oldidagi qarz subhisobi (har soliq bo'yicha qarz alohida ko'rinadi)
+TAX_SUB: dict[str, str] = {
+    "turnover": "6411",
+    "vat": "6412",
+    "profit": "6413",
+    "pit": "6414",
+    "property": "6415",
+    "land": "6415",
+    "other": "6415",
+    "dividend": "6416",
+    "social": "6520",
+    "sole_social": "6520",
+    "inps": "6521",
+}
+BUDGET_ACCOUNTS = ("6410", "6411", "6412", "6413", "6414", "6415", "6416")
 GOODS = "GOODS"  # taxallus: sozlamadagi tovar hisobi (2920 yoki 2810)
 DEFAULT_GOODS = "2920"
 
@@ -102,6 +165,7 @@ async def post(
     date: datetime | None = None,
 ) -> JournalEntry | None:
     """lines: [(hisob, debet, kredit)]. Nol qatorlar tashlanadi; hammasi nol bo'lsa yozuv yaratilmaydi."""
+    await check_open(session, date)  # bo'sh yozuv ham: yopilgan oyning hujjatlari (soliq, ish haqi) o'zgarmasin
     clean = [(a, int(d), int(c)) for a, d, c in lines if int(d) or int(c)]
     if not clean:
         return None
@@ -130,12 +194,63 @@ async def post(
     )
     session.add(entry)
     await session.flush()
+    await invalidate_snapshots(session, entry.date)
     return entry
 
 
 async def remove(session: AsyncSession, entry_id: int | None) -> None:
     if entry_id:
+        entry = await session.get(JournalEntry, entry_id)
+        if entry is not None:
+            await check_open(session, entry.date)
+            await invalidate_snapshots(session, entry.date)
         await session.execute(delete(JournalEntry).where(JournalEntry.id == entry_id))
+
+
+# ---------------------------------------------------------------- balans snapshotlari
+
+
+async def invalidate_snapshots(session: AsyncSession, when: datetime | None = None) -> None:
+    """`when` dan keyin tugaydigan snapshotlar eskiradi (when=None — hammasi). Joriy oy yozuvlari uchun so'rov yo'q:
+    snapshot faqat yopilgan (o'tgan) oylar uchun bo'ladi."""
+    if when is not None and when >= datetime.combine(today().replace(day=1), datetime.min.time()):
+        return
+    stmt = delete(BalanceSnapshot)
+    if when is not None:
+        stmt = stmt.where(BalanceSnapshot.cutoff > when)
+    await session.execute(stmt)
+
+
+async def take_snapshot(session: AsyncSession, period: str, cutoff: datetime) -> None:
+    """`cutoff` gacha bo'lgan barcha provodkalar aylanmasi (oldingi snapshot + oradagi yozuvlar)."""
+    base = await session.scalar(
+        select(BalanceSnapshot).where(BalanceSnapshot.cutoff <= cutoff).order_by(BalanceSnapshot.cutoff.desc()).limit(1)
+    )
+    totals: dict[str, list[int]] = {a: list(v) for a, v in (base.data if base else {}).items()}
+    stmt = (
+        select(JournalLine.account, func.coalesce(func.sum(JournalLine.debit), 0), func.coalesce(func.sum(JournalLine.credit), 0))
+        .join(JournalEntry)
+        .where(JournalEntry.date < cutoff)
+        .group_by(JournalLine.account)
+    )  # fmt: skip
+    if base:
+        stmt = stmt.where(JournalEntry.date >= base.cutoff)
+    for a, d, c in (await session.execute(stmt)).all():
+        row = totals.setdefault(a, [0, 0])
+        row[0] += int(d)
+        row[1] += int(c)
+    row = await session.get(BalanceSnapshot, period)
+    if row:
+        row.cutoff, row.data = cutoff, totals
+    else:
+        session.add(BalanceSnapshot(period=period, cutoff=cutoff, data=totals))
+    await session.flush()
+
+
+async def snapshot_before(session: AsyncSession, end: datetime) -> BalanceSnapshot | None:
+    return await session.scalar(
+        select(BalanceSnapshot).where(BalanceSnapshot.cutoff <= end).order_by(BalanceSnapshot.cutoff.desc()).limit(1)
+    )
 
 
 def split_vat(amount: int, rate: int | float) -> int:

@@ -9,10 +9,10 @@ import { cn, formatDateTime, formatNumber, formatPrice, monthStart, isoDate } fr
 import { Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Select, Stat, Table, Td, Th, Toggle, useToast, type Range } from "@/components/ui";
 import { CustomerPicker } from "@/components/pickers";
 
-type Op = { id: number; createdAt: string; account: "cash" | "bank"; method: string; methodLabel: string; amount: number; kind: string; kindLabel: string; category: string | null; party: string | null; taxType: string | null; taxLabel: string | null; note: string; user: string | null; shiftId: number | null };
+type Op = { id: number; createdAt: string; account: "cash" | "bank" | "transit"; method: string; methodLabel: string; amount: number; kind: string; kindLabel: string; category: string | null; party: string | null; taxType: string | null; taxLabel: string | null; note: string; user: string | null; shiftId: number | null };
 type Cat = { id: number; name: string; account: string; isActive: boolean };
 type Employee = { id: number; fullName: string; isActive: boolean; balance?: number };
-type Balances = { cash: number; bank: number; drawer: number | null };
+type Balances = { cash: number; bank: number; transit?: number; transitCard?: number; transitTransfer?: number; drawer: number | null };
 type Kind = { value: string; label: string; hint: string; icon: LucideIcon; out: boolean };
 
 const KINDS: Kind[] = [
@@ -42,6 +42,9 @@ const TAXES = [
   { value: "social", label: "Ijtimoiy soliq" },
   { value: "property", label: "Mol-mulk soligʻi" },
   { value: "land", label: "Yer soligʻi" },
+  { value: "dividend", label: "Dividend soligʻi (6416)" },
+  { value: "sole_social", label: "YaTT ijtimoiy soligʻi" },
+  { value: "inps", label: "INPS (jamgʻarib boriladigan pensiya)" },
   { value: "other", label: "Boshqa" },
 ];
 const ACCOUNTS: Record<string, string> = { "9410": "Sotish xarajati", "9420": "Maʼmuriy xarajat", "9430": "Boshqa operatsion xarajat" };
@@ -56,6 +59,7 @@ export default function CashPage() {
   const [page, setPage] = useState(1);
   const [creating, setCreating] = useState<"in" | "out" | null>(null);
   const [cats, setCats] = useState(false);
+  const [settling, setSettling] = useState(false);
   const balances = useData(() => api.get<Balances>("/api/cash/balances"), []);
   const params = { from: range.from, to: range.to, account, kind, direction };
   const ops = useData(
@@ -107,10 +111,20 @@ export default function CashPage() {
         </button>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {!cashier && <Stat label="Kassada (naqd)" value={formatPrice(b?.cash)} tone={b && b.cash < 0 ? "bad" : undefined} />}
-        {!cashier && <Stat label="Bankda (karta, oʻtkazma)" value={formatPrice(b?.bank)} tone={b && b.bank < 0 ? "bad" : undefined} />}
-        {!cashier && <Stat label="Jami pul" value={formatPrice(b ? b.cash + b.bank : undefined)} />}
+        {!cashier && <Stat label="Bankda (5110)" value={formatPrice(b?.bank)} tone={b && b.bank < 0 ? "bad" : undefined} />}
+        {!cashier && (
+          <div className="flex flex-col">
+            <Stat label="Yoʻlda: karta, Click/Payme (5710)" value={formatPrice(b?.transit ?? 0)} hint="bankka hali tushmagan" />
+            {!!b?.transit && (
+              <Button variant="soft" className="mt-2 h-10 text-[13px]" onClick={() => setSettling(true)}>
+                <Building2 /> Bankka tushdi
+              </Button>
+            )}
+          </div>
+        )}
+        {!cashier && <Stat label="Jami pul" value={formatPrice(b ? b.cash + b.bank + (b.transit ?? 0) : undefined)} />}
         <Stat label="Hozir kassa qutisida (smena)" value={b?.drawer !== null && b?.drawer !== undefined ? formatPrice(b.drawer) : "smena yopiq"} />
       </div>
 
@@ -150,6 +164,7 @@ export default function CashPage() {
               { value: "", label: "Kassa + bank" },
               { value: "cash", label: "Kassa" },
               { value: "bank", label: "Bank" },
+              { value: "transit", label: "Yoʻlda" },
             ]}
           />
           <select value={kind} onChange={(e) => (setKind(e.target.value), setPage(1))} className="neu-inset h-10 rounded-full px-4 text-[13px]" aria-label="Turi">
@@ -233,6 +248,16 @@ export default function CashPage() {
         />
       )}
       {cats && <CategoriesModal onClose={() => setCats(false)} />}
+      {settling && b && (
+        <SettleModal
+          balances={b}
+          onClose={() => setSettling(false)}
+          onDone={() => {
+            setSettling(false);
+            reload();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -258,6 +283,10 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
   const [supplierId, setSupplierId] = useState<number | null>(null);
   const [employeeId, setEmployeeId] = useState<number | null>(null);
   const [taxType, setTaxType] = useState("turnover");
+  const [vat, setVat] = useState(0);
+  const { settings } = useSession();
+  const vatPayer = settings?.tax.regime === "vat";
+  const dividendRate = settings?.tax.entity === "llc" ? (settings?.tax.dividendRate ?? 5) : null;
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -297,6 +326,7 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
         employeeId: forEmployee(kind) ? employeeId : null,
         account: kind === "material" ? account : null,
         taxType: kind === "tax" ? taxType : null,
+        vat: kind === "expense" && vatPayer ? vat : 0,
         note,
       });
       toast(`${current?.label}: ${formatNumber(amount)} soʻm saqlandi`);
@@ -369,7 +399,7 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
               <button type="button" onClick={() => setPicker(true)} className="neu-press flex h-12 w-full cursor-pointer items-center rounded-2xl px-4 text-left text-[14px]">
                 {customer ? (
                   <span>
-                    {customer.name} · qarzi <span className="text-brass">{formatPrice(customer.debt)}</span>
+                    {customer.name} · qarzi <span className="text-warn">{formatPrice(customer.debt)}</span>
                   </span>
                 ) : (
                   <span className="text-muted">Mijozni tanlang</span>
@@ -467,6 +497,23 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
               {short && <span className="mt-1 block">Pul yetarli emas. Pul haqiqatda bor boʻlsa, avval «Pul kirdi → Pul qoʻshish» bilan qoldiqni kiriting.</span>}
             </div>
           )}
+          {kind === "expense" && vatPayer && (
+            <Field label="Shu jumladan QQS (hisob-faktura boʻyicha)" hint="Ijara, kommunal, xizmat: ESF dagi QQS 4410 ga yoziladi va sotuv QQSidan ayiriladi. Hisob-faktura boʻlmasa — 0">
+              <MoneyInput value={vat} onValue={setVat} />
+            </Field>
+          )}
+          {kind === "withdrawal" && amount > 0 && (
+            <p className="rounded-2xl bg-raised px-4 py-3 text-[13px] shadow-soft-sm">
+              {dividendRate !== null ? (
+                <>
+                  MChJ: egasi olgan pul — <b>dividend</b>. Qoʻlga {formatNumber(amount)} soʻm berilsa, yalpi dividend {formatNumber(Math.round((amount * 100) / (100 - dividendRate)))}, ushlanadigan soliq ({dividendRate}%){" "}
+                  {formatNumber(Math.round((amount * 100) / (100 - dividendRate)) - amount)} soʻm (6416, byudjetga toʻlanadi). Dividend taqsimlanmagan foydadan (8710) beriladi.
+                </>
+              ) : (
+                <>YaTT: tadbirkorning shaxsiy ehtiyojiga olgan puli — soliq solinmaydi, kapitaldan (8710) kamayadi.</>
+              )}
+            </p>
+          )}
           <Field label="Izoh">
             <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="ixtiyoriy" />
           </Field>
@@ -482,6 +529,61 @@ function OperationModal({ direction, cashier, balances, onClose, onDone }: { dir
           setPicker(false);
         }}
       />
+    </Modal>
+  );
+}
+
+/** Yo'ldagi pul (5710) bankka tushdi: bank ko'chirmasidagi summa kiritiladi, farqi — ekvayring komissiyasi (9410). */
+function SettleModal({ balances, onClose, onDone }: { balances: Balances; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const { settings } = useSession();
+  const [method, setMethod] = useState<"card" | "transfer">((balances.transitCard ?? 0) > 0 ? "card" : "transfer");
+  const have = method === "card" ? (balances.transitCard ?? 0) : (balances.transitTransfer ?? 0);
+  const rate = method === "card" ? (settings?.acquiring?.cardFee ?? 0) : (settings?.acquiring?.transferFee ?? 0);
+  const suggested = have - Math.round((have * rate) / 100);
+  const [received, setReceived] = useState<number | null>(null);
+  const value = received ?? suggested;
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ fee: number }>("/api/cash/settle", { method, received: value });
+      toast(`Bankka oʻtdi${r.fee ? `, komissiya ${formatNumber(r.fee)} soʻm` : ""}`, "ok");
+      onDone();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Yoʻldagi pul bankka tushdi"
+      footer={
+        <Button onClick={save} busy={busy} disabled={have <= 0 || value > have}>
+          Saqlash
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Segmented
+          label="Usul"
+          value={method}
+          onChange={(v) => (setMethod(v), setReceived(null))}
+          options={[
+            { value: "card", label: `Karta (${formatNumber(balances.transitCard ?? 0)})` },
+            { value: "transfer", label: `Click/Payme (${formatNumber(balances.transitTransfer ?? 0)})` },
+          ]}
+        />
+        <Field label="Bank koʻchirmasi boʻyicha tushgan summa" hint={`Yoʻlda: ${formatNumber(have)} soʻm. Sozlamadagi komissiya ${rate}% boʻyicha taklif: ${formatNumber(suggested)}`}>
+          <MoneyInput autoFocus value={value} onValue={setReceived} />
+        </Field>
+        <p className="rounded-2xl bg-raised px-4 py-3 text-[13px] shadow-soft-sm">
+          Komissiya (9410): <b>{formatNumber(Math.max(0, have - value))} soʻm</b>. Provodka: Dt 5110 + Dt 9410 — Kt 5710.
+        </p>
+      </div>
     </Modal>
   );
 }
@@ -511,7 +613,7 @@ function CategoriesModal({ onClose }: { onClose: () => void }) {
           setName("");
         }}
       >
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Masalan: Ijara" className="min-w-48 flex-1" />
+        <Input aria-label="Xarajat turi nomi" value={name} onChange={(e) => setName(e.target.value)} placeholder="Masalan: Ijara" className="min-w-48 flex-1" />
         <select value={account} onChange={(e) => setAccount(e.target.value)} className="neu-inset h-12 rounded-2xl px-4 text-[14px]">
           {Object.entries(ACCOUNTS).map(([k, v]) => (
             <option key={k} value={k}>

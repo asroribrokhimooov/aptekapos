@@ -127,7 +127,9 @@ async def test_ledger_always_matches(client, owner):
     await integrity_ok(client, owner)
 
     # Smena yopish
-    r = await client.post("/api/shifts/close", json={"countedCash": 50_000 + 5 * 4500}, headers=cashier)
+    r = await client.post(
+        "/api/shifts/close", json={"countedCash": 50_000 + 5 * 4500, "fiscalAck": True}, headers=cashier
+    )
     assert r.status_code in (200, 201), r.text
     await integrity_ok(client, owner)
 

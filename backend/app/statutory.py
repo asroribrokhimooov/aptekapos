@@ -24,17 +24,33 @@ from sqlalchemy import func, select
 
 from app import store
 from app.db import now, today
-from app.models import Employee, JournalEntry, PayrollRun, Setting, TaxAccrual
+from app.models import Employee, JournalEntry, JournalLine, PayrollRun, Setting, TaxAccrual
 from app.reportdoc import MONTHS, Report, Stat, Stats, Table
 
 DONE_KEY = "statutory_done"  # topshirildi deb belgilanganlar (sozlamalar jadvalida, panelga alohida)
 QUARTERS = {1: "I", 2: "II", 3: "III", 4: "IV"}
 
 
-def work_day(d: date) -> date:
-    while d.weekday() >= 5:
+# Sanasi o'zgarmaydigan bayramlar (oy, kun). Ramazon va Qurbon hayiti har yili boshqa kunga tushadi —
+# ular avtomatik hisoblanmaydi (kerak bo'lsa `extra` orqali beriladi).
+FIXED_HOLIDAYS = {(1, 1), (3, 8), (3, 21), (5, 9), (9, 1), (10, 1), (12, 8)}
+
+
+def work_day(d: date, extra: frozenset[date] = frozenset()) -> date:
+    """Muddat dam olish yoki bayram kuniga tushsa — keyingi ish kuniga ko'chadi."""
+    while d.weekday() >= 5 or (d.month, d.day) in FIXED_HOLIDAYS or d in extra:
         d += timedelta(days=1)
     return d
+
+
+def work_days(start: date, end: date) -> int:
+    """[start, end] oralig'idagi ish kunlari (dushanba–juma, sanasi o'zgarmaydigan bayramlarsiz): tabel normasi."""
+    n, d = 0, start
+    while d <= end:
+        if d.weekday() < 5 and (d.month, d.day) not in FIXED_HOLIDAYS:
+            n += 1
+        d += timedelta(days=1)
+    return n
 
 
 def next_month(y: int, m: int, day: int) -> date:
@@ -221,7 +237,7 @@ async def set_done(session, key: str, period: str, done: bool) -> None:
 async def calendar(session, year: int) -> dict:
     """Shu yilda topshiriladigan yoki shu yil davriga tegishli barcha hisobotlar, muddati bo'yicha tartibda."""
     tax = await store.get(session, "tax")
-    regime = tax["regime"]
+    regime = "vat" if tax["regime"] == "vat_simple" else tax["regime"]
     marks = await done_marks(session)
     d0 = today()
     # Tizim ishlatila boshlangan kundan oldingi davrlar ko'rsatilmaydi (ular uchun ma'lumot yo'q — eski dasturda topshirilgan)
@@ -408,6 +424,103 @@ async def build_qqs(session, r: Report, p: Period) -> None:
             ],
         )
     )
+    from app.models import Purchase, Sale, SaleLine, SaleReturn, SaleReturnLine, Supplier
+
+    d1, d2 = _dt(p.start), _dt(p.end + timedelta(days=1))
+    # 1-ilova: realizatsiya QQS stavkalari bo'yicha (qaytarishlar ayirilgan)
+    by_rate: dict[int, list[int]] = {}
+    sold = await session.execute(
+        select(SaleLine.vat_rate, func.sum(SaleLine.total), func.sum(SaleLine.vat))
+        .join(Sale, Sale.id == SaleLine.sale_id)
+        .where(Sale.created_at >= d1, Sale.created_at < d2)
+        .group_by(SaleLine.vat_rate)
+    )
+    for rate, total, vat in sold.all():
+        row = by_rate.setdefault(int(rate or 0), [0, 0])
+        row[0] += int(total or 0) - int(vat or 0)
+        row[1] += int(vat or 0)
+    back = await session.execute(
+        select(SaleLine.vat_rate, func.sum(SaleReturnLine.total), func.sum(SaleReturnLine.vat))
+        .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
+        .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
+        .where(SaleReturn.created_at >= d1, SaleReturn.created_at < d2)
+        .group_by(SaleLine.vat_rate)
+    )
+    for rate, total, vat in back.all():
+        row = by_rate.setdefault(int(rate or 0), [0, 0])
+        row[0] -= int(total or 0) - int(vat or 0)
+        row[1] -= int(vat or 0)
+    rows = [
+        [f"{rate}%" if rate else "QQSsiz (0% / ozod)", base, vat, base + vat]
+        for rate, (base, vat) in sorted(by_rate.items(), reverse=True)
+    ]
+    r.blocks.append(
+        Table(
+            "1-ilova. Realizatsiya QQS stavkalari bo'yicha",
+            [("Stavka", "text"), ("Soliq bazasi (QQSsiz)", "money"), ("QQS", "money"), ("QQS bilan", "money")],
+            rows,
+            totals=["Jami", sum(x[1] for x in rows), sum(x[2] for x in rows), sum(x[3] for x in rows)],
+            text=[0, 2],
+        )
+    )
+    # 2-ilova: hisobga olinadigan QQS — xaridlar bo'yicha hisob-fakturalar (ESF) reestri
+    purchases = (
+        await session.execute(
+            select(Purchase, Supplier.name, Supplier.inn)
+            .outerjoin(Supplier, Supplier.id == Purchase.supplier_id)
+            .where(Purchase.status == "posted", Purchase.kind == "purchase", Purchase.vat_total > 0)
+            .where(Purchase.posted_at >= d1, Purchase.posted_at < d2)
+            .order_by(Purchase.posted_at)
+        )
+    ).all()
+    esf_label = {"none": "yo'q", "pending": "kutilmoqda", "confirmed": "tasdiqlangan", "rejected": "rad etilgan"}
+    prow = [
+        [
+            name or "—",
+            inn or "—",
+            pu.esf_number or pu.doc_number or "—",
+            pu.esf_date or pu.doc_date,
+            esf_label.get(pu.esf_status or "none", pu.esf_status),
+            pu.total - pu.vat_total,
+            pu.vat_total,
+        ]
+        for pu, name, inn in purchases
+    ]
+    r.blocks.append(
+        Table(
+            "2-ilova. Xaridlar bo'yicha hisob-fakturalar reestri (kirim QQS)",
+            [
+                ("Yetkazib beruvchi", "text"),
+                ("STIR", "text"),
+                ("ESF raqami", "text"),
+                ("Sana", "date"),
+                ("ESF holati", "text"),
+                ("Qiymati (QQSsiz)", "money"),
+                ("QQS", "money"),
+            ],
+            prow,
+            totals=["Jami", None, None, None, None, sum(x[5] for x in prow), sum(x[6] for x in prow)],
+        )
+    )
+    unconfirmed = [x for x in prow if x[4] != "tasdiqlangan"]
+    if unconfirmed:
+        r.notes.append(
+            f"{len(unconfirmed)} ta kirimda ESF tasdiqlanmagan (QQS {sum(x[6] for x in unconfirmed):,} so'm): "
+            "kirim QQSni hisobga olish uchun ESF Didox/Faktura.uz da tasdiqlangan bo'lishi shart."
+        )
+    expense_vat = int(
+        await session.scalar(
+            select(func.coalesce(func.sum(JournalLine.debit), 0))
+            .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+            .where(JournalLine.account == "4410", JournalEntry.ref_type == "cash")
+            .where(JournalEntry.date >= d1, JournalEntry.date < d2)
+        )
+        or 0
+    )
+    if expense_vat:
+        r.notes.append(
+            f"Xarajatlar (ijara, kommunal va h.k.) bo'yicha kirim QQS: {expense_vat:,} so'm (2-ilovaga qo'shiladi)."
+        )
 
 
 async def _pnl_block(session, title: str, d1: date, d2: date) -> tuple[dict, Stats]:
@@ -458,11 +571,12 @@ async def build_jshds(session, r: Report, p: Period) -> None:
     for run in runs:
         for line in run.lines:
             e = line.employee
-            row = per.setdefault(e.id, [e.full_name, e.pinfl, e.position, 0, 0, 0, 0])
+            row = per.setdefault(e.id, [e.full_name, e.pinfl, e.position, 0, 0, 0, 0, 0])
             row[3] += line.gross
             row[4] += line.pit
-            row[5] += line.social
-            row[6] += line.net
+            row[5] += line.inps or 0
+            row[6] += line.social
+            row[7] += line.net
     rows = sorted(per.values(), key=lambda x: x[0])
     headcount = len(rows) or int(
         await session.scalar(select(func.count()).select_from(Employee).where(Employee.is_active.is_(True))) or 0
@@ -474,8 +588,9 @@ async def build_jshds(session, r: Report, p: Period) -> None:
                 Stat("Xodimlar soni", headcount, "int"),
                 Stat("Hisoblangan ish haqi", sum(x[3] for x in rows)),
                 Stat(f"JShDS ({tax['pitRate']}%)", sum(x[4] for x in rows)),
-                Stat(f"Ijtimoiy soliq ({tax['socialRate']}%)", sum(x[5] for x in rows)),
-                Stat("Qo'lga to'lanadigan", sum(x[6] for x in rows)),
+                Stat("shu jumladan INPS (shaxsiy jamg'arib boriladigan pensiya)", sum(x[5] for x in rows)),
+                Stat(f"Ijtimoiy soliq ({tax['socialRate']}%)", sum(x[6] for x in rows)),
+                Stat("Qo'lga to'lanadigan", sum(x[7] for x in rows)),
             ],
         )
     )
@@ -488,11 +603,12 @@ async def build_jshds(session, r: Report, p: Period) -> None:
                 ("Lavozimi", "text"),
                 ("Hisoblangan", "money"),
                 ("JShDS", "money"),
+                ("sh.j. INPS", "money"),
                 ("Ijtimoiy soliq", "money"),
                 ("Qo'lga", "money"),
             ],
             rows,
-            totals=["Jami", None, None, *[sum(x[i] for x in rows) for i in range(3, 7)]],
+            totals=["Jami", None, None, *[sum(x[i] for x in rows) for i in range(3, 8)]],
         )
     )
     if not runs:
@@ -502,52 +618,26 @@ async def build_jshds(session, r: Report, p: Period) -> None:
         r.notes.append("JShShIR (PINFL) kiritilmagan: " + ", ".join(missing) + " — Ish haqi → Xodimlar da to'ldiring.")
 
 
-BALANCE_TITLES = {"assets": "AKTIVLAR", "liabilities": "MAJBURIYATLAR", "equity": "XUSUSIY KAPITAL"}
-
-
 async def build_moliyaviy(session, r: Report, p: Period) -> None:
-    from app.routers.accounting import PNL_ROWS, balance_sheet, pnl
+    """Yillik moliyaviy hisobot: 1- va 2-shakl (majburiy), 4- va 5-shakl (kichik korxona uchun ixtiyoriy)."""
+    from app import forms
 
     y = p.start.year
-    start = await balance_sheet(session, date(y - 1, 12, 31))
-    end = await balance_sheet(session, date(y, 12, 31))
-    rows = []
-    for part in ("assets", "liabilities", "equity"):
-        rows.append([BALANCE_TITLES[part], "", None, None])
-        before = {(a["code"], a["name"]): a["amount"] for a in start[part]}
-        for a in end[part]:
-            rows.append([a["code"] or "—", a["name"], before.get((a["code"], a["name"]), 0), a["amount"]])
-        key = {"assets": "totalAssets", "liabilities": "totalLiabilities", "equity": "totalEquity"}[part]
-        rows.append(["", f"{BALANCE_TITLES[part].capitalize()} jami", start[key], end[key]])
-    rows.append(
-        [
-            "",
-            "PASSIVLAR JAMI",
-            start["totalLiabilities"] + start["totalEquity"],
-            end["totalLiabilities"] + end["totalEquity"],
+    for n in (1, 2, 4, 5):
+        f = await forms.build(session, n, y, on=p.end)
+        cols = [(c, "money") for c in f["columns"]]
+        rows = [
+            [x["code"], ("    " if x["kind"] == "sub" else "") + x["name"], *(x["values"] or [None] * len(cols))]
+            for x in f["rows"]
         ]
-    )
-    r.blocks.append(
-        Table(
-            "1-shakl. Buxgalteriya balansi",
-            [("Hisob", "text"), ("Moddalar", "text"), ("Yil boshiga", "money"), ("Yil oxiriga", "money")],
-            rows,
-        )
-    )
-    prev = await pnl(session, _dt(date(y - 1, 1, 1)), _dt(date(y, 1, 1)))
-    cur = await pnl(session, _dt(date(y, 1, 1)), _dt(date(y + 1, 1, 1)))
-    r.blocks.append(
-        Table(
-            "2-shakl. Moliyaviy natijalar to'g'risidagi hisobot",
-            [("Satr kodi", "text"), ("Ko'rsatkich", "text"), (f"{y - 1}-yil", "money"), (f"{y}-yil", "money")],
-            [[c, n, prev[k], cur[k]] for c, n, k in PNL_ROWS],
-        )
-    )
-    if not end["balanced"]:
-        r.notes.append("Balans tenglashmagan: Buxgalteriya → Tekshiruv bo'limini oching.")
-    r.notes.append(
-        "Satrlar tizimdagi hisoblar rejasi (BHMS 21) bo'yicha; my.soliq.uz dagi rasmiy shaklga buxgalter ko'chiradi va imzolaydi."
-    )
+        r.blocks.append(Table(f["title"], [("Satr kodi", "text"), ("Ko'rsatkich", "text"), *cols], rows))
+        if not f["ok"]:
+            r.notes.append(f"{f['title']}: nazorat tenglamasi bajarilmadi — Buxgalteriya → Tekshiruv bo'limini oching.")
+    r.notes += [
+        "Mikrofirma va kichik korxonalar faqat 1- va 2-shaklni topshiradi; 4- va 5-shakl ichki tahlil uchun.",
+        "Shakllar Moliya vazirligining 140-son buyrug'i tuzilmasida (satr kodlari bilan); my.soliq.uz dagi rasmiy "
+        "elektron shaklga buxgalter ko'chiradi va rahbar bilan imzolaydi.",
+    ]
 
 
 async def build_manual_tax(session, r: Report, p: Period, tax_type: str) -> None:

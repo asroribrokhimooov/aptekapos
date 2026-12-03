@@ -63,7 +63,7 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
   return (
     <div role="img" aria-label={label}>
       <div className="grid grid-cols-[48px_1fr] gap-2">
-        <div className="text-price relative text-right text-[11px] text-muted" style={{ height }} aria-hidden>
+        <div className="text-price relative text-right text-[11.5px] text-muted" style={{ height }} aria-hidden>
           {ticks.map((t, i) => (
             <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }}>
               {formatShort(Math.round(t))}
@@ -101,7 +101,7 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
         <div className="relative h-4">
           {points.map((p, i) =>
             i % labelEvery === 0 || i === points.length - 1 ? (
-              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11px] text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
+              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
                 {dayMonth.format(p.date)}
               </span>
             ) : null,
@@ -186,13 +186,13 @@ export function Heatmap({ data, unit = "ta chek" }: { data: number[][]; unit?: s
         <div className="grid min-w-[560px] grid-cols-[28px_repeat(24,1fr)] gap-[3px]" onMouseLeave={() => setHover(null)}>
           <span />
           {Array.from({ length: 24 }, (_, h) => (
-            <span key={h} className="text-price text-center text-[10px] text-muted">
+            <span key={h} className="text-price text-center text-[11.5px] text-muted">
               {h % 3 === 0 ? h : ""}
             </span>
           ))}
           {data.map((row, d) => (
             <div key={d} className="contents">
-              <span className="text-[11px] leading-5 text-muted">{weekdays[d]}</span>
+              <span className="text-[11.5px] leading-5 text-muted">{weekdays[d]}</span>
               {row.map((v, h) => (
                 <span
                   key={h}
@@ -206,7 +206,7 @@ export function Heatmap({ data, unit = "ta chek" }: { data: number[][]; unit?: s
           ))}
         </div>
       </div>
-      <div className="mt-3 flex items-center justify-end gap-1.5 text-[11px] text-muted">
+      <div className="mt-3 flex items-center justify-end gap-1.5 text-[11.5px] text-muted">
         Kam
         {HEAT.map((c) => (
           <span key={c} className="size-3 rounded-[3px] outline-1 -outline-offset-1 outline-black/5 dark:outline-white/5" style={{ backgroundColor: c }} />
@@ -225,9 +225,9 @@ export function SizeBars({ sizes }: { sizes: { size: string; qty: number }[] }) 
     <div className="flex h-28 items-end gap-[2px]">
       {sizes.map((s) => (
         <div key={s.size} className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${s.size}: ${s.qty} dona`}>
-          <span className="text-price text-[10px] text-muted opacity-0 group-hover:opacity-100">{Math.round((s.qty / total) * 100)}%</span>
+          <span className="text-price text-[11.5px] text-muted opacity-0 group-hover:opacity-100">{Math.round((s.qty / total) * 100)}%</span>
           <span className="w-full max-w-8 rounded-t-[4px] bg-ink" style={{ height: `${Math.max(3, (s.qty / max) * 72)}%` }} />
-          <span className="max-w-full truncate text-[10px] text-muted">{s.size}</span>
+          <span className="max-w-full truncate text-[11.5px] text-muted">{s.size}</span>
         </div>
       ))}
     </div>

@@ -17,6 +17,7 @@
   --brass: #2c6a66;
   --sale: #9b2c2c;
   --ok: #2e6b4f;
+  --warn: #8a5009;
   /* Faollik xaritasi (GitHub uslubi): bo'sh + 4 daraja yashil */
   --heat-0: #e2e0dc;
   --heat-1: #9be9a8;
@@ -52,6 +53,7 @@
   --brass: #7cc3bb;
   --sale: #e07a7a;
   --ok: #6bb592;
+  --warn: #e0a458;
   --heat-0: #2a2a29;
   --heat-1: #0e4429;
   --heat-2: #006d32;
@@ -81,6 +83,7 @@
   --color-brass: var(--brass);
   --color-sale: var(--sale);
   --color-ok: var(--ok);
+  --color-warn: var(--warn);
   --color-scrim: var(--scrim);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
@@ -273,6 +276,35 @@
     background-size: 220% 100%;
     animation: ui-shimmer 1.3s linear infinite;
   }
+  /* Sidebar menyusi: aylantirish paneli yashirin, lekin tepa/pastida «davomi bor» soyasi chiqadi */
+  .nav-scroll {
+    scrollbar-width: none;
+    --fade: 28px;
+  }
+  .nav-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-scroll.fade-bottom {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+  }
+  .nav-scroll.fade-top {
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade));
+  }
+  .nav-scroll.fade-top.fade-bottom {
+    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+  }
+
+  /* Gorizontal yorliqlar qatori: sig'masa o'ng/chap chetida soya — «davomi bor» */
+  .x-fade-right {
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  }
+  .x-fade-left {
+    mask-image: linear-gradient(to right, transparent, #000 36px);
+  }
+  .x-fade-left.x-fade-right {
+    mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
+  }
+
   .scrollbar-none {
     scrollbar-width: none;
   }

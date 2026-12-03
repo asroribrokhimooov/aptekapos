@@ -155,7 +155,7 @@ export function ProductAnalytics({ range }: { range: Range }) {
                   <Td right>
                     {formatDecimal(i.stockUnit)} {i.unit}
                   </Td>
-                  <Td right className={cn((i.daysLeft ?? 0) <= 3 ? "text-sale font-medium" : "text-brass")}>{i.daysLeft === 0 ? "tugagan" : `${i.daysLeft} kun`}</Td>
+                  <Td right className={cn((i.daysLeft ?? 0) <= 3 ? "text-sale font-medium" : "text-warn")}>{i.daysLeft === 0 ? "tugagan" : `${i.daysLeft} kun`}</Td>
                   <Td right className="font-semibold">
                     {formatNumber(i.reorder)} {i.unit}
                   </Td>
@@ -174,7 +174,7 @@ export function ProductAnalytics({ range }: { range: Range }) {
         <div className="mb-4 flex flex-wrap gap-3">
           <div className="relative min-w-56 flex-1">
             <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tovar nomi" className="pl-11" />
+            <Input aria-label="Tovar nomi" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tovar nomi" className="pl-11" />
           </div>
           <Select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="w-56" aria-label="Saralash">
             <option value="revenue">Tushum boʻyicha</option>

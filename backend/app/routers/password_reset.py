@@ -22,7 +22,7 @@ from html import escape
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app import throttle
 from app.audit import client_ip, record
@@ -30,7 +30,7 @@ from app.config import WEAK_PASSWORDS, get_settings
 from app.db import now
 from app.deps import Session
 from app.models import PasswordReset, User
-from app.routers.auth import MIN_PASSWORD, _release, token_out
+from app.routers.auth import MIN_PASSWORD, _close_other_sessions, _release, open_session, token_out
 from app.schemas import In
 from app.security import hash_async
 
@@ -38,6 +38,7 @@ log = logging.getLogger("aptekapos.reset")
 router = APIRouter(prefix="/api/auth/reset", tags=["auth"])
 
 TTL = timedelta(minutes=10)
+MAX_PENDING = 300  # bir vaqtda ochiq tiklash havolalari (spamga qarshi)
 MAX_ATTEMPTS = 5
 STALE = 15 * 60  # bundan eski Telegram xabarlari e'tiborsiz qoldiriladi (server o'chiq paytda kelganlari)
 POLL_EVERY = 1.5  # Telegram'ga eng ko'pi bilan shuncha soniyada bir marta murojaat
@@ -179,9 +180,15 @@ async def config():
 async def start(session: Session, request: Request):
     if not _enabled():
         raise HTTPException(503, "Parolni tiklash boti sozlanmagan (RESET_BOT_TOKEN, RESET_BOT_USERNAME)")
-    key = f"reset-ip:{client_ip(request)}"
-    throttle.check(key)  # noto'g'ri kod ko'p kiritilgan kompyuter yangi havola ham ololmaydi
+    ip = client_ip(request)
+    throttle.check(f"reset-ip:{ip}")  # noto'g'ri kod ko'p kiritilgan kompyuter yangi havola ham ololmaydi
+    throttle.hit(f"reset-start:{ip}")  # har bir yangi havola sanaladi: bazani yozuv bilan to'ldirib bo'lmaydi
     await session.execute(delete(PasswordReset).where(PasswordReset.expires_at < now() - timedelta(days=1)))
+    pending = await session.scalar(
+        select(func.count()).select_from(PasswordReset).where(PasswordReset.expires_at > now())
+    )
+    if (pending or 0) >= MAX_PENDING:
+        raise HTTPException(429, "Hozir juda ko'p tiklash so'rovi bor — bir necha daqiqadan keyin urinib ko'ring")
     token = secrets.token_urlsafe(24)  # 32 belgi: Telegram start parametri (≤64, A-Z a-z 0-9 _ -)
     session.add(PasswordReset(token=token, expires_at=now() + TTL))
     await session.commit()
@@ -241,6 +248,8 @@ async def finish(data: FinishIn, session: Session, request: Request):
     user.token_version += 1  # boshqa qurilmalardagi eski sessiyalar yopiladi
     user.last_login_at = now()
     record(session, request, "auth.reset", user.username, {"telegramId": row.telegram_id}, user=user)
+    await _close_other_sessions(session, user, None)
+    sid = open_session(session, request, user, remember=True, kind="reset")
     await session.commit()
     throttle.success(ip)
-    return {**token_out(user, remember=True), "weakPassword": False}
+    return {**token_out(user, remember=True, sid=sid), "weakPassword": False}

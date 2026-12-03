@@ -16,7 +16,7 @@ from app.db import search
 from app.deps import ROLE_LABELS, ROLES, Me, Session, UserDep
 from app.ledger import ACCOUNTS
 from app.models import AuditLog, User
-from app.routers.auth import MIN_PASSWORD, check_pin, ensure_pin_unique, user_out
+from app.routers.auth import MIN_PASSWORD, check_pin, user_out
 from app.schemas import In, iso, period
 from app.security import hash_async
 
@@ -92,7 +92,6 @@ async def staff_create(data: StaffIn, session: Session, request: Request):
     _check_password(data.password)
     if data.pin:
         check_pin(data.pin, data.role)
-        await ensure_pin_unique(session, data.pin, None)
     await session.commit()  # xeshlash paytida baza qulfi bo'sh
     password_hash = await hash_async(data.password)
     pin_hash = await hash_async(data.pin) if data.pin else None
@@ -123,7 +122,6 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
     _check_password(data.password)
     if data.pin:
         check_pin(data.pin, data.role or user.role)
-        await ensure_pin_unique(session, data.pin, user.id)
     await session.commit()  # xeshlash paytida baza qulfi bo'sh
     password_hash = await hash_async(data.password) if data.password else None
     pin_hash = await hash_async(data.pin) if data.pin else None

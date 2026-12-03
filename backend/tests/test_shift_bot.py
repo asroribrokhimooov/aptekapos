@@ -30,7 +30,9 @@ async def test_shift_products_and_bot_service(client, owner):
         headers=owner,
     )
     assert r.status_code in (200, 201), r.text
-    closed = (await client.post("/api/shifts/close", json={"countedCash": 46500}, headers=cashier)).json()
+    closed = (
+        await client.post("/api/shifts/close", json={"countedCash": 46500, "fiscalAck": True}, headers=cashier)
+    ).json()
     first_id = closed["id"]
 
     # 2-smena: boshqa sotuv — 1-smena ma'lumoti o'zgarmasligi kerak

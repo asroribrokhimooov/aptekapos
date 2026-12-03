@@ -5,7 +5,7 @@ Oqim (Authorization Code + PKCE):
   2. Foydalanuvchi Telegram sahifasiga o'tadi; Telegram ilovasida «Kirishga ruxsat berasizmi?» so'rovi chiqadi.
   3. Telegram qaytish manziliga `code` va `state` bilan yo'naltiradi → panel /finish ga yuboradi.
   4. Server kodni Client Secret bilan almashtiradi (to'g'ridan-to'g'ri Telegram bilan, TLS orqali), `id_token` dagi
-     `iss`, `aud`, `exp` ni (cryptography o'rnatilgan bo'lsa, imzoni ham JWKS bo'yicha) tekshiradi va Telegram
+     `iss`, `aud`, `exp` va imzoni (JWKS bo'yicha) tekshiradi va Telegram
      foydalanuvchi ID si bo'yicha xodimni topadi.
 
 Windows ilovasida 3-qadamni ilova oynasining o'zi ushlaydi (desktop/main.js) — qaytish manzili ochilmaydi.
@@ -24,7 +24,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from app import store, throttle
 from app.audit import client_ip, record
@@ -32,7 +32,7 @@ from app.config import get_settings
 from app.db import now
 from app.deps import Me, Session
 from app.models import OAuthState, User
-from app.routers.auth import token_out, user_out
+from app.routers.auth import open_session, token_out, user_out
 from app.schemas import In
 
 router = APIRouter(prefix="/api/auth/telegram", tags=["auth"])
@@ -41,9 +41,11 @@ log = logging.getLogger("aptekapos")
 AUTH_URL = "https://oauth.telegram.org/auth"
 TOKEN_URL = "https://oauth.telegram.org/token"
 JWKS_URL = "https://oauth.telegram.org/.well-known/jwks.json"
+SIGNING_ALGS = {"RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "EdDSA"}
 ISSUER = "https://oauth.telegram.org"
 SCOPE = "openid profile"
 STATE_TTL = 600  # 10 daqiqa ichida kirish tugallanishi kerak
+MAX_PENDING = 500  # bir vaqtda ochiq kirish so'rovlari (spamga qarshi)
 
 
 _jwks: tuple[float, dict] | None = None
@@ -82,6 +84,9 @@ async def _begin(session, data: StartIn, mode: str, user_id: int | None) -> dict
     if redirect not in allowed_redirects():
         raise HTTPException(422, "Qaytish manzili ruxsat etilmagan (TELEGRAM_REDIRECT_URI / CORS_ORIGINS)")
     await session.execute(delete(OAuthState).where(OAuthState.expires_at < now()))
+    pending = await session.scalar(select(func.count()).select_from(OAuthState))
+    if (pending or 0) >= MAX_PENDING:
+        raise HTTPException(429, "Hozir juda ko'p kirish so'rovi bor — bir necha daqiqadan keyin urinib ko'ring")
     state = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -154,19 +159,20 @@ async def _exchange(session, p: SimpleNamespace, code: str) -> dict:
         if not token:
             raise HTTPException(502, "Telegram javobida id_token yo'q")
         try:
-            import cryptography  # noqa: F401 — imzoni tekshirish uchun (bo'lmasa TLS bilan cheklanadi, OIDC 3.1.3.7)
-
+            # Imzo har doim JWKS bo'yicha tekshiriladi (cryptography — pyjwt[crypto] bog'liqligi).
+            # Algoritm sarlavhadan emas, kalitning o'zidan olinadi: «none»/HS256 ga almashtirib bo'lmaydi.
             header = jwt.get_unverified_header(token)
             keys = await _signing_keys(client)
             key = next(k for k in keys.get("keys", []) if k.get("kid") == header.get("kid"))
+            alg = key.get("alg") or header.get("alg")
+            if alg not in SIGNING_ALGS:
+                raise jwt.InvalidAlgorithmError(f"Telegram kaliti algoritmi qo'llab-quvvatlanmaydi: {alg}")
             claims = jwt.decode(
                 token,
-                jwt.PyJWK(key).key,
-                algorithms=[header["alg"]],
+                jwt.PyJWK(key, algorithm=alg).key,
+                algorithms=[alg],
                 options={"verify_aud": False, "verify_iss": False},
             )
-        except ImportError:
-            claims = jwt.decode(token, options={"verify_signature": False})
         except (StopIteration, jwt.PyJWTError, httpx.HTTPError, KeyError) as e:
             raise HTTPException(401, "Telegram imzosi tasdiqlanmadi") from e
     _check_claims(claims, client_id)
@@ -196,7 +202,9 @@ async def config(session: Session):
 
 @router.post("/start")
 async def start(data: StartIn, session: Session, request: Request):
-    throttle.check(f"tg-ip:{client_ip(request)}")
+    ip = client_ip(request)
+    throttle.check(f"tg-ip:{ip}")
+    throttle.hit(f"tg-start:{ip}")  # har bir so'rov bazaga yozuv yaratadi — sanaladi
     return await _begin(session, data, "login", None)
 
 
@@ -261,7 +269,9 @@ async def finish(data: FinishIn, session: Session, request: Request):
     throttle.success(*keys)
     user.last_login_at = now()
     record(session, request, "auth.telegram", user.username, {"telegramId": tid}, user=user)
+    # Login va parol hali yaratilmagan bo'lsa — 30 daqiqalik «birinchi kirish» tokeni (sessiya /setup'da ochiladi)
+    sid = None if not user.credentials_set else open_session(session, request, user, remember=True, kind="telegram")
     await session.commit()
     # Telegram orqali kirgan qurilma eslab qolinadi (30 kun, faol foydalanishda o'zi uzayadi).
     # Login va parolini hali o'zi yaratmagan bo'lsa — avval shuni yaratadi (keyin ikkala usulda kira oladi).
-    return {**token_out(user, remember=True, setup=not user.credentials_set), "weakPassword": False}
+    return {**token_out(user, remember=True, setup=not user.credentials_set, sid=sid), "weakPassword": False}

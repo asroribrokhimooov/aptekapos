@@ -95,7 +95,9 @@ async def test_shift_difference_posting(client, owner):
         json={"lines": [{"productId": p["id"], "unitId": flakon["id"], "qty": 1}], "payments": {"cash": 42000}},
         headers=cashier,
     )
-    closed = (await client.post("/api/shifts/close", json={"countedCash": 40000}, headers=cashier)).json()
+    closed = (
+        await client.post("/api/shifts/close", json={"countedCash": 40000, "fiscalAck": True}, headers=cashier)
+    ).json()
     assert closed["difference"] == -2000 and not closed["differencePosted"]
     # Kassir o'zi farqni hisobdan chiqara olmaydi
     res = await client.post(f"/api/shifts/{closed['id']}/post-difference", headers=cashier)

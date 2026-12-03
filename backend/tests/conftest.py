@@ -103,11 +103,13 @@ async def receive(
     expiry="2030-01-01",
     paid_now=0,
     vat_rate=0,
+    kind="purchase",
 ) -> dict:
     unit_obj = next(u for u in product["units"] if u["name"] == (unit or product["units"][-1]["name"]))
     res = await client.post(
         "/api/purchases",
         json={
+            "kind": kind,
             "supplierId": supplier_id,
             "lines": [
                 {

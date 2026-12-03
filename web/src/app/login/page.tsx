@@ -21,7 +21,7 @@ export default function LoginPage() {
   );
   const last = useMemo(() => lastLogin.parse(lastRaw), [lastRaw]);
   const [typed, setUsername] = useState<string | null>(null);
-  const username = typed ?? (last?.method === "password" ? last.username : "");
+  const username = typed ?? (last && last.method !== "telegram" ? last.username : "");
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +52,7 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      if (mode === "pin") done(await api.post<TokenOut>("/api/auth/pin", { pin }), "pin");
+      if (mode === "pin") done(await api.post<TokenOut>("/api/auth/pin", { username: username.trim(), pin }), "pin");
       else done(await api.post<TokenOut>("/api/auth/login", { username: username.trim(), password, remember }), "password");
     } catch (err) {
       setError((err as Error).message);
@@ -147,8 +147,8 @@ export default function LoginPage() {
                   <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!username} required />
                 </Field>
                 <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
-                    <input type="checkbox" className="size-4 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
+                    <input type="checkbox" className="size-5 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
                     Shu qurilmada eslab qolish (30 kun)
                   </label>
                   {resetOn && (
@@ -160,10 +160,13 @@ export default function LoginPage() {
               </>
             ) : (
               <>
+                <Field label="Login">
+                  <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
+                </Field>
                 <Input
                   type="password"
                   inputMode="numeric"
-                  autoFocus
+                  autoFocus={!!username}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
                   className="text-price h-14 text-center text-[24px] tracking-[0.4em]"
@@ -184,7 +187,7 @@ export default function LoginPage() {
               </>
             )}
             <ErrorNote message={error} />
-            <Button type="submit" busy={busy} disabled={mode === "pin" && pin.length < 4} className="mt-1 h-12 w-full">
+            <Button type="submit" busy={busy} disabled={mode === "pin" && (pin.length < 4 || !username.trim())} className="mt-1 h-12 w-full">
               {!busy && <KeyRound />}
               {busy ? "Tekshirilmoqda…" : "Kirish"}
             </Button>

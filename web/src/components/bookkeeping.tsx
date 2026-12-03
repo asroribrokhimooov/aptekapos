@@ -6,7 +6,7 @@ import { api, download } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { useSession } from "@/lib/session";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
-import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, Segmented, Select, Stat, Table, Td, Th, useToast, type Range } from "@/components/ui";
+import { Badge, Button, Card, Confirm, DateInput, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, MonthInput, type Range, Segmented, Select, Stat, Table, Td, Th, useToast } from "@/components/ui";
 
 // ---------------------------------------------------------------- turlar
 
@@ -119,7 +119,7 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
       ) : (
         <Loading rows={2} />
       )}
-      <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
         <div className="flex flex-col gap-6">
           {groups.loading && !groups.data ? (
             <Loading />
@@ -184,7 +184,7 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
 function TaskTile({ icon: Icon, label, value, hint, tone, onClick }: { icon: LucideIcon; label: string; value: string; hint?: string; tone?: "ok" | "bad" | "warn"; onClick?: () => void }) {
   const body = (
     <>
-      <span className={cn("neu-inset grid size-9 place-items-center rounded-full", tone === "bad" ? "text-sale" : tone === "ok" ? "text-ok" : "text-brass")}>
+      <span className={cn("neu-inset grid size-9 place-items-center rounded-full", tone === "bad" ? "text-sale" : tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-brass")}>
         <Icon className="size-4" />
       </span>
       <p className="mt-3 text-[12.5px] text-muted">{label}</p>
@@ -629,7 +629,7 @@ function AssetForm({ accounts, canPay, onClose, onDone }: { accounts: { code: st
           <Input type="number" min={1} max={600} value={f.lifeMonths} onChange={(e) => set("lifeMonths", Math.max(1, Number(e.target.value) || 1))} />
         </Field>
         <Field label="Qabul qilingan sana" hint="Eskirish keyingi oydan boshlanadi">
-          <Input type="date" value={f.acquiredAt} onChange={(e) => e.target.value && set("acquiredAt", e.target.value)} />
+          <DateInput required value={f.acquiredAt} onChange={(v) => v && set("acquiredAt", v)} />
         </Field>
         <Field label="Eskirish xarajati">
           <Select value={f.expenseAccount} onChange={(e) => set("expenseAccount", e.target.value)}>
@@ -705,17 +705,75 @@ function DisposeModal({ a, onClose, onDone }: { a: Asset; onClose: () => void; o
 
 // ---------------------------------------------------------------- qarzdorlik va materiallar
 
+type AgingData = { buckets: string[]; totals: number[]; total: number; items: { id: number; name: string; phone: string; debt: number; buckets: number[]; oldest: number }[] };
+
+/** Debitorlik qarzining yoshi (har nasiya cheki bo'yicha, FIFO): rezerv faqat eskirgan qismga hosil qilinadi. */
+function Aging() {
+  const data = useData(() => api.get<AgingData>("/api/accounting/aging"), []);
+  const a = data.data;
+  const tones = ["", "", "text-warn", "text-sale"];
+  return (
+    <Card title="Debitorlar yoshi (aging)" className="xl:col-span-2" actions={<ExportButton path="/api/accounting/aging" />}>
+      <ErrorNote message={data.error} />
+      {a && (
+        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+          {a.buckets.map((b, i) => (
+            <Stat key={b} label={`${b} kun`} value={formatPrice(a.totals[i])} tone={i >= 2 && a.totals[i] ? (i === 3 ? "bad" : "warn") : undefined} />
+          ))}
+        </div>
+      )}
+      {data.loading && !a ? (
+        <Loading />
+      ) : !a?.items.length ? (
+        <Empty>Mijozlarda qarz yoʻq</Empty>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>Mijoz</Th>
+              <Th right>Qarz</Th>
+              {a.buckets.map((b) => (
+                <Th key={b} right>
+                  {b}
+                </Th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {a.items.map((c) => (
+              <tr key={c.id}>
+                <Td>
+                  <span className="block font-medium">{c.name}</span>
+                  <span className="block text-[12px] text-muted">eng eskisi {c.oldest} kun</span>
+                </Td>
+                <Td right className="font-medium">
+                  {formatNumber(c.debt)}
+                </Td>
+                {c.buckets.map((v, i) => (
+                  <Td key={i} right className={cn(v ? tones[i] : "text-muted")}>
+                    {v ? formatNumber(v) : "—"}
+                  </Td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </Card>
+  );
+}
+
 export function Debts() {
   const { me } = useSession();
   const toast = useToast();
-  const doubtful = useData(() => api.get<{ days: number; total: number; reserve: number; items: { id: number; name: string; phone: string; debt: number; debtSince: string | null; days: number | null }[] }>("/api/accounting/doubtful"), []);
+  const doubtful = useData(() => api.get<{ days: number; total: number; reserve: number; items: { id: number; name: string; phone: string; debt: number; overdue: number; debtSince: string | null; days: number | null }[] }>("/api/accounting/doubtful"), []);
   const mats = useData(() => api.get<{ items: { code: string; name: string; balance: number }[] }>("/api/accounting/materials"), []);
   const [writeOff, setWriteOff] = useState<{ id: number; name: string; debt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [use, setUse] = useState<{ code: string; name: string; balance: number } | null>(null);
   const d = doubtful.data;
   return (
-    <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
       <Card title="Shubhali qarzlar (4910 rezerv)">
         <ErrorNote message={doubtful.error} />
         {d && (
@@ -748,7 +806,8 @@ export function Debts() {
                     </span>
                   </Td>
                   <Td right className="font-medium">
-                    {formatNumber(c.debt)}
+                    {formatNumber(c.overdue)}
+                    {c.overdue !== c.debt && <span className="block text-[12px] font-normal text-muted">jami {formatNumber(c.debt)}</span>}
                   </Td>
                   <Td right className="text-sale">
                     {c.days}
@@ -785,6 +844,7 @@ export function Debts() {
           ))}
         </div>
       </Card>
+      <Aging />
       <Confirm
         open={!!writeOff}
         title="Umidsiz qarzni hisobdan chiqarish"
@@ -869,7 +929,20 @@ export function MonthClose() {
   const [period, setPeriod] = useState(() => prevMonthRange().from.slice(0, 7));
   const [busy, setBusy] = useState(false);
   const [cfgBusy, setCfgBusy] = useState(false);
+  const [reopening, setReopening] = useState<string | null>(null);
   const o = ov.data;
+  const reopen = async (p: string) => {
+    try {
+      await api.post("/api/accounting/reopen", { period: p });
+      toast(`${periodLabel(p)} qayta ochildi — tuzatishdan keyin yana yoping`);
+      list.reload();
+      ov.reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setReopening(null);
+    }
+  };
   const close = async () => {
     setBusy(true);
     try {
@@ -896,12 +969,12 @@ export function MonthClose() {
     }
   };
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <Card title="Oyni yopish">
-        <p className="-mt-2 mb-4 text-[13px] text-muted">Oy oxiri provodkalari: asosiy vositalar eskirishi (Dt 94xx — Kt 0200), shubhali qarzlar rezervi (4910), muddati oʻtgan kamomadlar. {o?.settings.autoClose ? "Har oy 1-kuni oʻtgan oy avtomatik yopiladi — qoʻlda yopish shart emas." : "Avtomatik yopish oʻchiq."}</p>
+        <p className="-mt-2 mb-4 text-[13px] text-muted">Oy oxiri provodkalari: asosiy vositalar eskirishi (Dt 94xx — Kt 0200), shubhali qarzlar rezervi (4910), muddati oʻtgan kamomadlar. {o?.settings.autoClose ? "Har oy 1-kuni oʻtgan oy avtomatik yopiladi — qoʻlda yopish shart emas." : "Avtomatik yopish oʻchiq."} Yopilgan oyga yozuv kiritib boʻlmaydi (avtomatik yopilganiga — keyingi oyning 25-sanasigacha ish haqi va soliq yozish mumkin).</p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Davr">
-            <Input type="month" value={period} max={prevMonthRange().from.slice(0, 7)} onChange={(e) => e.target.value && setPeriod(e.target.value)} className="h-11 w-48" />
+            <MonthInput value={period} max={prevMonthRange().from.slice(0, 7)} onChange={setPeriod} />
           </Field>
           <Button busy={busy} onClick={close} className="h-11">
             <CalendarCheck2 /> Yopish / qayta hisoblash
@@ -920,6 +993,7 @@ export function MonthClose() {
                   <Th right>Eskirish</Th>
                   <Th right>Rezerv</Th>
                   <Th>Qachon</Th>
+                  <Th />
                 </tr>
               </thead>
               <tbody>
@@ -935,6 +1009,13 @@ export function MonthClose() {
                     <Td className="text-[12px] text-muted">
                       {formatDateTime(c.closedAt)} {c.auto && <Badge className="ml-1">avto</Badge>}
                     </Td>
+                    <Td right>
+                      {c.period === list.data?.[0]?.period && (
+                        <Button variant="ghost" className="h-9 px-3 text-[13px]" onClick={() => setReopening(c.period)}>
+                          Qayta ochish
+                        </Button>
+                      )}
+                    </Td>
                   </tr>
                 ))}
               </tbody>
@@ -942,6 +1023,14 @@ export function MonthClose() {
           )}
         </div>
       </Card>
+      <Confirm
+        open={!!reopening}
+        title={`${reopening ? periodLabel(reopening) : ""} qayta ochilsinmi?`}
+        text="Ochilgan oyga tuzatish kiritish mumkin boʻladi. Hisobot allaqachon topshirilgan boʻlsa — tuzatilgan hisobot ham topshirilishi kerak. Amal jurnalga yoziladi."
+        confirmLabel="Qayta ochish"
+        onCancel={() => setReopening(null)}
+        onConfirm={() => reopening && reopen(reopening)}
+      />
       {o && me?.role === "owner" && (
         <Card title="Buxgalteriya sozlamalari">
           <div className="flex flex-col gap-4">

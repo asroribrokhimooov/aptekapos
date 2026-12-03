@@ -14,6 +14,7 @@ from app import ledger, store, xlsx
 from app.audit import record
 from app.db import now, today
 from app.deps import Me, Session, UserDep
+from app.ledger import ACCOUNTS, BUDGET_ACCOUNTS, TAX_SUB
 from app.models import CashMovement, JournalEntry, JournalLine, PayrollRun, Sale, SaleReturn, TaxAccrual
 from app.ops import percent
 from app.routers.accounting import pnl, turnovers
@@ -42,9 +43,69 @@ async def _vat_4410(session, *where) -> int:
     )
 
 
+TAX_ACCOUNT = {
+    "turnover": "9820",
+    "profit": "9810",
+    "property": "9430",
+    "land": "9430",
+    "other": "9430",
+    "sole_social": "9430",
+}
+MANUAL = ("property", "land", "other")
+AUTO = ("pit", "social", "dividend")  # boshqa hujjat (vedomost, dividend to'lovi) bilan avtomatik yoziladi
+
+
+async def esf_warning(session, p: str) -> dict:
+    """QQS rejimi: shu oyda o'tkazilgan, QQSli, lekin ESF tasdiqlanmagan kirimlar — kirim QQS xavf ostida."""
+    from app.models import Purchase
+
+    start, end = month_bounds(p)
+    row = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(Purchase.vat_total), 0)).where(
+                Purchase.status == "posted",
+                Purchase.vat_total > 0,
+                Purchase.posted_at >= start,
+                Purchase.posted_at < end,
+                Purchase.esf_status != "confirmed",
+            )
+        )
+    ).one()
+    return {"count": int(row[0]), "vat": int(row[1])}
+
+
+async def threshold(session, p: str) -> dict:
+    """Aylanma solig'i chegarasi: yil boshidan shu oy oxirigacha jami daromad (sotuv − qaytarish + boshqa daromad)."""
+    tax = await store.get(session, "tax")
+    year_start, _ = month_bounds(f"{p[:4]}-01")
+    _, end = month_bounds(p)
+    sold = await session.scalar(
+        select(func.coalesce(func.sum(Sale.total), 0)).where(Sale.created_at >= year_start, Sale.created_at < end)
+    )
+    returned = await session.scalar(
+        select(func.coalesce(func.sum(SaleReturn.total), 0)).where(
+            SaleReturn.created_at >= year_start, SaleReturn.created_at < end
+        )
+    )
+    t = await turnovers(session, year_start, end)
+    other = max(0, sum(t.get(a, (0, 0))[1] - t.get(a, (0, 0))[0] for a in ("9390", "9310")))
+    income = int(sold) - int(returned) + other
+    limit = int(tax["thresholdBhm"]) * int(tax["bhmValue"])
+    pct = round(income / limit * 100, 1) if limit else 0
+    return {
+        "income": income,
+        "limit": limit,
+        "pct": pct,
+        "level": "over" if pct >= 100 else "near" if pct >= 80 else "ok",
+        "regime": tax["regime"],
+        "bhm": int(tax["thresholdBhm"]),
+        "bhmValue": int(tax["bhmValue"]),
+    }
+
+
 async def calculate(session, p: str) -> dict:
     start, end = month_bounds(p)
-    tax = await store.get(session, "tax")
+    tax = await store.tax_for(session, p)
     sales = (
         await session.execute(
             select(func.coalesce(func.sum(Sale.total), 0), func.coalesce(func.sum(Sale.vat_total), 0)).where(
@@ -60,11 +121,11 @@ async def calculate(session, p: str) -> dict:
         )
     ).one()
     t = await turnovers(session, start, end)
-    other_income = t.get("9390", (0, 0))[1] - t.get("9390", (0, 0))[0]
+    # Boshqa daromadlar: 9390 + asosiy vositani sotishdan foyda (9310 — sotish va qoldiq qiymat farqi, SK 467-modda)
+    other_income = sum(t.get(a, (0, 0))[1] - t.get(a, (0, 0))[0] for a in ("9390", "9310"))
     gross_revenue = int(sales[0]) - int(rets[0])
     output_vat = int(sales[1]) - int(rets[1])
     run = await session.scalar(select(PayrollRun).where(PayrollRun.period == p, PayrollRun.status == "posted"))
-    result = await pnl(session, start, end)
     accruals = {a.tax_type: a for a in await session.scalars(select(TaxAccrual).where(TaxAccrual.period == p))}
     paid = dict(
         (
@@ -85,12 +146,30 @@ async def calculate(session, p: str) -> dict:
                 "type": "turnover",
                 "label": TAX_LABELS["turnover"],
                 "base": base,
+                "baseLabel": "Tushum + boshqa daromad",
                 "rate": rate,
                 "amount": percent(base, rate),
                 "note": "Sotuvdan tushum (qaytarishlarsiz) + boshqa daromadlar",
             }
         )
-    else:
+    elif tax["regime"] == "vat_simple":
+        # Soddalashtirilgan QQS: sotuvdagi QQS (pasaytirilgan stavkada) to'liq to'lanadi, kirim QQS ayirilmaydi
+        items.append(
+            {
+                "type": "vat",
+                "label": TAX_LABELS["vat"] + " (soddalashtirilgan)",
+                "base": gross_revenue,
+                "baseLabel": "Tushum (QQS bilan)",
+                "rate": float(tax.get("simpleVatRate", 6)),
+                "amount": max(0, output_vat),
+                "note": "Sotuvdagi QQS to'liq — kirim QQS hisobga olinmaydi (xarid QQSi tannarxda)",
+                "outputVat": output_vat,
+                "inputVat": 0,
+                "carriedVat": 0,
+                "offsetVat": 0,
+            }
+        )
+    if tax["regime"] == "vat":
         # Kirim QQS — buxgalteriyadan (4410): kirim, bekor qilingan kirim va yetkazib beruvchiga qaytarish hisobga olinadi.
         # Oldingi oylarda zachyot qilinmay qolgani (sotuv QQS idan ko'p bo'lgani) shu oyga o'tadi.
         own = accruals.get("vat")
@@ -110,7 +189,9 @@ async def calculate(session, p: str) -> dict:
             {
                 "type": "vat",
                 "label": TAX_LABELS["vat"],
+                # Bu yerda «baza» — sotuvdagi QQS summasi (stavkalar 0/6/12 aralash bo'lishi mumkin); to'lanadigani — undan kirim QQS ayirilgani
                 "base": output_vat,
+                "baseLabel": "Sotuvdagi QQS summasi",
                 "rate": float(tax["vatRate"]),
                 "amount": max(0, output_vat - available),
                 "note": note.replace(",", " "),
@@ -120,16 +201,32 @@ async def calculate(session, p: str) -> dict:
                 "offsetVat": offset,
             }
         )
-        before_tax = result["profitBeforeTax"]
+    if tax["regime"] in ("vat", "vat_simple"):
+        # Foyda solig'i yil boshidan o'suvchi jamida: zararli oy keyingi oylar foydasini kamaytiradi,
+        # oldingi oylarda hisoblangani ayiriladi
+        year_start, _ = month_bounds(f"{p[:4]}-01")
+        ytd = (await pnl(session, year_start, end))["profitBeforeTax"]
         rate = float(tax["profitRate"])
+        earlier = int(
+            await session.scalar(
+                select(func.coalesce(func.sum(TaxAccrual.amount), 0)).where(
+                    TaxAccrual.tax_type == "profit", TaxAccrual.period >= f"{p[:4]}-01", TaxAccrual.period < p
+                )
+            )
+            or 0
+        )
+        due = max(0, percent(max(0, ytd), rate) - earlier)
         items.append(
             {
                 "type": "profit",
                 "label": TAX_LABELS["profit"],
-                "base": max(0, before_tax),
+                "base": max(0, ytd),
+                "baseLabel": "Foyda, yil boshidan",
                 "rate": rate,
-                "amount": percent(max(0, before_tax), rate),
-                "note": "Soliq to'lagunga qadar foyda (taxminiy, oylik)",
+                "amount": due,
+                "note": f"Yil boshidan soliq to'lagunga qadar foyda {ytd:,}; oldingi oylarda hisoblangan {earlier:,}".replace(
+                    ",", " "
+                ),
             }
         )
     items.append(
@@ -137,6 +234,7 @@ async def calculate(session, p: str) -> dict:
             "type": "pit",
             "label": TAX_LABELS["pit"],
             "base": run.gross_total if run else 0,
+            "baseLabel": "Ish haqi fondi (yalpi)",
             "rate": float(tax["pitRate"]),
             "amount": run.pit_total if run else 0,
             "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
@@ -148,13 +246,44 @@ async def calculate(session, p: str) -> dict:
             "type": "social",
             "label": TAX_LABELS["social"],
             "base": run.gross_total if run else 0,
+            "baseLabel": "Ish haqi fondi (yalpi)",
             "rate": float(tax["socialRate"]),
             "amount": run.social_total if run else 0,
             "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
             "auto": True,
         }
     )
-    for kind in ("property", "land", "other"):
+    # Dividend solig'i: «Egasi oldi» (MChJ) bilan avtomatik ushlanadi — 6416 kreditidan
+    div = t.get("6416", (0, 0))[1]
+    if div or tax.get("entity", "llc") == "llc":
+        div_rate = float(tax.get("dividendRate", 5.0))
+        gross_div = t.get("6610", (0, 0))[1]
+        items.append(
+            {
+                "type": "dividend",
+                "label": TAX_LABELS["dividend"],
+                "base": int(gross_div),
+                "baseLabel": "Dividend (yalpi)",
+                "rate": div_rate,
+                "amount": int(div),
+                "note": "«Egasi oldi» (MChJ) — dividend to'lovida ushlangan" if div else "Bu oy dividend to'lanmagan",
+                "auto": True,
+            }
+        )
+    if tax.get("entity", "llc") == "sole" and (int(tax.get("soleSocialMonthly", 0)) or "sole_social" in accruals):
+        fixed = int(tax.get("soleSocialMonthly", 0))
+        items.append(
+            {
+                "type": "sole_social",
+                "label": TAX_LABELS["sole_social"],
+                "base": fixed,
+                "baseLabel": "Qat'iy summa (oyiga)",
+                "rate": 0.0,
+                "amount": fixed,
+                "note": "YaTT o'zi uchun to'laydigan qat'iy ijtimoiy soliq (Sozlamalar → Soliq)",
+            }
+        )
+    for kind in MANUAL:
         if kind in accruals:
             a = accruals[kind]
             items.append(
@@ -162,6 +291,7 @@ async def calculate(session, p: str) -> dict:
                     "type": kind,
                     "label": TAX_LABELS[kind],
                     "base": a.base,
+                    "baseLabel": "Soliq solinadigan baza",
                     "rate": a.rate,
                     "amount": a.amount,
                     "note": a.note,
@@ -170,7 +300,9 @@ async def calculate(session, p: str) -> dict:
             )
     for it in items:
         acc = accruals.get(it["type"])
-        if it.get("auto"):
+        if it["type"] == "dividend":
+            it["accrued"] = it["amount"]
+        elif it.get("auto"):
             it["accrued"] = it["amount"] if run else 0
         else:
             it["accrued"] = acc.amount if acc else None
@@ -179,6 +311,7 @@ async def calculate(session, p: str) -> dict:
     return {
         "period": p,
         "regime": tax["regime"],
+        "entity": tax.get("entity", "llc"),
         "revenue": gross_revenue,
         "otherIncome": other_income,
         "items": items,
@@ -193,9 +326,24 @@ async def summary(session: Session, period: str | None = None):
     data = await calculate(session, p)
     upto = month_bounds(p)[1]
     t = await turnovers(session, None, upto)
-    debt_budget = t.get("6410", (0, 0))[1] - t.get("6410", (0, 0))[0]
-    debt_social = t.get("6520", (0, 0))[1] - t.get("6520", (0, 0))[0]
-    return {**data, "budgetDebt": debt_budget, "socialDebt": debt_social}
+
+    def credit(code: str) -> int:
+        d, c = t.get(code, (0, 0))
+        return int(c - d)
+
+    debts = [
+        {"account": code, "name": ACCOUNTS[code][0], "amount": credit(code)}
+        for code in (*BUDGET_ACCOUNTS, "6520", "6521")
+        if credit(code)
+    ]
+    return {
+        **data,
+        "budgetDebt": sum(credit(c) for c in BUDGET_ACCOUNTS),
+        "socialDebt": credit("6520") + credit("6521"),
+        "debts": debts,
+        "esf": await esf_warning(session, p) if data["regime"] == "vat" else None,
+        "threshold": await threshold(session, p),
+    }
 
 
 @router.get("/year")
@@ -241,14 +389,16 @@ async def year(
 @router.post("/accrue")
 async def accrue(data: AccrueIn, session: Session, me: Me, request: Request):
     """Oy uchun soliqni hisoblab yozadi (qayta bosilsa — eski yozuv almashtiriladi)."""
-    if data.tax_type in ("pit", "social"):
-        raise HTTPException(422, "JShDS va ijtimoiy soliq ish haqi vedomosti bilan avtomatik hisoblanadi")
+    if data.tax_type in AUTO:
+        raise HTTPException(
+            422, "JShDS, ijtimoiy soliq va dividend solig'i o'z hujjati (vedomost, dividend to'lovi) bilan yoziladi"
+        )
     if data.tax_type not in TAX_LABELS:
         raise HTTPException(422, "Soliq turi noto'g'ri")
     start, end = month_bounds(data.period)
     calc = await calculate(session, data.period)
     item = next((i for i in calc["items"] if i["type"] == data.tax_type), None)
-    if data.tax_type in ("property", "land", "other"):
+    if data.tax_type in MANUAL:
         if data.amount is None:
             raise HTTPException(422, "Summani kiriting")
         base, rate, amount = data.amount, 0.0, data.amount
@@ -268,9 +418,9 @@ async def accrue(data: AccrueIn, session: Session, me: Me, request: Request):
         # QQS: kirim QQS (o'tgan oylardan qolgani bilan) sotuv QQS hisobiga o'tkaziladi (zachyot).
         # Sotuv QQS i o'tgan zahoti 6410 da — qolgan qarz o'sha yerda qoladi.
         offset = item.get("offsetVat", 0)
-        lines = [("6410", offset, 0), ("4410", 0, offset)]
+        lines = [("6412", offset, 0), ("4410", 0, offset)]
     else:
-        lines = [("9810", amount, 0), ("6410", 0, amount)]
+        lines = [(TAX_ACCOUNT[data.tax_type], amount, 0), (TAX_SUB[data.tax_type], 0, amount)]
     entry = await ledger.post(
         session, "tax", None, f"{TAX_LABELS[data.tax_type]} {data.period}", lines, user_id=me.id, date=entry_date
     )

@@ -63,7 +63,7 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
       </div>
       <KpiGrid kpis={data.kpis.filter((k) => !gauges.some((g) => g.kpi === k.key))} series={data.series} />
       {gauges.length > 0 ? (
-        <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr]">
           <div className="flex flex-col gap-3">
             {gauges.map((g) => {
               const k = data.kpis.find((x) => x.key === g.kpi);
@@ -180,7 +180,7 @@ function KpiGrid({ kpis, series }: { kpis: Kpi[]; series: Series[] }) {
 // ---------------------------------------------------------------- xulosalar
 
 const FACT_ICON = { ok: CheckCircle2, warn: AlertTriangle, bad: XCircle, info: Info };
-const FACT_TONE = { ok: "text-ok", warn: "text-brass", bad: "text-sale", info: "text-muted" };
+const FACT_TONE = { ok: "text-ok", warn: "text-warn", bad: "text-sale", info: "text-muted" };
 const FACT_LABEL = { ok: "Yaxshi", warn: "Diqqat", bad: "Muammo", info: "Maʼlumot" };
 
 function Facts({ facts }: { facts: Fact[] }) {
@@ -276,7 +276,7 @@ function TrendChart({ s, height = 240 }: { s: Series; height?: number }) {
         </div>
       )}
       <div className="grid grid-cols-[52px_1fr] gap-2">
-        <div className="text-price relative text-right text-[11px] text-muted" style={{ height }} aria-hidden>
+        <div className="text-price relative text-right text-[11.5px] text-muted" style={{ height }} aria-hidden>
           {ticks.map((t, i) => (
             <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }}>
               {short(Math.round(t), s.kind)}
@@ -318,7 +318,7 @@ function TrendChart({ s, height = 240 }: { s: Series; height?: number }) {
         <div className="relative h-4">
           {pts.map((p, i) =>
             i % every === 0 || i === pts.length - 1 ? (
-              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11px] whitespace-nowrap text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
+              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] whitespace-nowrap text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
                 {dm(p.date)}
               </span>
             ) : null,
@@ -368,9 +368,9 @@ function Donut({ rows, kind }: { rows: Row[]; kind: Kind }) {
         </svg>
         <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
           <div className="max-w-[110px]">
-            <p className="truncate text-[11px] text-muted">{active ? active.hint || active.name : "Jami"}</p>
+            <p className="truncate text-[11.5px] text-muted">{active ? active.hint || active.name : "Jami"}</p>
             <p className="text-price text-[15px] font-medium">{short(active ? active.value : total, kind)}</p>
-            {active && <p className="text-price text-[11px] text-muted">{active.share.toFixed(1)}%</p>}
+            {active && <p className="text-price text-[11.5px] text-muted">{active.share.toFixed(1)}%</p>}
           </div>
         </div>
       </div>
@@ -415,7 +415,7 @@ function Columns({ rows, kind }: { rows: Row[]; kind: Kind }) {
               className="bar-grow w-full max-w-10 rounded-t-[4px] transition-opacity duration-150"
               style={{ height: `${r.value > 0 ? Math.max(2, (r.value / max) * 100) : 0}%`, background: "var(--series-1)", opacity: hover === null || hover === i ? 1 : 0.45 }}
             />
-            <span className={cn("max-w-full truncate text-[10.5px]", hover === i ? "text-ink" : "text-muted")}>{r.name}</span>
+            <span className={cn("max-w-full truncate text-[11.5px]", hover === i ? "text-ink" : "text-muted")}>{r.name}</span>
           </div>
         ))}
       </div>

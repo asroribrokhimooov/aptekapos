@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Send } from "lucide-react";
+import { CircleCheck, Plus, Send } from "lucide-react";
 import { api, type Role, type User } from "@/lib/api";
 import { roleHint, roleLabel, useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
@@ -64,7 +64,13 @@ export default function StaffPage() {
                     <Badge tone={u.role === "owner" ? "ink" : "neutral"}>{roleLabel[u.role]}</Badge>
                   </Td>
                   <Td className="text-[13px] text-muted">parol{u.hasPin && " + PIN"}</Td>
-                  <Td className="text-[13px]">{u.telegramId ? <span className={u.notify ? "text-ok" : "text-muted"}>{u.notify ? "xabar oladi" : "ulangan"}</span> : <span className="text-muted">—</span>}</Td>
+                  <Td className="text-[13px]">{u.telegramId ? (
+                      <span className="inline-flex items-center gap-1 font-medium text-ok" title={u.notify ? "Bildirishnomalar yoqilgan" : "Bildirishnomalar oʻchiq"}>
+                        <CircleCheck className="size-3.5" aria-hidden /> Ulangan{u.notify ? " · xabar oladi" : ""}
+                      </span>
+                    ) : (
+                      <span className="text-muted">Ulanmagan</span>
+                    )}</Td>
                   <Td className="text-[13px] whitespace-nowrap text-muted">{formatDateTime(u.lastLoginAt)}</Td>
                 </tr>
               ))}

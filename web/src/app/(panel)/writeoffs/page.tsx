@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { useSession } from "@/lib/session";
 import { api, type Batch, type Product, type Supplier } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
@@ -30,6 +31,7 @@ const REASONS = [
 ];
 
 export default function WriteoffsPage() {
+  const { can } = useSession();
   const [range, setRange] = useState<Range>({ from: daysAgo(89), to: isoDate() });
   const [reason, setReason] = useState("");
   const [creating, setCreating] = useState(false);
@@ -44,9 +46,11 @@ export default function WriteoffsPage() {
         title="Hisobdan chiqarish"
         description="Muddati oʻtgan, singan yoki yoʻqolgan tovarlar va yetkazib beruvchiga qaytarish"
         actions={
-          <Button onClick={() => setCreating(true)}>
-            <Plus /> Yangi akt
-          </Button>
+          can("stock-write") && (
+            <Button onClick={() => setCreating(true)}>
+              <Plus /> Yangi akt
+            </Button>
+          )
         }
       />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">

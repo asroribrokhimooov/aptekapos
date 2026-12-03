@@ -8,10 +8,13 @@ const cloudflare = process.env.APTEKA_CLOUDFLARE === "1";
 
 // Panel faqat o'z serveri va API bilan gaplashadi; boshqa saytga ulanish, ramkaga (iframe) joylash taqiqlangan.
 const api = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const dev = process.env.NODE_ENV === "development";
 const csp = [
   "default-src 'self'",
-  // Next.js server rejimida sahifa ichidagi skriptlar (gidratsiya, mavzu) ishlashi uchun 'unsafe-inline' kerak
-  "script-src 'self' 'unsafe-inline'",
+  // Bu sarlavha faqat `next dev`/`next start` (ishlab chiqish) uchun. Ishchi panel — statik eksport: Cloudflare'da
+  // har sahifaga skript xeshlari bilan CSP <meta> yoziladi, desktop/mahalliy rejimda backend xesh bilan beradi.
+  // Dev'da React xatolarni ko'rsatish uchun eval ishlatadi — ishchi yig'ishda yo'q.
+  `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "frame-src 'self' blob:",

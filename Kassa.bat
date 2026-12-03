@@ -2,7 +2,7 @@
 rem Ubox POS kassasini alohida oynada ochadi. Chek so'rovsiz, to'g'ridan-to'g'ri asosiy (default) printerga chiqadi.
 rem --kiosk-printing: chop etish oynasini ko'rsatmaydi. Alohida profil: flag Chrome/Edge allaqachon ochiq bo'lsa ham ishlaydi.
 setlocal
-set "URL=http://localhost:3001/pos"
+set "URL=http://localhost:8000/pos/"
 set "PROFILE=%LOCALAPPDATA%\AptekaPOS\kassa-profil"
 
 set "BROWSER="

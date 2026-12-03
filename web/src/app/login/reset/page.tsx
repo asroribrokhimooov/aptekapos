@@ -28,6 +28,7 @@ export default function ResetPassword() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState(0);
+  const [disabled, setDisabled] = useState(false);
   const once = useRef(false);
 
   const begin = useCallback(async () => {
@@ -47,7 +48,11 @@ export default function ResetPassword() {
   useEffect(() => {
     if (once.current) return;
     once.current = true;
-    void begin();
+    // Bot sozlanmagan bo'lsa — so'rov yubormay, tushunarli xabar
+    api.get<{ enabled: boolean }>("/api/auth/reset/config").then(
+      (c) => (c.enabled ? void begin() : setDisabled(true)),
+      () => void begin(),
+    );
   }, [begin]);
 
   // Bot kodni yuborganini bilish: har 2 soniyada (sahifa ochiq va kod hali kelmagan paytda)
@@ -100,8 +105,13 @@ export default function ResetPassword() {
         </Link>
         <h1 className="text-title mt-5 text-[23px]">Parolni tiklash</h1>
         <p className="mt-1.5 text-[14px] text-muted">Telegram botimiz sizga 4 xonali kod va loginingizni yuboradi. Kod faqat hisobingizga bogʻlangan Telegramga keladi.</p>
+        {disabled && (
+          <p className="mt-5 rounded-2xl bg-warn/10 px-4 py-3 text-[14px]">
+            Parolni Telegram orqali tiklash bu aptekada yoqilmagan. Apteka egasiga murojaat qiling: u Xodimlar boʻlimida parolingizni yangilaydi.
+          </p>
+        )}
 
-        <ol className="mt-6 flex flex-col gap-3">
+        <ol className={cn("mt-6 flex flex-col gap-3", disabled && "hidden")}>
           <Step n={1} done={opened || state !== "waiting"} title="Botni oching va «Start» ni bosing">
             {req && !expired && state !== "sent" && (
               <a href={req.link} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)} className="tg-button mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-full text-[14px] font-medium text-white">

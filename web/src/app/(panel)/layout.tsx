@@ -3,12 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeftRight,
   BarChart3,
   BookOpenCheck,
   Boxes,
+  CircleCheck,
   ClipboardList,
   Ellipsis,
   FileText,
@@ -30,12 +31,13 @@ import {
   Sun,
   Timer,
   Truck,
+  TriangleAlert,
   Users,
   Wallet,
   X,
   type LucideIcon,
 } from "lucide-react";
-import { auth } from "@/lib/api";
+import { api, auth, weakFlag } from "@/lib/api";
 import { SessionProvider, roleLabel, useSession, type Area } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { ToastProvider } from "@/components/ui";
@@ -59,8 +61,8 @@ const groups: { title: string; items: NavItem[] }[] = [
       { href: "/products", label: "Tovarlar", icon: Pill, area: "products" },
       { href: "/stock", label: "Qoldiq va muddat", icon: Boxes, area: "stock" },
       { href: "/purchases", label: "Kirimlar", icon: PackagePlus, area: "purchases" },
-      { href: "/writeoffs", label: "Hisobdan chiqarish", icon: ArrowLeftRight, area: "stock-write" },
-      { href: "/counts", label: "Inventarizatsiya", icon: ClipboardList, area: "stock-write" },
+      { href: "/writeoffs", label: "Hisobdan chiqarish", icon: ArrowLeftRight, area: "stock-docs" },
+      { href: "/counts", label: "Inventarizatsiya", icon: ClipboardList, area: "stock-docs" },
       { href: "/suppliers", label: "Yetkazib beruvchilar", icon: Truck, area: "suppliers" },
     ],
   },
@@ -87,6 +89,8 @@ const groups: { title: string; items: NavItem[] }[] = [
 
 const allItems = groups.flatMap((g) => g.items);
 const MOBILE_MAIN = ["/pos", "/", "/products", "/sales"];
+// Rolga birorta asosiy bo'lim ochiq bo'lmasa (masalan, omborchiga Kassa), bo'sh joy shu ro'yxatdan to'ldiriladi
+const MOBILE_FALLBACK = ["/purchases", "/writeoffs", "/counts", "/accounting", "/reports", "/cash", "/customers"];
 
 const subscribe = () => () => {};
 const SIDEBAR_KEY = "aptekapos-sidebar";
@@ -158,12 +162,23 @@ function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = () => {
+    // Sessiya serverda ham yopiladi (token nusxasi qolgan bo'lsa ham ishlamaydi); tarmoq bo'lmasa ham chiqib ketadi
+    api.post("/api/auth/logout").catch(() => {});
     auth.clear();
     router.replace("/login");
   };
 
-  const mobileMain = allItems.filter((i) => MOBILE_MAIN.includes(i.href) && visible(i));
-  const mobileMore = allItems.filter((i) => !MOBILE_MAIN.includes(i.href) && visible(i));
+  // Har bo'limning o'z sarlavhasi: brauzer tablari va tarixda adashmaslik uchun
+  useEffect(() => {
+    document.title = current ? `${current.label} — Ubox POS` : "Ubox POS — veterinariya aptekasi";
+  }, [current]);
+
+  const weak = useSyncExternalStore(weakFlag.subscribe, weakFlag.get, () => false);
+  const mustChange = Boolean(me?.mustChangePassword) || weak;
+
+  const mobileHrefs = [...MOBILE_MAIN, ...MOBILE_FALLBACK].filter((h) => allItems.some((i) => i.href === h && visible(i))).slice(0, 4);
+  const mobileMain = mobileHrefs.map((h) => allItems.find((i) => i.href === h)!);
+  const mobileMore = allItems.filter((i) => !mobileHrefs.includes(i.href) && visible(i));
   // Sidebar tepasida doim dastur nomi; dorixona nomi sozlamalarda va chekda qoladi
   const brand = "Ubox POS";
   const pharmacyName = settings?.pharmacy.name;
@@ -193,13 +208,13 @@ function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
         {!slim && <p className="mt-1 px-3 text-[12px] text-muted">Savdo, ombor va buxgalteriya</p>}
-        <nav className="scrollbar-none -mx-1 mt-6 flex flex-1 flex-col gap-4 overflow-y-auto px-1 pb-4" aria-label="Boʻlimlar">
+        <ScrollNav>
           {groups.map((g) => {
             const items = g.items.filter(visible);
             if (!items.length) return null;
             return (
               <div key={g.title}>
-                {!slim && <p className="mb-1 px-4 text-[11px] font-medium tracking-[0.06em] text-muted/80 uppercase">{g.title}</p>}
+                {slim ? <span className="mx-auto mb-1 block h-px w-6 bg-line" aria-hidden /> : <p className="mb-1 px-4 text-[11.5px] font-medium tracking-[0.06em] text-muted uppercase">{g.title}</p>}
                 <div className="flex flex-col gap-0.5">
                   {items.map(({ href, label, icon: Icon }) => (
                     <Link
@@ -208,7 +223,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                       title={label}
                       aria-current={active(href) ? "page" : undefined}
                       className={cn(
-                        "group relative flex h-10 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-[color,background-color,box-shadow] duration-200 hover:bg-sunken/70 hover:text-ink",
+                        "group relative flex h-9 shrink-0 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-[color,background-color,box-shadow] duration-200 hover:bg-sunken/70 hover:text-ink",
                         slim ? "w-11 justify-center" : "px-4",
                         active(href) && "neu-inset text-ink",
                       )}
@@ -221,20 +236,30 @@ function Shell({ children }: { children: React.ReactNode }) {
               </div>
             );
           })}
-        </nav>
-        <div className={cn("flex flex-col gap-0.5 border-t border-line pt-3", slim && "items-center")}>
-          {me && !slim && (
-            <Link href="/settings" className="mb-1 flex items-center gap-3 rounded-2xl px-3 py-2 hover:bg-sunken">
+        </ScrollNav>
+        {/* Pastki blok bitta qatorda: profil, mavzu, chiqish — menyuga ko'proq joy qoladi */}
+        <div className={cn("flex shrink-0 items-center gap-1 border-t border-line pt-3", slim ? "flex-col" : "justify-between")}>
+          {me && (
+            <Link
+              href="/settings"
+              title={`${me.fullName || me.username} · ${roleLabel[me.role]}${me.telegramId ? " · Telegram ulangan" : ""}`}
+              className={cn("flex min-w-0 items-center gap-2.5 rounded-2xl hover:bg-sunken", slim ? "p-1" : "flex-1 px-2 py-1.5")}
+            >
               <Avatar name={me.fullName || me.username} />
-              <span className="min-w-0">
-                <span className="block truncate text-[13px] font-medium">{me.fullName || me.username}</span>
-                <span className="block text-[12px] text-muted">{roleLabel[me.role]}</span>
-              </span>
+              {!slim && (
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-medium">{me.fullName || me.username}</span>
+                  <span className="flex items-center gap-1 truncate text-[12px] text-muted">
+                    {roleLabel[me.role]}
+                    {me.telegramId && <TelegramMark />}
+                  </span>
+                </span>
+              )}
             </Link>
           )}
-          <ThemeButton compact={slim} />
-          <button type="button" onClick={logout} title="Chiqish" className={cn("flex h-10 cursor-pointer items-center gap-3 rounded-full text-[14px] text-muted hover:text-ink", slim ? "w-11 justify-center" : "px-4")}>
-            <LogOut className="size-[18px]" /> {!slim && "Chiqish"}
+          <ThemeButton compact />
+          <button type="button" onClick={logout} title="Chiqish" aria-label="Chiqish" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-sale">
+            <LogOut className="size-[18px]" />
           </button>
         </div>
       </aside>
@@ -253,8 +278,17 @@ function Shell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
-        <main className={cn(pos ? "px-3 pt-3 pb-28 md:px-4 lg:pb-4" : "px-4 pt-4 pb-28 md:px-8 md:pt-8 lg:pb-12")}>
+        <main className={cn(pos ? "px-3 pt-3 pb-48 md:px-4 lg:pb-4" : "px-4 pt-4 pb-28 md:px-8 md:pt-8 lg:pb-12")}>
           {/* Bo'lim almashganda sahifa yumshoq paydo bo'ladi (kassa ekrani — darhol, harakatsiz) */}
+          {mustChange && !pathname.startsWith("/settings") && (
+            <Link href="/settings" className="mb-4 flex items-center gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-[14px] text-ink">
+              <TriangleAlert className="size-5 shrink-0 text-warn" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <b>Parol xavfsiz emas.</b> Standart yoki oddiy parol bilan kirdingiz — Sozlamalar → Profil boʻlimida hozir almashtiring.
+              </span>
+              <span className="shrink-0 font-medium text-brass">Almashtirish →</span>
+            </Link>
+          )}
           <div key={pos ? "pos" : pathname} className={pos ? undefined : "page-enter"}>
             {blocked ? <NoAccess /> : children}
           </div>
@@ -268,7 +302,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               key={href}
               href={href}
               aria-current={active(href) ? "page" : undefined}
-              className={cn("flex flex-1 flex-col items-center gap-0.5 rounded-[20px] py-2 text-[10.5px] font-medium text-muted", active(href) && "neu-inset text-ink")}
+              className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-[20px] py-2 text-[12px] font-medium text-muted", active(href) && "neu-inset text-ink")}
             >
               <Icon className="size-5" />
               {label}
@@ -278,7 +312,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setMore(true)}
             aria-expanded={more}
-            className={cn("flex flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-[20px] py-2 text-[10.5px] font-medium text-muted", mobileMore.some((i) => active(i.href)) && "neu-inset text-ink")}
+            className={cn("flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-[20px] py-2 text-[12px] font-medium text-muted", mobileMore.some((i) => active(i.href)) && "neu-inset text-ink")}
           >
             <Ellipsis className="size-5" />
             Yana
@@ -356,7 +390,7 @@ function ThemeButton({ compact }: { compact?: boolean }) {
   };
   if (compact) {
     return (
-      <button type="button" onClick={toggle} aria-label="Mavzuni almashtirish" className="grid size-11 cursor-pointer place-items-center text-muted">
+      <button type="button" onClick={toggle} aria-label="Mavzuni almashtirish" title="Yorugʻ / qorongʻi mavzu" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-ink">
         <Moon className="size-[18px] dark:hidden" />
         <Sun className="hidden size-[18px] dark:block" />
       </button>
@@ -368,5 +402,49 @@ function ThemeButton({ compact }: { compact?: boolean }) {
       <Sun className="hidden size-[18px] dark:block" />
       Mavzu
     </button>
+  );
+}
+
+/** Menyu: sig'masa aylanadi, tepa/pastida yumshoq soya — «yana bo'limlar bor»ligi ko'rinib turadi. */
+function ScrollNav({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const update = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const top = el.scrollTop > 2;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+    setEdges((e) => (e.top === top && e.bottom === bottom ? e : { top, bottom }));
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [update, children]);
+  useEffect(() => {
+    // Faol bo'lim ko'rinmay qolsa — unga aylantiriladi
+    ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  });
+  return (
+    <nav
+      ref={ref}
+      onScroll={update}
+      aria-label="Boʻlimlar"
+      className={cn("nav-scroll -mx-1 mt-5 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pb-3", edges.top && "fade-top", edges.bottom && "fade-bottom")}
+    >
+      {children}
+    </nav>
+  );
+}
+
+function TelegramMark() {
+  return (
+    <span className="inline-flex items-center gap-0.5 text-ok" title="Telegram ulangan">
+      · <CircleCheck className="size-3" aria-hidden /> TG
+    </span>
   );
 }

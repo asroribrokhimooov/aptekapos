@@ -6,16 +6,33 @@ import { api, download } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { currentPeriod, formatNumber, formatPrice } from "@/lib/utils";
-import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Segmented, Stat, Table, Td, Th, Toggle, useToast } from "@/components/ui";
+import { Badge, Button, Card, Confirm, DateInput, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, MonthInput, monthLabel, PageHeader, Segmented, Stat, Table, Td, Th, Toggle, useToast } from "@/components/ui";
 
-type Employee = { id: number; fullName: string; position: string; salary: number; pinfl: string; phone: string; userId: number | null; balance: number; hiredAt: string | null; isActive: boolean };
-type RunLine = { id: number; employeeId: number; employee: string; position: string; base: number; bonus: number; deduction: number; gross: number; pit: number; social: number; net: number };
-type Run = { id: number; period: string; status: "draft" | "posted"; grossTotal: number; pitTotal: number; socialTotal: number; netTotal: number; createdAt: string; postedAt: string | null; lines: RunLine[] };
-
-const monthName = (p: string) => {
-  const [y, m] = p.split("-").map(Number);
-  return new Intl.DateTimeFormat("uz-UZ", { month: "long", year: "numeric" }).format(new Date(y, m - 1, 1));
+type Employee = { id: number; fullName: string; position: string; salary: number; pinfl: string; phone: string; userId: number | null; balance: number; hiredAt: string | null; isActive: boolean; expenseAccount: "9410" | "9420" };
+type RunLine = {
+  id: number;
+  employeeId: number;
+  employee: string;
+  position: string;
+  salary: number;
+  daysNorm: number;
+  daysWorked: number;
+  base: number;
+  vacation: number;
+  sick: number;
+  bonus: number;
+  deduction: number;
+  gross: number;
+  pit: number;
+  inps: number;
+  social: number;
+  net: number;
 };
+type Run = { id: number; period: string; status: "draft" | "posted"; grossTotal: number; pitTotal: number; inpsTotal: number; socialTotal: number; netTotal: number; createdAt: string; postedAt: string | null; lines: RunLine[] };
+type MoneyKey = "base" | "vacation" | "sick" | "bonus" | "deduction";
+const MONEY_LABELS: Record<MoneyKey, string> = { base: "Oklad (tabel boʻyicha)", vacation: "Taʼtil puli", sick: "Kasallik nafaqasi", bonus: "Mukofot", deduction: "Ushlanma" };
+
+const monthName = monthLabel;
 
 export default function PayrollPage() {
   const [tab, setTab] = useState<"runs" | "employees">("runs");
@@ -50,8 +67,8 @@ function Runs() {
       <Card
         title="Yangi vedomost"
         actions={
-          <div className="flex gap-2">
-            <Input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} className="h-11 w-44" />
+          <div className="flex flex-wrap gap-2">
+            <MonthInput value={period} onChange={setPeriod} />
             <Button
               onClick={async () => {
                 try {
@@ -93,7 +110,7 @@ function Runs() {
             <tbody>
               {runs.data.map((r) => (
                 <tr key={r.id} onClick={() => setOpen(r.id)} className="cursor-pointer hover:bg-sunken/60">
-                  <Td className="font-medium capitalize">{monthName(r.period)}</Td>
+                  <Td className="font-medium">{monthName(r.period)}</Td>
                   <Td right>{formatNumber(r.grossTotal)}</Td>
                   <Td right>{formatNumber(r.pitTotal)}</Td>
                   <Td right>{formatNumber(r.netTotal)}</Td>
@@ -118,8 +135,14 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
   const [confirm, setConfirm] = useState<"post" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
   const draft = run.status === "draft";
-  const v = (l: RunLine, k: "base" | "bonus" | "deduction") => (edits[l.id]?.[k] ?? l[k]) as number;
-  const set = (l: RunLine, k: "base" | "bonus" | "deduction", val: number) => setEdits({ ...edits, [l.id]: { ...edits[l.id], [k]: val } });
+  const v = (l: RunLine, k: MoneyKey | "daysWorked" | "daysNorm") => (edits[l.id]?.[k] ?? l[k]) as number;
+  const set = (l: RunLine, k: MoneyKey | "daysWorked" | "daysNorm", val: number) =>
+    setEdits((all) => {
+      const next: Partial<RunLine> = { ...all[l.id], [k]: val };
+      // Kunlar o'zgarsa — oklad tabeldan qayta hisoblanadi (qo'lda kiritilgan oklad bekor)
+      if (k === "daysWorked" || k === "daysNorm") delete next.base;
+      return { ...all, [l.id]: next };
+    });
 
   const save = async () => {
     if (!Object.keys(edits).length) return true;
@@ -142,7 +165,7 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
       open
       onClose={onClose}
       wide="xl"
-      title={<span className="capitalize">Ish haqi — {monthName(run.period)}</span>}
+      title={`Ish haqi — ${monthName(run.period)}`}
       footer={
         <>
           {draft && (
@@ -172,7 +195,7 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
     >
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Hisoblangan" value={formatPrice(run.grossTotal)} />
-        <Stat label="JShDS" value={formatPrice(run.pitTotal)} />
+        <Stat label="JShDS" value={formatPrice(run.pitTotal)} hint={run.inpsTotal ? `sh.j. INPS ${formatNumber(run.inpsTotal)}` : undefined} />
         <Stat label="Qoʻlga beriladi" value={formatPrice(run.netTotal)} />
         <Stat label="Ijtimoiy soliq" value={formatPrice(run.socialTotal)} />
       </div>
@@ -183,7 +206,10 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
           <thead>
             <tr>
               <Th>Xodim</Th>
+              <Th right>Tabel, kun</Th>
               <Th right>Oklad</Th>
+              <Th right>Taʼtil</Th>
+              <Th right>Kasallik</Th>
               <Th right>Mukofot</Th>
               <Th right>Ushlanma</Th>
               <Th right>Hisoblangan</Th>
@@ -195,18 +221,35 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
           <tbody>
             {run.lines.map((l) => (
               <tr key={l.id}>
-                <Td className="font-medium">
+                <Td className="min-w-48 font-medium">
                   {l.employee}
-                  <span className="block text-[12px] font-normal text-muted">{l.position}</span>
+                  <span className="block text-[12px] font-normal text-muted">
+                    {l.position}
+                    {l.salary ? ` · oklad ${formatNumber(l.salary)}` : ""}
+                  </span>
                 </Td>
-                {(["base", "bonus", "deduction"] as const).map((k) => (
+                <Td right className="whitespace-nowrap">
+                  {draft ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Input aria-label="Ishlangan kunlar" inputMode="numeric" value={v(l, "daysWorked")} onChange={(e) => set(l, "daysWorked", Number(e.target.value.replace(/\D/g, "")) || 0)} className="h-10 w-14 text-center" />
+                      <span className="text-muted">/</span>
+                      <Input aria-label="Ish kunlari normasi" inputMode="numeric" value={v(l, "daysNorm")} onChange={(e) => set(l, "daysNorm", Number(e.target.value.replace(/\D/g, "")) || 0)} className="h-10 w-14 text-center" />
+                    </span>
+                  ) : l.daysNorm ? (
+                    `${l.daysWorked} / ${l.daysNorm}`
+                  ) : (
+                    "—"
+                  )}
+                </Td>
+                {(["base", "vacation", "sick", "bonus", "deduction"] as const).map((k) => (
                   <Td key={k} right>
-                    {draft ? <MoneyInput value={v(l, k)} onValue={(x) => set(l, k, x)} className="ml-auto h-10 w-32 text-right" /> : formatNumber(l[k])}
+                    {draft ? <MoneyInput aria-label={MONEY_LABELS[k]} value={v(l, k)} onValue={(x) => set(l, k, x)} className="ml-auto h-10 w-28 text-right" /> : l[k] ? formatNumber(l[k]) : "—"}
                   </Td>
                 ))}
                 <Td right>{formatNumber(l.gross)}</Td>
                 <Td right className="text-muted">
                   {formatNumber(l.pit)}
+                  {l.inps > 0 && <span className="block text-[11.5px]">INPS {formatNumber(l.inps)}</span>}
                 </Td>
                 <Td right className="font-medium">
                   {formatNumber(l.net)}
@@ -219,7 +262,8 @@ function RunSheet({ run, onClose, onChanged }: { run: Run; onClose: () => void; 
           </tbody>
         </Table>
       )}
-      {draft && Object.keys(edits).length > 0 && <p className="mt-3 text-[12px] text-brass">Oʻzgarishlar bor — «Qayta hisoblash» ni bosing.</p>}
+      {draft && Object.keys(edits).length > 0 && <p className="mt-3 text-[12px] text-warn">Oʻzgarishlar bor — «Qayta hisoblash» ni bosing.</p>}
+      <p className="mt-3 text-[12px] text-muted">Tabel: oklad × ishlangan kun / oy normasi (dam olish va bayramlarsiz). Taʼtil puli va kasallik nafaqasi yalpiga qoʻshiladi: JShDS hammasidan, ijtimoiy soliq kasallik nafaqasidan tashqari. INPS — JShDS ichidan xodimning shaxsiy pensiya hisobiga (6521).</p>
       <Confirm
         open={confirm === "post"}
         title="Vedomostni tasdiqlaysizmi?"
@@ -296,7 +340,7 @@ function Employees() {
                   </Td>
                   <Td className="text-muted">{e.position || "—"}</Td>
                   <Td right>{formatNumber(e.salary)}</Td>
-                  <Td right className={e.balance > 0 ? "text-brass" : "text-muted"}>
+                  <Td right className={e.balance > 0 ? "text-warn" : "text-muted"}>
                     {formatNumber(e.balance)}
                   </Td>
                   <Td right>
@@ -385,6 +429,7 @@ function EmployeeForm({ employee, onClose, onSaved }: { employee: Employee | nul
     phone: employee?.phone ?? "",
     hiredAt: employee?.hiredAt ?? "",
     isActive: employee?.isActive ?? true,
+    expenseAccount: employee?.expenseAccount ?? ("9420" as "9410" | "9420"),
   });
   const [error, setError] = useState<string | null>(null);
   return (
@@ -431,7 +476,18 @@ function EmployeeForm({ employee, onClose, onSaved }: { employee: Employee | nul
           </Field>
         </div>
         <Field label="Ishga kirgan sana">
-          <Input type="date" value={f.hiredAt} onChange={(e) => setF({ ...f, hiredAt: e.target.value })} />
+          <DateInput value={f.hiredAt} onChange={(v) => setF({ ...f, hiredAt: v })} />
+        </Field>
+        <Field label="Ish haqi xarajati" hint="Kassir va sotuvchi — sotish xarajati (9410); rahbar, hisobchi, omborchi — maʼmuriy xarajat (9420)">
+          <Segmented
+            label="Ish haqi xarajati"
+            value={f.expenseAccount}
+            onChange={(v) => setF({ ...f, expenseAccount: v })}
+            options={[
+              { value: "9410", label: "Savdo xodimi (9410)" },
+              { value: "9420", label: "Maʼmuriy (9420)" },
+            ]}
+          />
         </Field>
         <Toggle checked={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} label="Ishlayapti" hint="Oʻchirilsa vedomostga kirmaydi" />
         <ErrorNote message={error} />

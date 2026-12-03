@@ -24,6 +24,8 @@ class OpenIn(In):
 class CloseIn(In):
     counted_cash: Money
     note: str = Field(default="", max_length=500)
+    # ERA'da urilmagan cheklar bo'lsa — kassir buni ko'rganini tasdiqlashi shart (jarima xavfi haqida ogohlantirish)
+    fiscal_ack: bool = False
 
 
 def _sellers_only(me: User) -> None:
@@ -108,6 +110,11 @@ async def shift_products(session, shift_id: int) -> list[dict]:
         out.append({**r, "netQty": r["qty"] - r["returnedQty"], "net": net, "profit": net - r["cost"]})
     out.sort(key=lambda x: (-x["net"], x["name"]))
     return out
+
+
+async def fiscal_required(session) -> bool:
+    cfg = await store.get(session, "fiscal")
+    return cfg["mode"] == "api" or bool(cfg["requireScan"])
 
 
 async def report(session, shift: Shift) -> dict:
@@ -204,6 +211,8 @@ async def report(session, shift: Shift) -> dict:
             "total": int(fiscal_sales[1]),
             "returnsCount": int(fiscal_returns[0]),
             "returnsTotal": int(fiscal_returns[1]),
+            # Fiskal chek majburiymi: ERA·API ulangan yoki «QR skanerlash majburiy» yoqilgan bo'lsa
+            "required": await fiscal_required(session),
         },
         "products": await shift_products(session, shift.id),
     }
@@ -264,7 +273,21 @@ async def open_shift(data: OpenIn, session: Session, me: Me, request: Request):
                 else ""
             )
         )
-    return {**shift_out(s), "report": _strip(await report(session, s), me.role)}
+    out = {**shift_out(s), "report": _strip(await report(session, s), me.role)}
+    # Kassa qutisidagi pul buxgalteriyadagi jami naqddan (5010) ko'p bo'lsa — qayd etilmagan naqd bor
+    cash_total = int(
+        await session.scalar(
+            select(func.coalesce(func.sum(CashMovement.amount), 0)).where(CashMovement.account == "cash")
+        )
+        or 0
+    )
+    if data.opening_cash > cash_total:
+        out["cashWarning"] = (
+            f"Kassadagi {data.opening_cash:,} so'm buxgalteriyadagi jami naqddan ({cash_total:,}) "
+            f"{data.opening_cash - cash_total:,} so'm ko'p. Pul haqiqatda bor bo'lsa, ega yoki menejer "
+            "«Pul» → «Pul qo'shish» orqali kiritsin — aks holda smena oxirida farq chiqadi."
+        ).replace(",", " ")
+    return out
 
 
 @router.post("/close")
@@ -274,18 +297,38 @@ async def close_shift(data: CloseIn, session: Session, me: Me, request: Request)
     if not s:
         raise HTTPException(409, "Ochiq smena yo'q")
     rep = await report(session, s)
+    fp = rep["fiscalPending"]
+    # Fiskal chek ixtiyoriy (ERA ulanmagan) bo'lsa — smena cheklovsiz yopiladi
+    if fp["required"] and (fp["count"] or fp["returnsCount"]) and not data.fiscal_ack:
+        raise HTTPException(
+            409,
+            f"ERA'da urilmagan: {fp['count']} chek, {fp['returnsCount']} qaytarish. Avval ularni urib QR-kodini "
+            "biriktiring yoki shu holatda yopishni tasdiqlang (fiskal cheksiz savdo — jarima xavfi)",
+        )
     s.expected_cash = rep["expectedCash"]
     s.counted_cash = data.counted_cash
     s.difference = data.counted_cash - rep["expectedCash"]
     s.status, s.closed_at, s.closed_by = "closed", now(), me.id
     if data.note:
         s.note = (s.note + "\n" + data.note).strip()
+    settled = []
+    if (await store.get(session, "acquiring"))["autoSettle"]:
+        # Kun davomida karta/o'tkazma bilan tushgan pul (5710) bankka o'tadi (komissiya — sozlamadagi foiz)
+        for m in ("card", "transfer"):
+            res = await ops.settle_transit(session, me, m, note=f"Smena #{s.number} yopildi: bankka o'tdi")
+            if res["amount"]:
+                settled.append(res)
     record(
         session,
         request,
         "shift.close",
         f"Smena #{s.number}",
-        {"expected": s.expected_cash, "counted": s.counted_cash, "difference": s.difference},
+        {
+            "expected": s.expected_cash,
+            "counted": s.counted_cash,
+            "difference": s.difference,
+            **({"fiscalPending": fp["count"], "fiscalReturnsPending": fp["returnsCount"]} if data.fiscal_ack else {}),
+        },
     )
     await session.commit()
     cfg = await store.get(session, "notify")

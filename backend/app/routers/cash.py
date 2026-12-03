@@ -25,6 +25,7 @@ KIND_LABELS = {
     "shift_diff": "Smena farqi",
     "asset": "Asosiy vosita xaridi",
     "asset_sale": "Asosiy vosita sotildi",
+    "settle": "Yo'ldagi pul bankka o'tdi",
 }
 METHOD_LABELS = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma (Click/Payme)", "bank": "Bank"}
 TAX_LABELS = {
@@ -36,6 +37,9 @@ TAX_LABELS = {
     "property": "Mol-mulk solig'i",
     "land": "Yer solig'i",
     "other": "Boshqa",
+    "dividend": "Dividend solig'i",
+    "sole_social": "YaTT ijtimoiy solig'i",
+    "inps": "INPS (jamg'arib boriladigan pensiya)",
 }
 
 
@@ -49,6 +53,13 @@ class OperationIn(In):
     employee_id: Id | None = None
     tax_type: Literal[tuple(TAX_LABELS)] | None = None  # type: ignore[valid-type]
     account: Literal["1010", "1080"] | None = None
+    note: str = Field(default="", max_length=300)
+    vat: int = Field(default=0, ge=0, le=1_000_000_000_000)  # xarajat ichidagi QQS (hisob-faktura bo'yicha)
+
+
+class SettleIn(In):
+    method: Literal["card", "transfer"]
+    received: int | None = Field(default=None, ge=0, le=1_000_000_000_000)  # bank ko'chirmasidagi summa
     note: str = Field(default="", max_length=300)
 
 
@@ -68,12 +79,22 @@ async def balances(session) -> dict:
             )
         ).all()
     )
-    return {"cash": int(rows.get("cash", 0)), "bank": int(rows.get("bank", 0))}
+    out = {k: int(rows.get(k, 0)) for k in ("cash", "bank", "transit")}
+    by_method = dict(
+        (
+            await session.execute(
+                select(CashMovement.method, func.coalesce(func.sum(CashMovement.amount), 0))
+                .where(CashMovement.account == "transit")
+                .group_by(CashMovement.method)
+            )
+        ).all()
+    )
+    out["transitCard"], out["transitTransfer"] = int(by_method.get("card", 0)), int(by_method.get("transfer", 0))
+    return out
 
 
 @router.get("/balances")
-async def get_balances(session: Session):
-    b = await balances(session)
+async def get_balances(session: Session, me: Me):
     shift = await ops.open_shift(session)
     in_drawer = None
     if shift:
@@ -83,7 +104,9 @@ async def get_balances(session: Session):
             )
         )
         in_drawer = shift.opening_cash + int(moved or 0)
-    return {**b, "drawer": in_drawer}
+    if me.role == "cashier":  # kassir faqat o'z kassa qutisini ko'radi: bank va umumiy pul — rahbariyat uchun
+        return {"drawer": in_drawer}
+    return {**await balances(session), "drawer": in_drawer}
 
 
 @router.get("/operations")
@@ -189,11 +212,25 @@ async def operations(
     }
 
 
+@router.post("/settle")
+async def settle(data: SettleIn, session: Session, me: Me, request: Request):
+    """Yo'ldagi pul bankka tushdi (bank ko'chirmasi bo'yicha). Summa berilmasa — sozlamadagi komissiya bilan."""
+    if me.role not in ("owner", "manager", "accountant"):
+        raise HTTPException(403, "Bankka o'tkazishni ega, menejer yoki buxgalter kiritadi")
+    res = await ops.settle_transit(session, me, data.method, data.received, note=data.note)
+    if not res["amount"]:
+        raise HTTPException(409, "Yo'lda pul yo'q")
+    record(session, request, "cash.settle", METHOD_LABELS[data.method], res)
+    await session.commit()
+    return {**res, "balances": await balances(session)}
+
+
 @router.post("/operations", status_code=201)
 async def create_operation(data: OperationIn, session: Session, me: Me, request: Request):
     group = await ops.cash_operation(
         session, me, data.kind, data.amount, data.method, category_id=data.category_id, customer_id=data.customer_id,
         supplier_id=data.supplier_id, employee_id=data.employee_id, tax_type=data.tax_type, account=data.account, note=data.note,
+        vat=data.vat,
     )  # fmt: skip
     record(
         session,

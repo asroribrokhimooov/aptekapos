@@ -263,7 +263,9 @@ async def _tax_debts(session, d2: date) -> tuple[int, int]:
         d, c = t.get(code, (0, 0))
         return c - d
 
-    return credit("6410"), credit("6520")
+    from app.ledger import BUDGET_ACCOUNTS
+
+    return sum(credit(c) for c in BUDGET_ACCOUNTS), credit("6520") + credit("6521")
 
 
 async def _stock_snapshot(session) -> tuple[dict, list[list]]:
@@ -403,7 +405,7 @@ async def build_accounting(session, r: Report) -> None:
                 Stat("Boshqa xarajatlar", p["otherExpenses"]),
                 Stat("Boshqa daromadlar", p["otherIncome"]),
                 Stat("Operatsion foyda", p["operatingProfit"]),
-                Stat("Foyda solig'i", p["tax"]),
+                Stat("Soliqlar (foyda + aylanma)", p["tax"]),
                 Stat("Sof foyda", p["netProfit"]),
             ],
         )
@@ -535,7 +537,9 @@ async def build_taxes(session, r: Report) -> None:
             [
                 Stat(
                     "Soliq rejimi",
-                    "Aylanmadan olinadigan soliq" if t["regime"] == "turnover" else "QQS va foyda solig'i",
+                    {"turnover": "Aylanmadan olinadigan soliq", "vat_simple": "Soddalashtirilgan QQS va foyda solig'i"}.get(
+                        t["regime"], "QQS va foyda solig'i"
+                    ),
                     "text",
                 ),
                 Stat("Oylar", f"{month_label(months[0])} — {month_label(months[-1])}" if len(months) > 1

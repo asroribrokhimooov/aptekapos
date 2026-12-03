@@ -275,3 +275,46 @@ async def test_telegram_remembers_account(client, owner, monkeypatch):
     ).json()
     claims = pyjwt.decode(pw["accessToken"], options={"verify_signature": False})
     assert claims["rem"] is False and claims["exp"] - claims["iat"] <= 15 * 3600
+
+
+async def test_payroll_deduction_after_tax(client, owner):
+    """Ushlanma yalpi ish haqini va soliq bazasini kamaytirmaydi: qo'lga beriladigan summadan ayriladi."""
+    await fund(client, owner)
+    emp = (
+        await client.post("/api/payroll/employees", json={"fullName": "Vali", "salary": 2_000_000}, headers=owner)
+    ).json()
+    run = (await client.post("/api/payroll/runs", json={"period": last_month()}, headers=owner)).json()
+    line = next(x for x in run["lines"] if x["employeeId"] == emp["id"])
+    r = await client.patch(
+        f"/api/payroll/runs/{run['id']}", json={"lines": [{"id": line["id"], "deduction": 100_000}]}, headers=owner
+    )
+    assert r.status_code == 200, r.text
+    line = next(x for x in r.json()["lines"] if x["employeeId"] == emp["id"])
+    assert line["gross"] == 2_000_000
+    assert line["pit"] == 2_000_000 * 12 // 100
+    assert line["net"] == 2_000_000 - line["pit"] - 100_000
+    # Qo'lga beriladigandan katta ushlanma rad etiladi
+    r = await client.patch(
+        f"/api/payroll/runs/{run['id']}", json={"lines": [{"id": line["id"], "deduction": 1_900_000}]}, headers=owner
+    )
+    assert r.status_code == 422
+    r = await client.post(f"/api/payroll/runs/{run['id']}/post", headers=owner)
+    assert r.status_code == 200, r.text
+    assert await balance(client, owner, "9390") == -100_000  # jarima / zararni qoplash — daromad
+    e = (await client.get(f"/api/payroll/employees/{emp['id']}", headers=owner)).json()
+    assert e["balance"] == line["net"]
+    await integrity_ok(client, owner)
+
+
+async def test_payroll_expense_account_by_role(client, owner):
+    """Savdo xodimining ish haqi 9410 ga, ma'muriy xodimniki 9420 ga yoziladi."""
+    await fund(client, owner)
+    seller = {"fullName": "Sotuvchi", "salary": 1_000_000, "expenseAccount": "9410"}
+    assert (await client.post("/api/payroll/employees", json=seller, headers=owner)).json()["expenseAccount"] == "9410"
+    await client.post("/api/payroll/employees", json={"fullName": "Hisobchi", "salary": 2_000_000}, headers=owner)
+    run = (await client.post("/api/payroll/runs", json={"period": last_month()}, headers=owner)).json()
+    assert (await client.post(f"/api/payroll/runs/{run['id']}/post", headers=owner)).status_code == 200
+    social = 12 / 100
+    assert await balance(client, owner, "9410") == int(1_000_000 * (1 + social))
+    assert await balance(client, owner, "9420") == int(2_000_000 * (1 + social))
+    await integrity_ok(client, owner)

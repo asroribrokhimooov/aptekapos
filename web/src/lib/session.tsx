@@ -13,6 +13,7 @@ export type Area =
   | "products-write"
   | "stock"
   | "stock-write"
+  | "stock-docs"
   | "purchases"
   | "suppliers"
   | "customers"
@@ -36,14 +37,15 @@ const STOCK: Role[] = ["owner", "manager", "storekeeper"];
 const rules: Record<Area, Role[]> = {
   dashboard: ALL,
   pos: ["owner", "manager", "cashier"],
-  sales: ALL,
+  sales: ["owner", "manager", "cashier", "accountant"],
   products: ALL,
   "products-write": STOCK,
   stock: ALL,
   "stock-write": STOCK,
+  "stock-docs": [...STOCK, "accountant"], // ko'rish: buxgalter ham (backend: COSTS)
   purchases: [...STOCK, "accountant"],
   suppliers: [...STOCK, "accountant"],
-  customers: ALL,
+  customers: ["owner", "manager", "cashier", "accountant"],
   shifts: ["owner", "manager", "accountant", "cashier"],
   cash: [...FINANCE, "cashier"],
   payroll: ["owner", "accountant"],

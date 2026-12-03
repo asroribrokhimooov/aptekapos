@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import throttle
 from app.config import get_settings
 from app.db import get_session
-from app.models import User
+from app.models import AuthSession, User
 from app.security import decode_token, matching
 
 Session = Annotated[AsyncSession, Depends(get_session)]
@@ -106,6 +106,13 @@ async def require_user(
     user = await session.get(User, int(payload["sub"]))
     if not user or not user.is_active or payload.get("ver") != user.token_version:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sessiya tugagan, qayta kiring")
+    sid = payload.get("sid")
+    if sid:
+        # Qurilma profildan «chiqarilgan» bo'lsa — token muddati tugamagan bo'lsa ham ishlamaydi
+        auth_session = await session.get(AuthSession, str(sid))
+        if not auth_session or auth_session.user_id != user.id or auth_session.revoked_at is not None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Bu qurilmadagi sessiya yopilgan, qayta kiring")
+        request.state.auth_session = auth_session
     if payload.get("setup") and request.url.path not in SETUP_PATHS:
         # Telegram orqali birinchi kirish: login va parol yaratilmaguncha panelning boshqa qismlari yopiq
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Avval o'zingizga login va parol yarating")

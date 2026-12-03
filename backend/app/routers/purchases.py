@@ -36,6 +36,15 @@ class PurchaseIn(In):
     lines: list[LineIn] = Field(default_factory=list, max_length=MAX_LINES)
 
 
+ESF_STATUS = {"none": "ESF yo'q", "pending": "Kutilmoqda", "confirmed": "Tasdiqlangan", "rejected": "Rad etilgan"}
+
+
+class EsfIn(In):
+    esf_number: str = Field(default="", max_length=60)
+    esf_date: Day | None = None
+    esf_status: Literal["none", "pending", "confirmed", "rejected"] = "none"
+
+
 class PostIn(In):
     paid_now: Money = 0
     pay_method: PayMethod = "cash"
@@ -57,6 +66,10 @@ def purchase_out(p: Purchase, full: bool = True) -> dict:
         "linesCount": len(p.lines),
         "createdAt": iso(p.created_at),
         "postedAt": iso(p.posted_at),
+        "esfNumber": p.esf_number or "",
+        "esfDate": iso(p.esf_date),
+        "esfStatus": p.esf_status or "none",
+        "esfLabel": ESF_STATUS.get(p.esf_status or "none", ""),
     }
     if full:
         out["lines"] = [
@@ -162,6 +175,18 @@ async def purchase_update(pid: int, data: PurchaseIn, session: Session, request:
     p.doc_number, p.doc_date, p.note = data.doc_number, data.doc_date, data.note
     p.lines = await _lines(session, data)
     record(session, request, "purchase.update", p.number, {"lines": len(p.lines)})
+    await session.commit()
+    return purchase_out(await _get(session, pid))
+
+
+@router.patch("/{pid}/esf")
+async def purchase_esf(pid: int, data: EsfIn, session: Session, request: Request):
+    """ESF (elektron hisob-faktura) raqami, sanasi va holati — kirim o'tkazilgandan keyin ham kiritiladi."""
+    p = await _get(session, pid)
+    if data.esf_status in ("pending", "confirmed") and not data.esf_number.strip():
+        raise HTTPException(422, "ESF raqamini kiriting")
+    p.esf_number, p.esf_date, p.esf_status = data.esf_number.strip(), data.esf_date, data.esf_status
+    record(session, request, "purchase.esf", p.number, {"esf": p.esf_number, "status": p.esf_status})
     await session.commit()
     return purchase_out(await _get(session, pid))
 

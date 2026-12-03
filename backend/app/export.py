@@ -838,13 +838,21 @@ def write_package(target: Path, reports: list[Report], plan: Plan, db_file: Path
                     path = f"{folder}/{name}"
                     z.writestr(path, data)
                     manifest["files"].append(path)
+        doc_files: dict[str, str] = {}
         if docs:
             used: set[str] = set()
             for d, data in docs:
                 path = unique_path(used, "Hujjatlar/fayllar/" + folder_name(CATEGORIES.get(d.category, d.category)), d)
                 z.writestr(path, data)
                 manifest["files"].append(path)
+                if d.sha256:
+                    doc_files.setdefault(d.sha256, path)
         if db_file:
+            from app.backup import add_docs
+
+            # Tiklash uchun: paketda hali yo'q hujjat fayllari xesh nomi bilan
+            add_docs(z, db_file, skip=set(doc_files))
+            manifest["docFiles"] = doc_files
             sha = hashlib.sha256()
             with db_file.open("rb") as f:
                 for chunk in iter(lambda: f.read(1024 * 1024), b""):

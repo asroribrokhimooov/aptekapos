@@ -2,7 +2,7 @@
 
 import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, Download, Loader2, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { download } from "@/lib/api";
 import { cn, daysAgo, formatNumber, formatPrice, isoDate, monthStart, parseMoney } from "@/lib/utils";
 
@@ -10,8 +10,8 @@ type Variant = "primary" | "soft" | "ghost" | "danger" | "ok";
 
 export const buttonStyles = (variant: Variant = "primary", className?: string) =>
   cn(
-    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[14px] font-medium whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4",
-    variant === "primary" && "bg-ink text-inverse hover:opacity-90 active:scale-[0.98]",
+    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[14px] font-medium whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:active:scale-100 [&_svg]:size-4",
+    variant === "primary" && "bg-ink text-inverse hover:opacity-90 active:scale-[0.98] dark:bg-brass dark:text-[#0d2321]",
     variant === "ok" && "bg-ok text-white hover:opacity-90 active:scale-[0.98] dark:text-[#10241b]",
     variant === "soft" && "neu-press text-ink",
     variant === "ghost" && "text-ink hover:bg-sunken",
@@ -94,7 +94,7 @@ export function Card({ className, children, title, actions }: { className?: stri
 
 export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="flex cursor-pointer items-start gap-3 text-left text-[14px]">
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="-my-1.5 flex min-h-10 cursor-pointer items-start gap-3 py-1.5 text-left text-[14px]">
       <span className={cn("neu-inset relative mt-0.5 h-7 w-12 shrink-0 rounded-full transition-colors", checked && "bg-ink")}>
         <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-raised shadow-soft-sm transition-transform duration-200", checked && "translate-x-5")} />
       </span>
@@ -115,7 +115,7 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
         "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap",
         tone === "neutral" && "neu-inset text-muted",
         tone === "ok" && "neu-inset text-ok",
-        tone === "warn" && "neu-inset text-brass",
+        tone === "warn" && "neu-inset text-warn",
         tone === "bad" && "neu-inset text-sale",
         tone === "accent" && "neu-inset text-brass",
         tone === "ink" && "bg-ink text-inverse",
@@ -143,7 +143,7 @@ export function Stat({ label, value, hint, tone, className }: { label: string; v
   return (
     <div className={cn("neu lift min-w-0 rounded-[20px] p-4", className)}>
       <p className="text-[12.5px] text-muted">{label}</p>
-      <p className={cn("text-price text-title mt-1 truncate text-[22px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-brass")}>{value}</p>
+      <p className={cn("text-price text-title mt-1 text-[clamp(17px,4.6vw,22px)] leading-tight text-balance", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
       {hint && <div className="mt-1 text-[12px] text-muted">{hint}</div>}
     </div>
   );
@@ -175,9 +175,44 @@ export function Loading({ label = "Yuklanmoqda…", rows = 4 }: { label?: string
   );
 }
 
+/** Gorizontal aylanadigan qator: sig'magan tomonida chet xiralashadi («davomi bor»), tanlangan band ko'rinishga suriladi. */
+function useXFade<E extends HTMLElement>(active?: unknown) {
+  const ref = useRef<E>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [measure]);
+  useEffect(() => {
+    const el = ref.current;
+    const on = el?.querySelector<HTMLElement>('[aria-checked="true"], [data-active="true"]');
+    if (!el || !on || el.scrollWidth <= el.clientWidth) return;
+    // Faqat qatorning o'zi suriladi (sahifa emas)
+    const target = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+    el.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+  }, [active]);
+  return { ref, fade: cn(edges.left && "x-fade-left", edges.right && "x-fade-right") };
+}
+
 export function Segmented<T extends string>({ value, onChange, options, label, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string; className?: string }) {
+  const { ref, fade } = useXFade<HTMLDivElement>(value);
   return (
-    <div role="radiogroup" aria-label={label} className={cn("neu-inset scrollbar-none flex max-w-full gap-1 overflow-x-auto rounded-full p-1", className)}>
+    <div ref={ref} role="radiogroup" aria-label={label} className={cn("neu-inset scrollbar-none flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-full p-1", fade, className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -332,18 +367,147 @@ export const presets: { key: string; label: string; range: () => Range }[] = [
   { key: "year", label: "Shu yil", range: () => ({ from: `${new Date().getFullYear()}-01-01`, to: isoDate() }) },
 ];
 
+// ---------------------------------------------------------------- Sana kiritish (kk.oo.yyyy)
+
+const isoToText = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : "");
+
+function maskDate(raw: string) {
+  const d = raw.replace(/\D/g, "").slice(0, 8);
+  return d.slice(0, 2) + (d.length > 2 ? `.${d.slice(2, 4)}` : "") + (d.length > 4 ? `.${d.slice(4)}` : "");
+}
+
+/** "31.12.2026" → "2026-12-31"; noto'g'ri sana (31.02) — null. */
+export function textToIso(text: string): string | null {
+  const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(text);
+  if (!m) return null;
+  const [, dd, mm, yyyy] = m;
+  const d = new Date(Number(yyyy), Number(mm) - 1, Number(dd));
+  if (d.getFullYear() !== Number(yyyy) || d.getMonth() !== Number(mm) - 1 || d.getDate() !== Number(dd) || Number(yyyy) < 1900) return null;
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+type DateInputProps = { value: string; onChange: (iso: string) => void; min?: string; max?: string; required?: boolean; className?: string; inputClassName?: string; "aria-label"?: string; autoFocus?: boolean };
+
+/**
+ * Sana maydoni: har doim kk.oo.yyyy ko'rinishida (brauzer tiliga bog'liq emas), qo'lda yozish yoki kalendardan tanlash.
+ * Qiymat ISO (yyyy-mm-dd) yoki bo'sh qator.
+ */
+export function DateInput({ value, onChange, min, max, required, className, inputClassName, autoFocus, "aria-label": ariaLabel }: DateInputProps) {
+  const [text, setText] = useState(() => isoToText(value));
+  const [seen, setSeen] = useState(value);
+  const picker = useRef<HTMLInputElement>(null);
+  if (value !== seen) {
+    setSeen(value);
+    setText(isoToText(value));
+  }
+  const iso = textToIso(text);
+  const outside = iso !== null && ((min && iso < min) || (max && iso > max));
+  const invalid = text.length === 10 && (iso === null || Boolean(outside));
+  return (
+    <div className={cn("relative min-w-0", className)}>
+      <input
+        value={text}
+        inputMode="numeric"
+        autoComplete="off"
+        autoFocus={autoFocus}
+        placeholder="kk.oo.yyyy"
+        aria-label={ariaLabel}
+        aria-invalid={invalid || undefined}
+        onChange={(e) => {
+          const next = maskDate(e.target.value);
+          setText(next);
+          if (!next && !required) onChange("");
+          const parsed = textToIso(next);
+          if (parsed && !(min && parsed < min) && !(max && parsed > max)) onChange(parsed);
+        }}
+        onBlur={() => {
+          if (text && (!iso || outside)) setText(isoToText(value));
+        }}
+        className={cn(inputBase, "text-price h-12 pr-11 text-[14px]", inputClassName, invalid && "outline-2 outline-sale")}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Kalendardan tanlash"
+        onClick={() => {
+          const el = picker.current;
+          if (!el) return;
+          try {
+            el.showPicker();
+          } catch {
+            el.focus();
+          }
+        }}
+        className="absolute top-1/2 right-1.5 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-ink"
+      >
+        <CalendarDays className="size-4" />
+      </button>
+      <input ref={picker} type="date" tabIndex={-1} aria-hidden value={value} min={min} max={max} onChange={(e) => onChange(e.target.value)} className="pointer-events-none absolute right-0 bottom-0 size-px opacity-0" />
+    </div>
+  );
+}
+
+const MONTHS = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
+
+export const monthLabel = (ym: string) => (/^\d{4}-\d{2}$/.test(ym) ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}` : ym);
+
+/** Oy tanlash: «Dekabr 2026», oldingi/keyingi oy tugmalari (brauzerning «2026 M12» ko'rinishi o'rniga). */
+export function MonthInput({ value, onChange, max, className }: { value: string; onChange: (ym: string) => void; max?: string; className?: string }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const shift = (n: number) => {
+    const d = new Date(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1 + n, 1);
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (!max || ym <= max) onChange(ym);
+  };
+  const atMax = Boolean(max && value >= max);
+  return (
+    <div className={cn("neu-inset relative inline-flex h-11 items-center rounded-full p-1", className)}>
+      <button type="button" aria-label="Oldingi oy" onClick={() => shift(-1)} className="grid size-9 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-ink">
+        <ChevronLeft className="size-4" />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          try {
+            picker.current?.showPicker();
+          } catch {
+            picker.current?.focus();
+          }
+        }}
+        className="min-w-32 cursor-pointer px-2 text-center text-[14px] font-medium"
+        aria-label="Oyni tanlash"
+      >
+        {monthLabel(value)}
+      </button>
+      <button
+        type="button"
+        aria-label="Keyingi oy"
+        disabled={atMax}
+        onClick={() => shift(1)}
+        className="grid size-9 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+      >
+        <ChevronRight className="size-4" />
+      </button>
+      <input ref={picker} type="month" tabIndex={-1} aria-hidden value={value} max={max} onChange={(e) => e.target.value && onChange(e.target.value)} className="pointer-events-none absolute bottom-0 left-1/2 size-px opacity-0" />
+    </div>
+  );
+}
+
 export function DateRange({ value, onChange, className }: { value: Range; onChange: (r: Range) => void; className?: string }) {
   const active = presets.find((p) => {
     const r = p.range();
     return r.from === value.from && r.to === value.to;
   })?.key;
+  const { ref, fade } = useXFade<HTMLDivElement>(active);
   return (
-    <div className={cn("flex flex-wrap items-center gap-2", className)}>
-      <div className="neu-inset scrollbar-none flex max-w-full gap-1 overflow-x-auto rounded-full p-1">
+    <div className={cn("flex max-w-full min-w-0 flex-wrap items-center gap-2", className)}>
+      <div ref={ref} className={cn("neu-inset scrollbar-none flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-full p-1", fade)}>
         {presets.map((p) => (
           <button
             key={p.key}
             type="button"
+            data-active={active === p.key}
+            aria-pressed={active === p.key}
             onClick={() => onChange(p.range())}
             className={cn("h-8 shrink-0 cursor-pointer rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap text-muted", active === p.key && "bg-raised text-ink shadow-soft-sm")}
           >
@@ -351,10 +515,10 @@ export function DateRange({ value, onChange, className }: { value: Range; onChan
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-1.5">
-        <input type="date" value={value.from} max={value.to} onChange={(e) => e.target.value && onChange({ ...value, from: e.target.value })} className="neu-inset h-10 rounded-full px-3 text-[13px]" aria-label="Boshlanish" />
+      <div className="flex min-w-0 items-center gap-1.5">
+        <DateInput required value={value.from} max={value.to} onChange={(v) => v && onChange({ ...value, from: v })} className="w-[9.5rem]" inputClassName="h-10 rounded-full pl-3.5" aria-label="Boshlanish" />
         <span className="text-muted">—</span>
-        <input type="date" value={value.to} min={value.from} onChange={(e) => e.target.value && onChange({ ...value, to: e.target.value })} className="neu-inset h-10 rounded-full px-3 text-[13px]" aria-label="Tugash" />
+        <DateInput required value={value.to} min={value.from} onChange={(v) => v && onChange({ ...value, to: v })} className="w-[9.5rem]" inputClassName="h-10 rounded-full pl-3.5" aria-label="Tugash" />
       </div>
     </div>
   );

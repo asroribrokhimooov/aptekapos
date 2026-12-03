@@ -2,10 +2,11 @@
 
 from datetime import date, datetime
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 
-from app import integrity, xlsx
+from app import forms, integrity, xlsx
+from app.db import today
 from app.deps import Session, UserDep
 from app.ledger import ACCOUNTS, GROUPS
 from app.models import JournalEntry, JournalLine, User
@@ -15,6 +16,14 @@ router = APIRouter(prefix="/api/accounting", tags=["accounting"], dependencies=[
 
 
 async def turnovers(session, start: datetime | None, end: datetime) -> dict[str, tuple[int, int]]:
+    """Hisoblar aylanmasi [start, end). start=None — ish boshidan: oxirgi yopilgan oy snapshoti + keyingi yozuvlar."""
+    base = None
+    if start is None:
+        from app.ledger import snapshot_before
+
+        base = await snapshot_before(session, end)
+        if base is not None:
+            start = base.cutoff
     stmt = (
         select(
             JournalLine.account,
@@ -27,7 +36,12 @@ async def turnovers(session, start: datetime | None, end: datetime) -> dict[str,
     )
     if start is not None:
         stmt = stmt.where(JournalEntry.date >= start)
-    return {a: (int(d), int(c)) for a, d, c in (await session.execute(stmt)).all()}
+    out = {a: (int(d), int(c)) for a, d, c in (await session.execute(stmt)).all()}
+    if base is not None:
+        for a, (d, c) in base.data.items():
+            od, oc = out.get(a, (0, 0))
+            out[a] = (od + int(d), oc + int(c))
+    return out
 
 
 def _side(code: str, debit: int, credit: int) -> tuple[int, int]:
@@ -79,9 +93,11 @@ async def pnl(session, start: datetime, end: datetime) -> dict:
     cogs = debit_net("9120")
     gross = net_revenue - cogs
     selling, admin, other_exp = debit_net("9410"), debit_net("9420"), debit_net("9430")
-    other_income = credit_net("9390")
+    # 9310 — asosiy vositani sotishdan foyda (9210 oraliq hisobidan natija)
+    other_income = credit_net("9390") + credit_net("9310")
     operating = gross - selling - admin - other_exp + other_income
-    tax = debit_net("9810")
+    profit_tax, other_taxes = debit_net("9810"), debit_net("9820")
+    tax = profit_tax + other_taxes
     return {
         "revenue": revenue,
         "returns": returns,
@@ -92,10 +108,13 @@ async def pnl(session, start: datetime, end: datetime) -> dict:
         "sellingExpenses": selling,
         "adminExpenses": admin,
         "otherExpenses": other_exp,
+        "periodExpenses": selling + admin + other_exp,
         "otherIncome": other_income,
         "operatingProfit": operating,
         "profitBeforeTax": operating,
         "tax": tax,
+        "profitTax": profit_tax,
+        "otherTaxes": other_taxes,
         "netProfit": operating - tax,
     }
 
@@ -120,14 +139,20 @@ async def balance_sheet(session, on: date) -> dict:
     liabilities = [
         {"code": c, "name": n, "amount": -bal(c)}
         for c, (n, k) in ACCOUNTS.items()
-        if k == "L" and (bal(c) or c in ("6010", "6410"))
+        if k == "L" and (bal(c) or c == "6010")
     ]
     retained = -bal("8710")
-    # Yopilmagan daromad/xarajat hisoblari (joriy foyda)
-    current = -sum(bal(c) for c, (_, k) in ACCOUNTS.items() if k in ("R", "X"))
+    contributed = -bal("8330")
+    # Daromad/xarajat hisoblari yil oxirida yopiladi: o'tgan yillar natijasi taqsimlanmagan foydaga, joriy yilniki alohida
+    year_t = await turnovers(session, datetime(on.year, 1, 1), end)
+    result_all = -sum(bal(c) for c, (_, k) in ACCOUNTS.items() if k in ("R", "X"))
+    current = sum(c - d for code, (d, c) in year_t.items() if ACCOUNTS.get(code, ("", ""))[1] in ("R", "X"))
+    prior = result_all - current
     equity = [
-        {"code": "8710", "name": "Ta'sischi mablag'i / o'tgan davr foydasi", "amount": retained},
-        {"code": "", "name": "Joriy davr sof foydasi", "amount": current},
+        *([{"code": "8330", "name": ACCOUNTS["8330"][0], "amount": contributed}] if contributed else []),
+        {"code": "8710", "name": "Taqsimlanmagan foyda: boshlang'ich qoldiqlar va egasi olgan pul", "amount": retained},
+        *([{"code": "8710", "name": "O'tgan yillar sof foydasi (zarari)", "amount": prior}] if prior else []),
+        {"code": "", "name": f"Joriy yil ({on.year}) sof foydasi", "amount": current},
     ]
     ta = sum(a["amount"] for a in assets)
     tl = sum(a["amount"] for a in liabilities)
@@ -267,7 +292,6 @@ async def get_trial_balance(
 
 @router.get("/balance-sheet")
 async def get_balance_sheet(session: Session, on: date | None = None, format: str = "json"):
-    from app.db import today
 
     data = await balance_sheet(session, on or today())
     if format == "xlsx":
@@ -293,19 +317,23 @@ async def get_balance_sheet(session: Session, on: date | None = None, format: st
     return data
 
 
+# 2-shakl satr kodlari (Moliya vazirligining 140-son buyrug'i shakli); moliyaviy faoliyat (110–210) va favqulodda
+# moddalar (230) dorixonada yo'q — to'liq shakl «Rasmiy shakllar» bo'limida (app/forms.py)
 PNL_ROWS = [
     ("010", "Mahsulot (tovar) sotishdan sof tushum", "netRevenue"),
-    ("011", "  shu jumladan: sotuv", "revenue"),
-    ("012", "  qaytarilgan tovarlar", "returns"),
+    ("", "  shu jumladan: sotuv", "revenue"),
+    ("", "  qaytarilgan tovarlar", "returns"),
     ("020", "Sotilgan tovarlar tannarxi", "cogs"),
     ("030", "Yalpi foyda", "grossProfit"),
-    ("040", "Davr xarajatlari: sotish", "sellingExpenses"),
-    ("050", "Davr xarajatlari: ma'muriy", "adminExpenses"),
-    ("060", "Boshqa operatsion xarajatlar", "otherExpenses"),
-    ("090", "Boshqa operatsion daromadlar", "otherIncome"),
-    ("100", "Asosiy faoliyat foydasi", "operatingProfit"),
-    ("240", "Soliq to'lagunga qadar foyda", "profitBeforeTax"),
-    ("250", "Soliq xarajatlari", "tax"),
+    ("040", "Davr xarajatlari, jami", "periodExpenses"),
+    ("050", "  shu jumladan: sotish xarajatlari", "sellingExpenses"),
+    ("060", "  ma'muriy xarajatlar", "adminExpenses"),
+    ("070", "  boshqa operatsion xarajatlar", "otherExpenses"),
+    ("090", "Asosiy faoliyatning boshqa daromadlari", "otherIncome"),
+    ("100", "Asosiy faoliyatning foydasi", "operatingProfit"),
+    ("240", "Daromad (foyda) solig'ini to'lagunga qadar foyda", "profitBeforeTax"),
+    ("250", "Daromad (foyda) solig'i", "profitTax"),
+    ("260", "Foydadan boshqa soliqlar va yig'imlar (aylanma solig'i)", "otherTaxes"),
     ("270", "Hisobot davrining sof foydasi", "netProfit"),
 ]
 
@@ -385,6 +413,32 @@ async def account_card(
         "closing": running,
         "items": items,
     }
+
+
+@router.get("/forms/{form}")
+async def official_form(
+    form: int, session: Session, year: int | None = Query(None, ge=2000, le=2100), format: str = "json"
+):
+    """Rasmiy moliyaviy hisobot shakllari: 1 (balans), 2 (moliyaviy natijalar), 4 (pul oqimlari), 5 (kapital)."""
+    if form not in forms.TITLES:
+        raise HTTPException(404, "Shakl topilmadi: 1, 2, 4 yoki 5")
+    data = await forms.build(session, form, year or today().year)
+    if format == "xlsx":
+        out = xlsx.workbook(
+            data["title"],
+            ["Satr kodi", "Ko'rsatkich", *data["columns"]],
+            [
+                [
+                    r["code"],
+                    ("    " if r["kind"] == "sub" else "") + r["name"],
+                    *(r["values"] or [None] * len(data["columns"])),
+                ]
+                for r in data["rows"]
+            ],
+            subtitle=f"{data['from']} — {data['to']}",
+        )
+        return xlsx.response(out, f"{form}-shakl-{data['year']}.xlsx")
+    return data
 
 
 @router.get("/integrity")

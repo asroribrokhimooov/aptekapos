@@ -11,19 +11,26 @@ if not exist "%~dp0backend\.env" (
   exit /b 1
 )
 
-echo [1/4] Server (backend) ishga tushmoqda...
-rem /k - server xato bilan to'xtasa, oyna yopilmaydi va sababi ko'rinib turadi
-start "Ubox POS server" /min cmd /k "cd /d "%~dp0backend" && uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-server-header"
-
-echo [2/4] Panel ishga tushmoqda...
-if not exist "%~dp0web\.next\BUILD_ID" (
+echo [1/4] Panel (statik fayllar)...
+if not exist "%~dp0web\out\pos\index.html" (
   echo Panel birinchi marta yig'ilmoqda, bir necha daqiqa kuting...
   pushd "%~dp0web"
   call pnpm install --frozen-lockfile
-  call pnpm build
+  call node scripts\build-local.mjs
   popd
 )
-start "Ubox POS panel" /min cmd /k "cd /d "%~dp0web" && pnpm start"
+if not exist "%~dp0web\out\pos\index.html" (
+  echo XATO: panel yig'ilmadi. Yuqoridagi xabarni o'qing.
+  pause
+  exit /b 1
+)
+
+echo [2/4] Server (backend + panel) ishga tushmoqda...
+rem Panelni backend o'zi beradi (http://localhost:8000): sahifalar qat'iy CSP bilan, alohida panel serveri kerak emas.
+rem Muhit o'zgaruvchisi yangi oynaga meros bo'lib o'tadi.
+set "WEB_DIR=%~dp0web\out"
+rem /k - server xato bilan to'xtasa, oyna yopilmaydi va sababi ko'rinib turadi
+start "Ubox POS server" /min cmd /k "cd /d "%~dp0backend" && uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-server-header"
 
 echo [3/4] Telegram bot...
 findstr /r /c:"^BOT_TOKEN=..*" "%~dp0bot\.env" >nul 2>&1

@@ -24,6 +24,32 @@ export const auth = {
   },
 };
 
+/** Oddiy/standart parol bilan kirilgan: panelda «parolni almashtiring» ogohlantiruvi (shu sessiya davomida). */
+const WEAK_KEY = "aptekapos-weak-password";
+const weakListeners = new Set<() => void>();
+export const weakFlag = {
+  get(): boolean {
+    try {
+      return sessionStorage.getItem(WEAK_KEY) === "1";
+    } catch {
+      return false;
+    }
+  },
+  set(on: boolean) {
+    try {
+      if (on) sessionStorage.setItem(WEAK_KEY, "1");
+      else sessionStorage.removeItem(WEAK_KEY);
+    } catch {}
+    weakListeners.forEach((f) => f());
+  },
+  subscribe(f: () => void) {
+    weakListeners.add(f);
+    return () => {
+      weakListeners.delete(f);
+    };
+  },
+};
+
 /** Shu qurilmada oxirgi kirgan foydalanuvchi (parol emas!) — chiqqandan keyin bir bosishda qaytish uchun. */
 export type LastLogin = { username: string; name: string; method: "telegram" | "password" | "pin" };
 const LAST_KEY = "aptekapos-last-login";
@@ -168,6 +194,8 @@ export type User = {
   notify: boolean;
   hasPin: boolean;
   credentialsSet?: boolean;
+  /** Ega hali o'rnatuvchidagi standart parol bilan — darhol almashtirish kerak */
+  mustChangePassword?: boolean;
   /** Telegram orqali birinchi kirish: login va parol yaratilmaguncha panel yopiq */
   setupRequired?: boolean;
   isActive: boolean;
@@ -181,6 +209,8 @@ export type Stock = { total: number; sellable: number; expired: number; /** kass
 
 export type Product = {
   id: number;
+  /** Omborda harakati bor: asosiy birlik va koeffitsiyentlar qulflanadi (faqat bitta tovar so'rovida) */
+  hasMoves?: boolean;
   name: string;
   code: string | null;
   categoryId: number | null;
@@ -195,6 +225,15 @@ export type Product = {
   marked: boolean;
   prescription: boolean;
   storage: string;
+  registrationNo: string;
+  country: string;
+  dosageForm: string;
+  storageMin: number | null;
+  storageMax: number | null;
+  /** Oziq-ovqat uchun hayvon: so'yishgacha / sutgacha kutish (karantin), kun */
+  withdrawalMeat: number | null;
+  withdrawalMilk: number | null;
+  nonReturnable: boolean;
   minStock: number;
   note: string;
   isActive: boolean;
@@ -230,6 +269,8 @@ export type SaleLine = {
   id: number;
   productId: number;
   name: string;
+  /** Karantin (so'yish / sutgacha kutish): «go'sht 28 kun, sut 4 kun» */
+  withdrawal?: string;
   unitName: string;
   factor: number;
   qty: number;
@@ -275,6 +316,8 @@ export type Sale = {
   shiftId: number | null;
   cashier: string | null;
   customerId: number | null;
+  /** Retseptli preparat sotilgan bo'lsa: retseptlar jurnali yozuvi */
+  prescription?: { vet: string; number: string; date: string | null; owner: string; animal: string; products: string[] } | null;
   customer: string | null;
   customerPhone: string | null;
   customerDebt: number | null;
@@ -336,7 +379,7 @@ export type ShiftReport = {
   grossProfit: number | null;
   cashMoves: { kind: string; label: string; amount: number }[];
   expectedCash: number;
-  fiscalPending?: { count: number; total: number; returnsCount: number; returnsTotal: number };
+  fiscalPending?: { count: number; total: number; returnsCount: number; returnsTotal: number; required?: boolean };
   products?: ShiftProduct[];
 };
 
@@ -359,9 +402,27 @@ export type Shift = {
   salesNet?: number;
 };
 
+export type TaxRegime = "turnover" | "vat" | "vat_simple";
+export const REGIME_LABELS: Record<TaxRegime, string> = { turnover: "Aylanma soliq", vat: "QQS + foyda soligʻi", vat_simple: "Soddalashtirilgan QQS (6%)" };
+
 export type Settings = {
   pharmacy: { name: string; legalName: string; inn: string; address: string; phone: string; receiptHeader: string; receiptFooter: string };
-  tax: { regime: "turnover" | "vat"; turnoverRate: number; vatRate: number; profitRate: number; pitRate: number; socialRate: number };
+  tax: {
+    regime: TaxRegime;
+    turnoverRate: number;
+    vatRate: number;
+    profitRate: number;
+    pitRate: number;
+    socialRate: number;
+    entity: "llc" | "sole";
+    thresholdBhm: number;
+    bhmValue: number;
+    simpleVatRate: number;
+    dividendRate: number;
+    soleSocialMonthly: number;
+    inpsRate: number;
+  };
+  acquiring: { cardFee: number; transferFee: number; autoSettle: boolean };
   pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; autoClose: boolean; returnDays: number };
   stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
   customers: { defaultCreditLimit: number; overdueDays: number };

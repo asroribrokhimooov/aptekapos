@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { Ban, CheckCircle2, Plus, Trash2 } from "lucide-react";
-import { api, type Product, type Supplier } from "@/lib/api";
+import { api, type Category, type Product, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
-import { Badge, Button, Card, Confirm, DateRange, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Table, Td, Th, useToast, type Range } from "@/components/ui";
+import { Badge, Button, Card, Confirm, DateInput, DateRange, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, type Range, Segmented, Table, Td, Th, useToast } from "@/components/ui";
 import { ProductSearch } from "@/components/pickers";
+import { QuickProduct } from "@/components/product-tools";
 
 type PLine = { id?: number; productId: number; product: string; baseUnit: string; unitName: string; factor: number; qty: number; cost: number; vatRate: number; total: number; batchNo: string; expiry: string | null; salePrice: number | null };
 type Purchase = {
@@ -25,8 +26,14 @@ type Purchase = {
   linesCount: number;
   createdAt: string;
   postedAt: string | null;
+  esfNumber: string;
+  esfDate: string | null;
+  esfStatus: EsfStatus;
+  esfLabel: string;
   lines?: PLine[];
 };
+type EsfStatus = "none" | "pending" | "confirmed" | "rejected";
+const esfTone = { none: "warn", pending: "warn", confirmed: "ok", rejected: "bad" } as const;
 
 const statusLabel = { draft: "Qoralama", posted: "Omborga oʻtkazilgan", cancelled: "Bekor qilingan" } as const;
 const statusTone = { draft: "warn", posted: "ok", cancelled: "bad" } as const;
@@ -106,7 +113,10 @@ export default function PurchasesPage() {
                     <Td right>{p.linesCount}</Td>
                     <Td right>{formatNumber(p.total)}</Td>
                     <Td>
-                      <Badge tone={statusTone[p.status]}>{statusLabel[p.status]}</Badge>
+                      <span className="flex flex-wrap gap-1">
+                        <Badge tone={statusTone[p.status]}>{statusLabel[p.status]}</Badge>
+                        {p.status === "posted" && p.vatTotal > 0 && p.esfStatus !== "confirmed" && <Badge tone={esfTone[p.esfStatus]}>ESF: {p.esfLabel.toLowerCase()}</Badge>}
+                      </span>
                     </Td>
                   </tr>
                 ))}
@@ -144,6 +154,8 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
   const [cancel, setCancel] = useState(false);
   const [del, setDel] = useState(false);
   const [newSupplier, setNewSupplier] = useState(false);
+  const [newProduct, setNewProduct] = useState(false);
+  const categories = useData(() => (newProduct ? api.get<Category[]>("/api/categories") : Promise.resolve(null)), [newProduct]);
 
   const p = doc.data;
   const editable = canWrite && (!p || p.status === "draft");
@@ -177,31 +189,33 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
   }, [needsDraft, p?.id]);
 
   const addProduct = (prod: Product) => {
-    if (!draft) return;
     const unit = [...prod.units].sort((a, b) => b.factor - a.factor)[0];
     const lastCost = prod.lastCost ? Math.round(prod.lastCost * unit.factor) : 0;
-    setDraft({
-      ...draft,
-      lines: [
-        ...draft.lines,
-        {
-          productId: prod.id,
-          product: prod.name,
-          baseUnit: prod.baseUnit,
-          unitName: unit.name,
-          factor: unit.factor,
-          unitId: unit.id,
-          units: prod.units,
-          qty: 1,
-          cost: lastCost,
-          vatRate: prod.vatRate,
-          total: lastCost,
-          batchNo: "",
-          expiry: null,
-          salePrice: null,
+    setDraft(
+      (draft) =>
+        draft && {
+          ...draft,
+          lines: [
+            ...draft.lines,
+            {
+              productId: prod.id,
+              product: prod.name,
+              baseUnit: prod.baseUnit,
+              unitName: unit.name,
+              factor: unit.factor,
+              unitId: unit.id,
+              units: prod.units,
+              qty: 1,
+              cost: lastCost,
+              vatRate: prod.vatRate,
+              total: lastCost,
+              batchNo: "",
+              expiry: null,
+              salePrice: null,
+            },
+          ],
         },
-      ],
-    });
+    );
   };
 
   const setLine = (i: number, patch: Partial<Draft["lines"][number]>) => draft && setDraft({ ...draft, lines: draft.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
@@ -316,15 +330,22 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
               <Input value={draft.docNumber} onChange={(e) => setDraft({ ...draft, docNumber: e.target.value })} />
             </Field>
             <Field label="Hujjat sanasi">
-              <Input type="date" value={draft.docDate} onChange={(e) => setDraft({ ...draft, docDate: e.target.value })} />
+              <DateInput value={draft.docDate} onChange={(v) => setDraft({ ...draft, docDate: v })} />
             </Field>
           </div>
           <div className="mt-4">
-            <ProductSearch onPick={addProduct} placeholder="Tovarni qoʻshish: nom yoki shtrix-kodni skanerlang" autoFocus />
+            <div className="flex gap-2">
+              <div className="min-w-0 flex-1">
+                <ProductSearch onPick={addProduct} placeholder="Tovarni qoʻshish: nom yoki shtrix-kodni skanerlang" autoFocus />
+              </div>
+              <Button variant="soft" className="h-12 shrink-0" onClick={() => setNewProduct(true)}>
+                <Plus /> <span className="max-sm:sr-only">Yangi tovar</span>
+              </Button>
+            </div>
           </div>
           {draft.lines.length === 0 ? (
             <div className="mt-4">
-              <Empty>Tovar qoʻshing. Yangi tovar boʻlsa — avval «Tovarlar» boʻlimida yarating.</Empty>
+              <Empty>Tovar qoʻshing. Roʻyxatda yoʻq boʻlsa — «Yangi tovar» tugmasi bilan shu yerda yarating.</Empty>
             </div>
           ) : (
             <Table className="mt-4">
@@ -367,21 +388,21 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
                         </select>
                       </Td>
                       <Td right>
-                        <Input inputMode="numeric" value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => setLine(i, { qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })} className="text-price h-10 w-20 text-right" />
+                        <Input aria-label="Miqdor" inputMode="numeric" value={l.qty} onFocus={(e) => e.target.select()} onChange={(e) => setLine(i, { qty: Math.max(1, Number(e.target.value.replace(/\D/g, "")) || 1) })} className="text-price h-10 w-20 text-right" />
                       </Td>
                       <Td right>
-                        <MoneyInput value={l.cost} onValue={(v) => setLine(i, { cost: v })} className="h-10 w-32 text-right" />
+                        <MoneyInput aria-label="Tan narxi" value={l.cost} onValue={(v) => setLine(i, { cost: v })} className="h-10 w-32 text-right" />
                       </Td>
                       <Td>
-                        <Input value={l.batchNo} onChange={(e) => setLine(i, { batchNo: e.target.value })} className="h-10 w-28" />
+                        <Input aria-label="Partiya raqami" value={l.batchNo} onChange={(e) => setLine(i, { batchNo: e.target.value })} className="h-10 w-28" />
                       </Td>
                       <Td>
-                        <Input type="date" value={l.expiry ?? ""} onChange={(e) => setLine(i, { expiry: e.target.value || null })} className={`h-10 w-40 ${!l.expiry ? "outline-1 outline-brass" : ""}`} />
+                        <DateInput value={l.expiry ?? ""} onChange={(v) => setLine(i, { expiry: v || null })} className="w-40" inputClassName={`h-10 ${!l.expiry ? "outline-1 outline-brass" : ""}`} aria-label="Yaroqlilik muddati" />
                       </Td>
                       <Td right>
-                        <MoneyInput value={l.salePrice ?? 0} onValue={(v) => setLine(i, { salePrice: v || null })} placeholder={suggested ? formatNumber(suggested) : "oʻzgarmaydi"} className="h-10 w-32 text-right" />
+                        <MoneyInput aria-label="Sotuv narxi" value={l.salePrice ?? 0} onValue={(v) => setLine(i, { salePrice: v || null })} placeholder={suggested ? formatNumber(suggested) : "oʻzgarmaydi"} className="h-10 w-32 text-right" />
                         {suggested > 0 && !l.salePrice && (
-                          <button type="button" onClick={() => setLine(i, { salePrice: suggested })} className="mt-1 block w-full cursor-pointer text-right text-[11px] text-muted underline decoration-dotted">
+                          <button type="button" onClick={() => setLine(i, { salePrice: suggested })} className="mt-1 block w-full cursor-pointer text-right text-[11.5px] text-muted underline decoration-dotted">
                             +{markup}% = {formatNumber(suggested)}
                           </button>
                         )}
@@ -418,6 +439,7 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
             {p.docDate && ` · ${formatDate(p.docDate)}`}
             {p.postedAt && ` · oʻtkazildi ${formatDateTime(p.postedAt)}`}
           </div>
+          {p.kind === "purchase" && p.status !== "draft" && <EsfBlock p={p} canWrite={canWrite} onSaved={() => (doc.reload(), onChanged())} />}
           <Table className="mt-4">
             <thead>
               <tr>
@@ -504,6 +526,7 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
           }
         }}
       />
+      {newProduct && categories.data && <QuickProduct noStock categories={categories.data} onClose={() => setNewProduct(false)} onSaved={async (prod) => addProduct(await api.get<Product>(`/api/products/${prod.id}`).catch(() => prod))} />}
       {newSupplier && (
         <SupplierQuick
           onClose={() => setNewSupplier(false)}
@@ -515,6 +538,64 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
         />
       )}
     </Modal>
+  );
+}
+
+/** Elektron hisob-faktura (ESF): kirim QQS faqat tasdiqlangan ESF bo'yicha hisobga olinadi. */
+function EsfBlock({ p, canWrite, onSaved }: { p: Purchase; canWrite: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [number, setNumber] = useState(p.esfNumber);
+  const [date, setDate] = useState(p.esfDate ?? "");
+  const [status, setStatus] = useState<EsfStatus>(p.esfStatus);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.patch(`/api/purchases/${p.id}/esf`, { esfNumber: number, esfDate: date || null, esfStatus: status });
+      toast("ESF saqlandi", "ok");
+      onSaved();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="neu-inset mt-4 rounded-2xl p-4">
+      <p className="mb-2 flex flex-wrap items-center gap-2 text-[14px] font-medium">
+        Elektron hisob-faktura (ESF)
+        <Badge tone={esfTone[p.esfStatus]}>{p.esfLabel}</Badge>
+        {p.vatTotal > 0 && <span className="text-[12.5px] font-normal text-muted">QQS {formatNumber(p.vatTotal)} soʻm — kirim QQSni hisobga olish uchun ESF tasdiqlangan boʻlishi shart</span>}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-[1fr_auto]">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="ESF raqami (Didox / Faktura.uz)">
+            <Input value={number} disabled={!canWrite} onChange={(e) => setNumber(e.target.value)} />
+          </Field>
+          <Field label="ESF sanasi">
+            <DateInput value={date} onChange={setDate} />
+          </Field>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          label="ESF holati"
+          value={status}
+          onChange={setStatus}
+          options={[
+            { value: "none", label: "Yoʻq" },
+            { value: "pending", label: "Kutilmoqda" },
+            { value: "confirmed", label: "Tasdiqlangan" },
+            { value: "rejected", label: "Rad etilgan" },
+          ]}
+        />
+        {canWrite && (
+          <Button variant="soft" busy={busy} onClick={save}>
+            ESF ni saqlash
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 

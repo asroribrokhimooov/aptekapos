@@ -36,17 +36,26 @@ function SalesContent() {
   const dq = useDebounced(q, 300);
   const [payment, setPayment] = useState("");
   const [status, setStatus] = useState("");
+  const [rx, setRx] = useState(false);
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<number | null>(null);
 
   const dates = fiscal ? {} : { from: range.from, to: range.to };
-  const params = { ...dates, q: dq, payment, status, fiscal };
-  const sales = useData(() => (tab === "sales" ? api.get<SalesOut>("/api/sales", { ...params, page, size: 50 }) : Promise.resolve(null)), [tab, range.from, range.to, dq, payment, status, fiscal, page]);
+  const params = { ...dates, q: dq, payment, status, fiscal, rx: rx || undefined };
+  const sales = useData(() => (tab === "sales" ? api.get<SalesOut>("/api/sales", { ...params, page, size: 50 }) : Promise.resolve(null)), [tab, range.from, range.to, dq, payment, status, fiscal, rx, page]);
   const returns = useData(() => (tab === "returns" ? api.get<SaleReturn[]>("/api/sales/returns", { ...dates, fiscal }) : Promise.resolve(null)), [tab, range.from, range.to, fiscal]);
 
   return (
     <>
-      <PageHeader title="Cheklar" description="Barcha sotuvlar, qaytarishlar va bekor qilingan cheklar" actions={tab === "sales" && <ExportButton path="/api/sales" params={params} />} />
+      <PageHeader title="Cheklar" description="Barcha sotuvlar, qaytarishlar va bekor qilingan cheklar" actions={
+          tab === "sales" && (
+            <div className="flex flex-wrap gap-2">
+              <ExportButton path="/api/sales" params={params} />
+              <ExportButton path="/api/reports/marking" params={dates} label="Markirovka kodlari" />
+            </div>
+          )
+        }
+      />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Segmented
           label="Boʻlim"
@@ -81,6 +90,20 @@ function SalesContent() {
             { value: "pending", label: "ERA'da urilmagan" },
           ]}
         />
+        {tab === "sales" && (
+          <label className="neu-press flex h-10 cursor-pointer items-center gap-2 rounded-full px-4 text-[13px]">
+            <input
+              type="checkbox"
+              checked={rx}
+              onChange={(e) => {
+                setRx(e.target.checked);
+                setPage(1);
+              }}
+              className="size-4 accent-[var(--color-brass)]"
+            />
+            Retseptlar jurnali
+          </label>
+        )}
       </div>
 
       {tab === "sales" ? (
@@ -95,7 +118,7 @@ function SalesContent() {
             <div className="mb-4 flex flex-wrap gap-3">
               <div className="relative min-w-56 flex-1">
                 <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-                <Input
+                <Input aria-label="Chek yoki fiskal raqami"
                   value={q}
                   onChange={(e) => {
                     setQ(e.target.value);
@@ -128,7 +151,32 @@ function SalesContent() {
               <Empty>Bu davrda chek yoʻq</Empty>
             ) : (
               <>
-                <Table>
+                {/* Telefonda — kartochkalar */}
+                <ul className="-mx-1 flex flex-col gap-2 md:hidden">
+                  {sales.data.items.map((s) => (
+                    <li key={s.id}>
+                      <button type="button" onClick={() => setOpenId(s.id)} className="neu-press flex w-full cursor-pointer flex-col gap-1 rounded-2xl px-4 py-3 text-left">
+                        <span className="flex items-center justify-between gap-3">
+                          <span className="text-price text-[14.5px] font-medium">№ {s.number}</span>
+                          <span className="text-price text-[15px] font-medium">{formatPrice(s.total)}</span>
+                        </span>
+                        <span className="flex items-center justify-between gap-3 text-[12.5px] text-muted">
+                          <span className="min-w-0 truncate">
+                            {formatDateTime(s.createdAt)} · {s.cashier}
+                            {s.customer ? ` · ${s.customer}` : ""}
+                          </span>
+                          <Badge tone={statusTone[s.status]}>{saleStatusLabel[s.status]}</Badge>
+                        </span>
+                        <span className="text-[12.5px]">
+                          {paymentSummary(s)}
+                          {s.returnedTotal > 0 && <span className="text-sale"> · qaytarilgan {formatNumber(s.returnedTotal)}</span>}
+                          {(s.fiscal.status === "pending" || s.fiscal.status === "error") && s.status !== "void" && <span className="text-warn"> · fiskal: {fiscalLabel(s.fiscal)}</span>}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <Table className="hidden md:block">
                   <thead>
                     <tr>
                       <Th>Chek</Th>
@@ -154,7 +202,7 @@ function SalesContent() {
                         </Td>
                         <Td>
                           <Badge tone={statusTone[s.status]}>{saleStatusLabel[s.status]}</Badge>
-                          {(s.fiscal.status === "pending" || s.fiscal.status === "error") && s.status !== "void" && <span className="mt-1 block text-[11px] text-brass">fiskal: {fiscalLabel(s.fiscal)}</span>}
+                          {(s.fiscal.status === "pending" || s.fiscal.status === "error") && s.status !== "void" && <span className="mt-1 block text-[12px] text-warn">fiskal: {fiscalLabel(s.fiscal)}</span>}
                         </Td>
                       </tr>
                     ))}
@@ -197,7 +245,7 @@ function SalesContent() {
                     <Td className="max-w-72 truncate text-[13px]">{r.lines.map((l) => `${l.name} ×${l.qty}`).join(", ")}</Td>
                     <Td className="text-muted">{r.reason || "—"}</Td>
                     <Td>{refundLabel(r)}</Td>
-                    <Td className={r.fiscal.status === "pending" || r.fiscal.status === "error" ? "text-brass" : "text-muted"}>{fiscalLabel(r.fiscal)}</Td>
+                    <Td className={r.fiscal.status === "pending" || r.fiscal.status === "error" ? "text-warn" : "text-muted"}>{fiscalLabel(r.fiscal)}</Td>
                     <Td right className="text-sale">
                       −{formatNumber(r.total)}
                     </Td>
@@ -324,7 +372,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
                   <Td>
                     {l.name}
                     {l.returnedQty > 0 && <span className="block text-[12px] text-sale">{l.returnedQty} qaytarilgan</span>}
-                    {l.markingCodes.length > 0 && <span className="block text-[11px] text-muted">markirovka: {l.markingCodes.length} ta</span>}
+                    {l.markingCodes.length > 0 && <span className="block text-[11.5px] text-muted">markirovka: {l.markingCodes.length} ta</span>}
                   </Td>
                   <Td right>
                     {l.qty} {l.unitName}
@@ -353,6 +401,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
               {sale.paidTransfer > 0 && <Row k="Oʻtkazma" v={formatPrice(sale.paidTransfer)} />}
               {sale.paidCredit > 0 && <Row k="Nasiya" v={formatPrice(sale.paidCredit)} />}
               <Row k="Fiskal (ERA)" v={fiscalLabel(sale.fiscal)} />
+              {sale.prescription && <Row k="Retsept" v={[sale.prescription.number && `№ ${sale.prescription.number}`, sale.prescription.vet, sale.prescription.owner && `egasi: ${sale.prescription.owner}`, sale.prescription.animal].filter(Boolean).join(" · ")} />}
               {sale.note && <p className="mt-2 text-[13px] text-muted">{sale.note}</p>}
             </div>
           </div>

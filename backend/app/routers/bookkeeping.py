@@ -274,12 +274,42 @@ async def doubtful(session: Session):
                 "name": c.name,
                 "phone": c.phone,
                 "debt": c.debt,
+                "overdue": getattr(c, "overdue", c.debt),
                 "debtSince": iso(c.debt_since),
                 "days": (today() - c.debt_since).days if c.debt_since else None,
             }
             for c in sorted(rows, key=lambda c: c.debt_since or today())
         ],
     }
+
+
+@router.get("/aging")
+async def receivables_aging(session: Session, format: str = "json"):
+    """Debitorlik qarzining yoshi: 0–30 / 31–60 / 61–90 / 90+ kun (har nasiya cheki bo'yicha, FIFO)."""
+    rows = await bookkeeping.aging(session, today())
+    labels = [b[0] for b in bookkeeping.AGING_BUCKETS]
+    items = [
+        {
+            "id": r["customer"].id,
+            "name": r["customer"].name,
+            "phone": r["customer"].phone,
+            "debt": r["debt"],
+            "buckets": r["buckets"],
+            "oldest": max((p["days"] for p in r["parts"]), default=0),
+            "parts": [{**p, "date": iso(p["date"])} for p in r["parts"]],
+        }
+        for r in rows
+    ]
+    totals = [sum(i["buckets"][k] for i in items) for k in range(len(labels))]
+    if format == "xlsx":
+        data = xlsx.workbook(
+            "Debitorlar yoshi",
+            ["Mijoz", "Telefon", "Qarz", *[f"{x} kun" for x in labels], "Eng eski, kun"],
+            [[i["name"], i["phone"], i["debt"], *i["buckets"], i["oldest"]] for i in items],
+            totals=["Jami", "", sum(i["debt"] for i in items), *totals, ""],
+        )
+        return xlsx.response(data, f"debitorlar-yoshi-{today():%Y-%m-%d}.xlsx")
+    return {"buckets": labels, "totals": totals, "total": sum(totals), "items": items}
 
 
 class BadDebtIn(In):
@@ -320,6 +350,16 @@ async def close(data: CloseIn, session: Session, me: Me, request: Request):
     record(session, request, "accounting.close", data.period, summary)
     await session.commit()
     return {"period": data.period, "summary": summary}
+
+
+@router.post("/reopen")
+async def reopen(data: CloseIn, session: Session, me: Me, request: Request):
+    """Yopilgan oyni qayta ochish: tuzatish kiritilgach, oy yana yopiladi. Jurnalda kim va qachon ochgani qoladi."""
+    if not await bookkeeping.reopen_month(session, data.period):
+        raise HTTPException(404, "Bu oy yopilmagan")
+    record(session, request, "accounting.reopen", data.period, {"by": me.username})
+    await session.commit()
+    return {"period": data.period, "reopened": True}
 
 
 # ---------------------------------------------------------------- tayyor hisobot to'plami

@@ -39,6 +39,9 @@ async def _shop(client, owner):
 
 
 async def test_manual_fiscal_without_scan_is_not_pending(client, owner):
+    # Sukut bo'yicha skanerlash ixtiyoriy — fiskal cheksiz sotuv «urilmagan» navbatiga tushmaydi
+    fresh = (await client.get("/api/settings", headers=owner)).json()
+    assert fresh["fiscal"]["requireScan"] is False
     p, sale = await _shop(client, owner)
     assert sale["fiscal"]["status"] == "none"
     cur = (await client.get("/api/shifts/current", headers=owner)).json()
@@ -112,6 +115,8 @@ async def test_full_backup_restore_continues(client, owner):
     res = await client.post("/api/backup/restore", files={"file": ("z.zip", package, "application/zip")}, headers=owner)
     assert res.status_code == 200, res.text
     assert res.json()["safety"].startswith("oldin-tiklash-")
+    # Tiklashdan oldingi barcha sessiyalar bekor bo'ladi
+    assert (await client.get("/api/auth/me", headers=owner)).status_code == 401
 
     login = await client.post("/api/auth/login", json={"username": "admin", "password": "apteka-admin"})
     h = {"Authorization": f"Bearer {login.json()['accessToken']}"}

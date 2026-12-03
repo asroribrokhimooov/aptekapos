@@ -31,7 +31,7 @@ const WEB_DIR = app.isPackaged ? path.join(process.resourcesPath, "web") : path.
 const ICON = path.join(__dirname, "build", "icon.png");
 
 // Ilova muhitidan serverga o'tib ketmasligi kerak bo'lgan sozlamalar (faqat .env va biz beradigan qiymatlar amal qiladi)
-const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "WEB_DIR", "API_URL", "STATE_FILE", "TELEGRAM_CLIENT_ID", "TELEGRAM_CLIENT_SECRET", "TELEGRAM_REDIRECT_URI", "RESET_BOT_TOKEN", "RESET_BOT_USERNAME"];
+const SETTING_KEYS = ["APTEKAPOS_DATA_DIR", "DEBUG", "DATABASE_URL", "SECRET_KEY", "CORS_ORIGINS", "TIMEZONE", "ADMIN_USERNAME", "ADMIN_PASSWORD", "ADMIN_PASSWORD_HASH", "ADMIN_RESET", "OWNER_TELEGRAM_ID", "BOT_TOKEN", "SERVICE_TOKEN", "ADMIN_CHAT_IDS", "ADMIN_IDS", "BACKUP_DIR", "DOCUMENTS_DIR", "WEB_DIR", "API_URL", "STATE_FILE", "TELEGRAM_CLIENT_ID", "TELEGRAM_CLIENT_SECRET", "TELEGRAM_REDIRECT_URI", "RESET_BOT_TOKEN", "RESET_BOT_USERNAME"];
 
 // Standart ega (yig'ishda default-owner.json dan; unda parolning faqat xeshi). Fayl bo'lmasa — tasodifiy parol yaratiladi.
 const DEFAULT_OWNER = (() => {
@@ -146,15 +146,18 @@ function childEnv(extra) {
   Object.assign(env, { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", APTEKA_PARENT_PID: String(process.pid) }, extra);
   if (!cfg.DATABASE_URL) env.DATABASE_URL = "sqlite+aiosqlite:///" + DB_FILE.replace(/\\/g, "/");
   if (!cfg.BACKUP_DIR) env.BACKUP_DIR = DEFAULT_BACKUPS;
+  // Hujjat fayllari (ustav, shartnomalar) — ma'lumotlar papkasida, baza yonida
+  if (!cfg.DOCUMENTS_DIR) env.DOCUMENTS_DIR = path.join(DATA, "documents");
   return env;
 }
 
-/** Standart ega: yangi bazada yaratiladi, eski bazada bir marta tiklanadi. .env da ADMIN_RESET bo'lsa — faqat o'sha amal qiladi. */
+/** Standart ega: faqat YANGI (bo'sh) bazada yaratiladi. Mavjud bazadagi ega paroli hech qachon standartga
+ * qaytarilmaydi (yangilanishda ham): standart parol hamma o'rnatuvchida bir xil, uni bilgan odam kirib olmasin.
+ * Standart parol bilan kirilganda panel uni darhol almashtirishni talab qiladi. Parol esdan chiqsa — .env dagi
+ * ADMIN_RESET (pastdagi izoh) yoki Telegram orqali tiklash. */
 function ownerEnv() {
   if (!DEFAULT_OWNER || readEnv().ADMIN_RESET) return {};
-  // Qiymat almashsa (1.1.6: yangi standart parol) — ega logini/paroli bir marta yangilanadi, keyin panelda
-  // almashtirilgan parol qaytib ketmaydi
-  return { ADMIN_USERNAME: DEFAULT_OWNER.username, ADMIN_PASSWORD_HASH: DEFAULT_OWNER.passwordHash, ADMIN_RESET: "desktop-default-2" };
+  return { ADMIN_USERNAME: DEFAULT_OWNER.username, ADMIN_PASSWORD_HASH: DEFAULT_OWNER.passwordHash };
 }
 
 function logStream(name) {

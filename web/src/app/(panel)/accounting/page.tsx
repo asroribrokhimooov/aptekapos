@@ -7,10 +7,11 @@ import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
 import { IntegrityCard } from "@/components/integrity";
 import { StatutoryCalendar } from "@/components/statutory";
+import { OfficialForms } from "@/components/official-forms";
 import { Assets, BookkeepingOverview, Debts, MonthClose, Shortages } from "@/components/bookkeeping";
-import { Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
+import { Card, DateInput, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, type Range, Segmented, Stat, Table, Td, Th } from "@/components/ui";
 
-type Tab = "overview" | "shortages" | "assets" | "debts" | "close" | "calendar" | "check" | "pnl" | "balance" | "trial" | "journal";
+type Tab = "overview" | "shortages" | "assets" | "debts" | "close" | "calendar" | "check" | "forms" | "pnl" | "balance" | "trial" | "journal";
 
 const WITH_RANGE: Tab[] = ["overview", "pnl", "trial", "journal"];
 
@@ -37,8 +38,9 @@ export default function AccountingPage() {
             { value: "close", label: "Oy yopish" },
             { value: "calendar", label: "Hisobot kalendari" },
             { value: "check", label: "Tekshiruv" },
-            { value: "pnl", label: "2-shakl" },
-            { value: "balance", label: "Balans (1-shakl)" },
+            { value: "forms", label: "Rasmiy shakllar" },
+            { value: "pnl", label: "Moliyaviy natijalar" },
+            { value: "balance", label: "Balans (hisoblar)" },
             { value: "trial", label: "Aylanma-saldo" },
             { value: "journal", label: "Jurnal" },
           ]}
@@ -53,6 +55,7 @@ export default function AccountingPage() {
         {tab === "close" && <MonthClose />}
         {tab === "calendar" && <StatutoryCalendar />}
         {tab === "check" && <IntegrityCard />}
+        {tab === "forms" && <OfficialForms />}
         {tab === "pnl" && <Pnl range={range} />}
         {tab === "balance" && <Balance onAccount={setCard} />}
         {tab === "trial" && <Trial range={range} onAccount={setCard} />}
@@ -76,7 +79,7 @@ function Pnl({ range }: { range: Range }) {
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Sof tushum" value={formatPrice(data.netRevenue)} />
         <Stat label="Yalpi foyda" value={formatPrice(data.grossProfit)} hint={`${data.grossMargin}% marja`} />
-        <Stat label="Soliq xarajati" value={formatPrice(data.tax)} />
+        <Stat label="Soliq xarajati (foyda + aylanma)" value={formatPrice(data.tax)} />
         <Stat label="Sof foyda" value={formatPrice(data.netProfit)} tone={data.netProfit < 0 ? "bad" : "ok"} />
       </div>
       <Card title="Moliyaviy natijalar toʻgʻrisida hisobot" actions={<ExportButton path="/api/accounting/pnl" params={range} />}>
@@ -90,7 +93,7 @@ function Pnl({ range }: { range: Range }) {
           </thead>
           <tbody>
             {data.rows.map((r) => (
-              <tr key={r.code} className={cn(strong.has(r.code) && "font-medium")}>
+              <tr key={r.key} className={cn(strong.has(r.code) && "font-medium")}>
                 <Td className="text-price text-muted">{r.code}</Td>
                 <Td className="whitespace-pre">{r.name}</Td>
                 <Td right className={cn(r.amount < 0 && "text-sale")}>
@@ -119,7 +122,7 @@ function Balance({ onAccount }: { onAccount: (c: string) => void }) {
       title="Buxgalteriya balansi"
       actions={
         <>
-          <Input type="date" value={on} onChange={(e) => e.target.value && setOn(e.target.value)} className="h-10 w-44" aria-label="Sana" />
+          <DateInput required value={on} onChange={(v) => v && setOn(v)} className="w-44" inputClassName="h-10" aria-label="Sana" />
           <ExportButton path="/api/accounting/balance-sheet" params={{ on }} />
         </>
       }

@@ -61,6 +61,35 @@ def extract(upload: Path, workdir: Path) -> Path:
     return target
 
 
+def import_docs(upload: Path) -> int:
+    """Zaxira paketidagi hujjat fayllarini joyiga qaytaradi (xeshi tekshiriladi). Nechta qaytganini beradi."""
+    from app import docstore
+
+    if not zipfile.is_zipfile(upload):
+        return 0
+    n = 0
+    with zipfile.ZipFile(upload) as z:
+        names = set(z.namelist())
+        pairs: dict[str, str] = {}
+        if "manifest.json" in names:
+            try:
+                pairs.update(json.loads(z.read("manifest.json")).get("docFiles") or {})
+            except ValueError:
+                pass
+        for name in names:
+            parts = name.split("/")
+            if len(parts) >= 2 and parts[-2] == "hujjatlar" and docstore.SHA.match(parts[-1]):
+                pairs.setdefault(parts[-1], name)
+        for sha, name in pairs.items():
+            if not docstore.SHA.match(sha) or name not in names or docstore.has(sha):
+                continue
+            data = z.read(name)
+            if docstore.digest(data) == sha:
+                docstore.put(data, sha)
+                n += 1
+    return n
+
+
 def inspect(db: Path) -> dict:
     """Baza butun va Ubox POS bazasimi: tekshiradi va qisqa ma'lumot qaytaradi."""
     with db.open("rb") as f:

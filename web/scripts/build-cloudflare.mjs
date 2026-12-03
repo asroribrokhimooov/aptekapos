@@ -1,9 +1,12 @@
 // Panelni Cloudflare uchun statik yig'adi: natija — out-cloudflare/ (xavfsizlik sarlavhalari bilan).
 // NEXT_PUBLIC_API_URL — Railway'dagi backend manzili (berilmasa DEFAULT_API), yig'ish paytida panelga yoziladi.
 import { execSync } from "node:child_process";
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { flattenSegments } from "./flat-segments.mjs";
+import { moveDir } from "./move-dir.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, ".next-cloudflare");
@@ -44,11 +47,34 @@ if (!existsSync(path.join(dist, "pos", "index.html"))) {
   console.error("XATO: panel yig'ilmadi (pos/index.html yo'q)");
   process.exit(1);
 }
-renameSync(dist, out);
+moveDir(dist, out);
+console.log(`Prefetch: ${flattenSegments(out)} ta segment fayli yassi nom bilan ham yozildi`);
+
+// Har HTML sahifaga o'zining inline skriptlari xeshi bilan qat'iy CSP (<meta>): sahifaga begona skript kirib qolsa
+// ham brauzer uni bajarmaydi. Sarlavhadagi umumiy CSP bilan birga ikkalasi ham amal qiladi (eng qat'iysi ustun).
+const INLINE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+let pages = 0;
+const walk = (dir) => {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p);
+    else if (e.name.endsWith(".html")) {
+      const html = readFileSync(p, "utf8");
+      const hashes = [...new Set([...html.matchAll(INLINE)].map((m) => `'sha256-${createHash("sha256").update(m[1], "utf8").digest("base64")}'`))];
+      const meta = `<meta http-equiv="Content-Security-Policy" content="script-src 'self' ${hashes.join(" ")}; object-src 'none'; base-uri 'self'">`;
+      const next = html.replace(/<head([^>]*)>/i, (m) => m + meta);
+      if (next === html) throw new Error(`<head> topilmadi: ${p}`);
+      writeFileSync(p, next);
+      pages++;
+    }
+  }
+};
+walk(out);
+console.log(`CSP: ${pages} ta sahifaga skript xeshlari yozildi`);
 
 const csp = [
   "default-src 'self'",
-  // Statik sahifalar ichidagi skriptlar (gidratsiya, mavzu) ishlashi uchun 'unsafe-inline' kerak
+  // Inline skriptlar har sahifadagi <meta> CSP'dagi xeshlar bilan cheklanadi ('unsafe-inline' u yerda yo'q)
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",

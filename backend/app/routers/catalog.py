@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Text, cast, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -107,6 +107,26 @@ async def category_delete(cid: int, session: Session, request: Request):
 # ---------------------------------------------------------------- Tovarlar
 
 
+APOSTROPHES = str.maketrans({"'": "ʻ", "’": "ʻ", "‘": "ʻ", "`": "ʻ", "ʼ": "ʻ"})
+ANIMAL_ALIASES = {
+    "qoʻy": "qoʻy-echki", "echki": "qoʻy-echki", "qoʻy echki": "qoʻy-echki", "qoʻy-echkilar": "qoʻy-echki",
+    "sigir": "qoramol", "mol": "qoramol", "buzoq": "qoramol", "qoramollar": "qoramol",
+    "tovuq": "parranda", "parrandalar": "parranda", "kuchuk": "it", "itlar": "it", "mushuklar": "mushuk",
+    "otlar": "ot", "quyonlar": "quyon", "baliqlar": "baliq", "asalarilar": "asalari",
+}  # fmt: skip
+
+
+def normalize_animals(items: list[str]) -> list[str]:
+    """«Qo'y», «qoʻy-echki», «QOʻY» — bitta nom: filtr va hisobotlarda hayvon turi bo'linib ketmasin."""
+    out: list[str] = []
+    for raw in items:
+        a = " ".join(raw.translate(APOSTROPHES).lower().split())
+        a = ANIMAL_ALIASES.get(a, a)
+        if a and a not in out:
+            out.append(a)
+    return out
+
+
 class UnitIn(In):
     id: Id | None = None
     name: str = Field(min_length=1, max_length=30)
@@ -137,14 +157,58 @@ class ProductIn(In):
     min_stock: int = Field(default=0, ge=0, le=100_000_000)
     note: Note = ""
     is_active: bool = True
+    registration_no: str = Field(default="", max_length=60)
+    country: str = Field(default="", max_length=60)
+    dosage_form: str = Field(default="", max_length=60)
+    storage_min: int | None = Field(default=None, ge=-80, le=60)
+    storage_max: int | None = Field(default=None, ge=-80, le=60)
+    withdrawal_meat: int | None = Field(default=None, ge=0, le=3650)
+    withdrawal_milk: int | None = Field(default=None, ge=0, le=3650)
+    non_returnable: bool = False
     units: list[UnitIn] = Field(default_factory=list, max_length=20)
     barcodes: list[BarcodeIn] = Field(default_factory=list, max_length=100)
     receive: "ReceiveIn | None" = None  # yaratishda darhol omborga qo'shish
+    allow_duplicate: bool = False  # shu nomli tovar bor bo'lsa ham yaratish (foydalanuvchi tasdiqlagan)
 
     @field_validator("code")
     @classmethod
     def _empty_code(cls, v):
         return v or None
+
+    @field_validator("animals")
+    @classmethod
+    def _animals(cls, v: list[str]) -> list[str]:
+        return normalize_animals(v)
+
+    @model_validator(mode="after")
+    def _storage_range(self):
+        if self.storage_min is not None and self.storage_max is not None and self.storage_min > self.storage_max:
+            raise ValueError("Saqlash harorati: eng kami eng ko'pidan katta bo'lmasin")
+        return self
+
+    @field_validator("ikpu_code")
+    @classmethod
+    def _ikpu(cls, v: str) -> str:
+        v = "".join(v.split())
+        if v and not (v.isdigit() and len(v) == 17):
+            raise ValueError("IKPU (MXIK) kodi 17 ta raqamdan iborat bo'lsin (tasnif.soliq.uz)")
+        return v
+
+    @field_validator("package_code")
+    @classmethod
+    def _package(cls, v: str) -> str:
+        v = "".join(v.split())
+        if v and not v.isdigit():
+            raise ValueError("Qadoq kodi faqat raqamlardan iborat bo'lsin")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("Tovar nomini yozing")
+        return v
 
 
 class ReceiveIn(In):
@@ -186,6 +250,14 @@ FIELD_LABELS = {
     "storage": "Saqlash sharoiti",
     "package_code": "Qadoq kodi",
     "is_active": "Faol",
+    "registration_no": "Ro'yxatdan o'tganlik guvohnomasi",
+    "country": "Ishlab chiqarilgan mamlakat",
+    "dosage_form": "Dori shakli",
+    "storage_min": "Saqlash harorati (min)",
+    "storage_max": "Saqlash harorati (max)",
+    "withdrawal_meat": "Go'sht uchun kutish muddati",
+    "withdrawal_milk": "Sut uchun kutish muddati",
+    "non_returnable": "Qaytarilmaydi",
 }
 
 
@@ -243,6 +315,14 @@ def product_out(p: Product, stock: dict | None = None, last_cost: float | None =
         "marked": p.marked,
         "prescription": p.prescription,
         "storage": p.storage,
+        "registrationNo": p.registration_no or "",
+        "country": p.country or "",
+        "dosageForm": p.dosage_form or "",
+        "storageMin": p.storage_min,
+        "storageMax": p.storage_max,
+        "withdrawalMeat": p.withdrawal_meat,
+        "withdrawalMilk": p.withdrawal_milk,
+        "nonReturnable": bool(p.non_returnable),
         "minStock": p.min_stock,
         "note": p.note,
         "isActive": p.is_active,
@@ -283,10 +363,42 @@ async def load_product(session, pid: int) -> Product:
 async def full_out(session, p: Product, me: User) -> dict:
     q = await quantities(session, [p.id])
     lc = await _last_costs(session, [p.id])
-    return product_out(p, q.get(p.id), lc.get(p.id), costs=me.role in COSTS)
+    out = product_out(p, q.get(p.id), lc.get(p.id), costs=me.role in COSTS)
+    out["hasMoves"] = await _has_stock_history(session, p.id)  # asosiy birlik va koeffitsiyentlar qulflanadi
+    return out
 
 
-async def _apply(session, p: Product, data: ProductIn) -> None:
+VAT_RATES = {0, 6, 12}  # QQSsiz, soddalashtirilgan QQS (6%), umumiy QQS (12%)
+
+
+async def _has_stock_history(session, pid: int | None) -> bool:
+    return bool(pid) and bool(await session.scalar(select(Batch.id).where(Batch.product_id == pid).limit(1)))
+
+
+async def _apply(session, p: Product, data: ProductIn, *, creating: bool = False) -> None:
+    if data.vat_rate not in VAT_RATES and (creating or data.vat_rate != p.vat_rate):
+        raise HTTPException(422, "QQS stavkasi 0, 6 yoki 12% bo'lsin")
+    renamed = creating or data.name.lower() != (p.name or "").lower()
+    if (
+        renamed
+        and not data.allow_duplicate
+        and await session.scalar(
+            select(Product.id).where(
+                func.lower(Product.name) == data.name.lower(), Product.id != (p.id or 0), Product.is_active.is_(True)
+            )
+        )
+    ):
+        raise HTTPException(409, f"«{data.name}» nomli tovar allaqachon bor — qoldiq ikkiga bo'linib ketmasin")
+    if not creating and await _has_stock_history(session, p.id):
+        # Qoldiq asosiy birlikda saqlanadi: birlik yoki koeffitsient almashsa, mavjud qoldiq va narxlar ma'nosi buziladi
+        if data.base_unit != p.base_unit:
+            raise HTTPException(422, "Omborda harakati bor tovarning asosiy birligini o'zgartirib bo'lmaydi")
+        old_factors = {u.id: u.factor for u in p.units}
+        for u in data.units:
+            if u.id in old_factors and old_factors[u.id] != u.factor:
+                raise HTTPException(
+                    422, f"«{u.name}» birligining koeffitsiyentini o'zgartirib bo'lmaydi: omborda harakati bor"
+                )
     if data.code and await session.scalar(
         select(Product.id).where(func.lower(Product.code) == data.code.lower(), Product.id != (p.id or 0))
     ):
@@ -300,6 +412,8 @@ async def _apply(session, p: Product, data: ProductIn) -> None:
     for field in (
         "name", "code", "category_id", "manufacturer", "active_substance", "animals", "base_unit", "ikpu_code",
         "package_code", "vat_rate", "marked", "prescription", "storage", "min_stock", "note", "is_active",
+        "registration_no", "country", "dosage_form", "storage_min", "storage_max", "withdrawal_meat",
+        "withdrawal_milk", "non_returnable",
     ):  # fmt: skip
         setattr(p, field, getattr(data, field))
 
@@ -375,8 +489,10 @@ async def products(
         )
     if category_id:
         stmt = stmt.where(Product.category_id == category_id)
-    if animal:
-        stmt = stmt.where(cast(Product.animals, Text).contains(json.dumps(animal, ensure_ascii=False), autoescape=True))
+    if animal and (norm := normalize_animals([animal])):
+        stmt = stmt.where(
+            cast(Product.animals, Text).contains(json.dumps(norm[0], ensure_ascii=False), autoescape=True)
+        )
     if filter in ("low", "expired", "out", "instock"):
         lv = levels()
         stmt = stmt.outerjoin(lv, lv.c.product_id == Product.id)
@@ -409,7 +525,7 @@ async def product_create(data: ProductIn, session: Session, request: Request, me
     session.add(p)
     await session.flush()
     await session.refresh(p, ["units", "barcodes"])
-    await _apply(session, p, data)
+    await _apply(session, p, data, creating=True)
     await session.flush()
     p = await load_product(session, p.id)
     details: dict = {"productId": p.id, "prices": {u.name: u.price for u in p.units}}
@@ -756,7 +872,7 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
     except xlsx.BadFile as e:
         raise HTTPException(422, str(e)) from e
     cfg = await store.get(session, "tax")
-    default_vat = int(cfg["vatRate"]) if cfg["regime"] == "vat" else 0
+    default_vat = int(cfg["vatRate"]) if cfg["regime"] in ("vat", "vat_simple") else 0
     cats = {c.name.lower(): c for c in await session.scalars(select(Category))}
     stocked = set(await session.scalars(select(Batch.product_id).distinct()))
     created = updated = skipped_stock = 0
@@ -829,10 +945,20 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
                     min_stock=keep(_int(g("min qoldiq"), "Min qoldiq"), product.min_stock or 0),
                     note=product.note or "",
                     is_active=True if is_new else product.is_active,
+                    # Excel'da ustuni yo'q maydonlar — tovarda borligicha qoladi
+                    registration_no=product.registration_no or "",
+                    country=product.country or "",
+                    dosage_form=product.dosage_form or "",
+                    storage_min=product.storage_min,
+                    storage_max=product.storage_max,
+                    withdrawal_meat=product.withdrawal_meat,
+                    withdrawal_milk=product.withdrawal_milk,
+                    non_returnable=bool(product.non_returnable),
+                    allow_duplicate=True,  # import nom bo'yicha mavjud tovarni topadi; topilmasa — yangi
                     units=units,
                     barcodes=barcodes,
                 )
-                await _apply(session, product, payload)
+                await _apply(session, product, payload, creating=is_new)
                 await session.flush()
             if cat_name:
                 cats[cat_name.lower()] = cat

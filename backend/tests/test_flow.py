@@ -176,7 +176,7 @@ async def test_full_day(client, owner):
     # Smena: kutilgan naqd = 100 000 + 93 000 + 26 000 + 40 000 - 50 000 - 42 000 = 167 000
     cur = (await client.get("/api/shifts/current", headers=cashier)).json()
     assert cur["report"]["expectedCash"] == 167_000
-    closed = await client.post("/api/shifts/close", json={"countedCash": 166_000}, headers=cashier)
+    closed = await client.post("/api/shifts/close", json={"countedCash": 166_000, "fiscalAck": True}, headers=cashier)
     assert closed.status_code == 200, closed.text
     assert closed.json()["difference"] == -1000
 
@@ -265,8 +265,16 @@ async def test_void_and_fefo(client, owner):
     assert res.json()["status"] == "void"
     batches = (await client.get(f"/api/batches?productId={p['id']}", headers=owner)).json()
     assert [b["qtyLeft"] for b in batches] == [100, 100]
-    # Muddati o'tgan partiya sotilmaydi
-    await receive(client, owner, p, 1, 40000, expiry="2020-01-01")
+    # Muddati o'tgan tovar yetkazib beruvchidan kirim qilinmaydi
+    res = await client.post(
+        "/api/purchases",
+        json={"lines": [{"productId": p["id"], "unitId": tab["id"], "qty": 1, "cost": 400, "expiry": "2020-01-01"}]},
+        headers=owner,
+    )
+    res = await client.post(f"/api/purchases/{res.json()['id']}/post", json={}, headers=owner)
+    assert res.status_code == 422 and "Muddati o'tgan" in res.json()["detail"]
+    # Boshlang'ich qoldiqdagi muddati o'tgan partiya hisobda turadi, lekin sotilmaydi
+    await receive(client, owner, p, 1, 40000, expiry="2020-01-01", kind="opening")
     prod = (await client.get(f"/api/products/{p['id']}", headers=owner)).json()
     assert prod["stock"]["expired"] == 50 and prod["stock"]["sellable"] == 200
     res = await client.post(

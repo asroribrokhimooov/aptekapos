@@ -64,7 +64,7 @@ function Customers() {
         <div className="mb-4 flex flex-wrap gap-3">
           <div className="relative min-w-60 flex-1">
             <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-            <Input value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Ism, telefon yoki manzil" className="pl-11" />
+            <Input aria-label="Ism, telefon yoki manzil" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Ism, telefon yoki manzil" className="pl-11" />
           </div>
           <Segmented
             label="Filtr"
@@ -106,7 +106,7 @@ function Customers() {
                     <Td right className="text-muted">
                       {c.discountPct ? `${c.discountPct}%` : "—"}
                     </Td>
-                    <Td right className={c.overdue ? "text-sale" : c.debt ? "text-brass" : "text-muted"}>
+                    <Td right className={c.overdue ? "text-sale" : c.debt ? "text-warn" : "text-muted"}>
                       {c.debt ? formatNumber(c.debt) : "—"}
                     </Td>
                     <Td className="whitespace-nowrap text-muted">
@@ -203,7 +203,7 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
                         {h.method && ` · ${methodLabel[h.method] ?? h.method}`}
                       </span>
                     </span>
-                    <Money value={h.amount} className={h.amount > 0 ? "text-brass" : "text-ok"} />
+                    <Money value={h.amount} className={h.amount > 0 ? "text-warn" : "text-ok"} />
                   </li>
                 ))}
               </ul>

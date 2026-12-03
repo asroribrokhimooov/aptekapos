@@ -53,7 +53,7 @@ export default function AuditPage() {
           <div className="flex flex-wrap gap-3">
             <div className="relative min-w-56 flex-1">
               <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-              <Input value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Xodim yoki obyekt (chek raqami, tovar…)" className="pl-11" />
+              <Input aria-label="Jurnaldan qidirish: xodim yoki obyekt" value={q} onChange={(e) => (setQ(e.target.value), setPage(1))} placeholder="Xodim yoki obyekt (chek raqami, tovar…)" className="pl-11" />
             </div>
             <select value={action} onChange={(e) => (setAction(e.target.value), setPage(1))} className="neu-inset h-12 rounded-2xl px-4 text-[14px]" aria-label="Amal">
               {GROUPS.map((g) => (

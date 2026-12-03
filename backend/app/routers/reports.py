@@ -20,6 +20,7 @@ from app.models import (
     Category,
     Customer,
     ExpenseCategory,
+    MarkingCode,
     Product,
     ProductUnit,
     Sale,
@@ -363,6 +364,49 @@ async def stock_turnover(
         )
         return xlsx.response(data, f"tovar-aylanma-{d1}-{d2}.xlsx")
     return {"from": iso(d1), "to": iso(d2), "items": items, "totals": totals}
+
+
+@router.get("/marking")
+async def marking_codes(
+    session: Session,
+    date_from: date | None = Query(None, alias="from"),
+    date_to: date | None = Query(None, alias="to"),
+    format: str = "json",
+):
+    """Sotilgan markirovka kodlari («Asl belgisi»): aylanmadan chiqarish va tekshiruv uchun reestr."""
+    start, end, d1, d2 = period(date_from, date_to, 30)
+    rows = (
+        await session.execute(
+            select(MarkingCode, Sale.number, Sale.created_at, Sale.fiscal_number, Product.name)
+            .join(SaleLine, SaleLine.id == MarkingCode.line_id)
+            .join(Sale, Sale.id == SaleLine.sale_id)
+            .join(Product, Product.id == MarkingCode.product_id)
+            .where(Sale.created_at >= start, Sale.created_at < end)
+            .order_by(Sale.created_at, MarkingCode.id)
+        )
+    ).all()
+    status = {"sold": "sotilgan", "returned": "qaytarilgan"}
+    items = [
+        {
+            "code": m.code,
+            "gtin": m.code[2:16] if m.code.startswith("01") and len(m.code) > 16 else "",
+            "product": name,
+            "sale": number,
+            "date": iso(at),
+            "fiscal": fn or "",
+            "status": status.get(m.status, m.status),
+        }
+        for m, number, at, fn, name in rows
+    ]
+    if format == "xlsx":
+        data = xlsx.workbook(
+            "Markirovka kodlari",
+            ["Sana", "Chek", "Fiskal chek", "Tovar", "GTIN", "Markirovka kodi", "Holati"],
+            [[i["date"], i["sale"], i["fiscal"], i["product"], i["gtin"], i["code"], i["status"]] for i in items],
+            subtitle=f"{d1:%d.%m.%Y} — {d2:%d.%m.%Y}",
+        )
+        return xlsx.response(data, f"markirovka-{d1}-{d2}.xlsx")
+    return {"from": iso(d1), "to": iso(d2), "items": items, "total": len(items)}
 
 
 @router.get("/cashbook")

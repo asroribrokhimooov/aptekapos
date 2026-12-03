@@ -34,14 +34,10 @@ function Remove-Dir([string]$path) {
 Remove-Dir "$root\web\out"
 Remove-Dir "$root\web\.next-desktop"
 Invoke-Step "Panel (web\out)" "$root\web" {
-  $env:APTEKA_DESKTOP = "1"
   pnpm install --frozen-lockfile
-  if ($LASTEXITCODE -eq 0) { pnpm build }
-  Remove-Item Env:APTEKA_DESKTOP
+  # build-local.mjs: APTEKA_DESKTOP=1 bilan statik yig'adi, .next-desktop -> web\out, prefetch fayllarini tuzatadi
+  if ($LASTEXITCODE -eq 0) { node scripts\build-local.mjs }
 }
-# Next.js statik eksportni distDir (.next-desktop) ga yozadi - uni web\out ga ko'chiramiz
-Remove-Dir "$root\web\out"
-Move-Item "$root\web\.next-desktop" "$root\web\out"
 if (-not (Test-Path "$root\web\out\pos\index.html")) { throw "Panel yig'ilmadi: web\out\pos\index.html yo'q" }
 
 # 2. Server -> backend\dist\aptekapos-server\aptekapos-server.exe

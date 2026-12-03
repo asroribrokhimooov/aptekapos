@@ -117,7 +117,7 @@ export function Treemap({ rows, format }: { rows: ShareRow[]; format: Fmt }) {
             >
               <div className={cn("relative size-full overflow-hidden rounded-[10px] transition-[filter,opacity] duration-200", hover !== null && hover !== i && "opacity-55")} style={{ background: seriesColor(i, items[i].name) }}>
                 {big && (
-                  <span className="absolute top-1.5 left-1.5 max-w-[calc(100%-12px)] rounded-lg bg-raised/90 px-2 py-1 text-[11.5px] leading-tight shadow-sm">
+                  <span className="absolute top-1.5 left-1.5 max-w-[calc(100%-12px)] rounded-lg bg-raised px-2 py-1 text-[12px] leading-tight shadow-sm">
                     <span className="block truncate font-medium">{items[i].hint || items[i].name}</span>
                     <span className="text-price block text-muted">{items[i].share.toFixed(1)}%</span>
                   </span>
@@ -266,7 +266,7 @@ export function FlowChart({ inflow, outflow, format, short }: { inflow: Point[];
         </span>
       </div>
       <div className="grid grid-cols-[52px_1fr] gap-2">
-        <div className="text-price relative h-56 text-right text-[11px] text-muted" aria-hidden>
+        <div className="text-price relative h-56 text-right text-[11.5px] text-muted" aria-hidden>
           <span className="absolute top-0 right-0">{short(top)}</span>
           <span className="absolute right-0 -translate-y-1/2" style={{ top: `${zero}%` }}>
             0
@@ -293,7 +293,7 @@ export function FlowChart({ inflow, outflow, format, short }: { inflow: Point[];
         <div className="relative h-4">
           {inflow.slice(0, n).map((p, k) =>
             k % every === 0 || k === n - 1 ? (
-              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11px] whitespace-nowrap text-muted" style={{ left: `${((k + 0.5) / n) * 100}%` }}>
+              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] whitespace-nowrap text-muted" style={{ left: `${((k + 0.5) / n) * 100}%` }}>
                 {dm(p.date)}
               </span>
             ) : null,

@@ -68,7 +68,7 @@ export function EraGuide({ sale, ret }: { sale: Sale; ret?: SaleReturn }) {
             <span className="min-w-0">
               {i + 1}. {l.name} — {l.qty} {l.unit}
               {l.price ? ` × ${formatNumber(l.price)}` : ""}
-              {l.ikpu ? <span className="block text-[11px] text-muted">MXIK {l.ikpu}</span> : <span className="block text-[11px] text-sale">MXIK kodi kiritilmagan — tovar kartasida toʻldiring</span>}
+              {l.ikpu ? <span className="block text-[11.5px] text-muted">MXIK {l.ikpu}</span> : <span className="block text-[11.5px] text-sale">MXIK kodi kiritilmagan — tovar kartasida toʻldiring</span>}
             </span>
             <span className="text-price shrink-0">{formatNumber(l.total)}</span>
           </li>

@@ -19,12 +19,15 @@ LIMITS = {
     "ui": 5,  # bitta login + bitta kompyuter
     "ip": 20,  # bitta kompyuterdan istalgan login
     "u": 30,  # bitta login — istalgan joydan (begona odam egani tez bloklab qo'ymasligi uchun kattaroq)
-    "pin-ip": 5,  # tezkor PIN — bitta kompyuterdan
-    "pin": 15,  # tezkor PIN — hammasi birga
+    "pin-ui": 5,  # tezkor PIN: bitta login + bitta kompyuter
+    "pin-ip": 15,  # tezkor PIN: bitta kompyuterdan istalgan login
+    "pin-u": 15,  # tezkor PIN: bitta login — istalgan joydan
     "ok": 5,  # tasdiqlash PIN kodi — bitta kassir
     "ok-all": 20,  # tasdiqlash PIN kodi — hammasi birga
     "pw": 5,  # profilda joriy parolni tekshirish
     "reset-ip": 10,  # parolni tiklash: yangi havola yoki noto'g'ri kod — bitta kompyuterdan
+    "reset-start": 10,  # parolni tiklash: yangi havola — bitta kompyuterdan, har so'rov sanaladi
+    "tg-start": 20,  # Telegram orqali kirish: yangi so'rov — bitta kompyuterdan, har so'rov sanaladi
 }
 
 _fails: dict[str, list[float]] = {}
@@ -103,3 +106,9 @@ def message(seconds: int) -> str:
 def check(*keys: str) -> None:
     if wait := locked_for(*keys):
         raise HTTPException(429, message(wait), headers={"Retry-After": str(wait)})
+
+
+def hit(key: str) -> None:
+    """Har bir chaqiruvni sanaydi (xato bo'lmasa ham): bazaga yozuv yaratadigan ochiq so'rovlar uchun."""
+    check(key)
+    fail(key)

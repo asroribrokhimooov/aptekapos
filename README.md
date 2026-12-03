@@ -24,7 +24,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no
 cd web
 cp .env.example .env.local
 pnpm install
-pnpm dev                      # ishlab chiqarishda: pnpm build && pnpm start
+pnpm dev                      # kassa kompyuterida: node scripts/build-local.mjs, backend .env da WEB_DIR=../web/out
 
 # 3. Telegram bot (ixtiyoriy)
 cd bot
@@ -68,7 +68,7 @@ Har bir smena alohida saqlanadi. «Smenalar» bo'limida smenani ochsangiz: umumi
 
 ### Kassa kompyuterida (har kuni, ilovasiz usul)
 
-`Ishga-tushirish.bat` ni ikki marta bosing: server va panel fonda ishga tushadi, keyin kassa alohida oynada ochiladi. Faqat kassa oynasini qayta ochish uchun `Kassa.bat` yetarli.
+`Ishga-tushirish.bat` ni ikki marta bosing: panel bir marta statik yig'iladi (`web/out`), server uni o'zi beradi (`http://localhost:8000`, qat'iy CSP bilan), keyin kassa alohida oynada ochiladi. Faqat kassa oynasini qayta ochish uchun `Kassa.bat` yetarli.
 
 `Kassa.bat` Chrome yoki Edge'ni `--kiosk-printing` bilan ochadi, shuning uchun chek so'rov oynasisiz to'g'ridan-to'g'ri **asosiy (default) printerga** chiqadi. Termoprinterni Windows'da asosiy printer qilib belgilang. Chek kengligi (58/80 mm) Sozlamalar → Kassa'da.
 

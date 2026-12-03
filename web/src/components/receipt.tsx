@@ -52,8 +52,14 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
           <Row left={`${l.qty} ${l.unitName} × ${formatNumber(l.price)}`} right={formatNumber(l.total)} />
           {l.discount > 0 && <Row left="  chegirma" right={`-${formatNumber(l.discount)}`} />}
           {l.vatRate > 0 && <Row left={`  QQS ${l.vatRate}%`} right={formatNumber(l.vat)} />}
+          {l.withdrawal && <div style={{ fontSize: "0.9em" }}>{`  Karantin: ${l.withdrawal}`}</div>}
+          {/* Markirovka: GTIN + seriya raqami (01…21…) — aylanmadan chiqarilgan qadoqni aniqlash uchun */}
+          {l.markingCodes?.map((c) => (
+            <div key={c} style={{ fontSize: "0.85em", wordBreak: "break-all" }}>{`  KM: ${c.slice(0, 31)}`}</div>
+          ))}
         </div>
       ))}
+      {sale.prescription && <div style={{ marginTop: 3 }}>{`Retsept: ${[sale.prescription.number && `№ ${sale.prescription.number}`, sale.prescription.vet].filter(Boolean).join(", ")}`}</div>}
       <Line />
       {sale.discount > 0 && <Row left="Chegirma" right={`-${formatNumber(sale.discount)}`} />}
       <Row left="JAMI" right={`${formatNumber(sale.total)} so'm`} bold />

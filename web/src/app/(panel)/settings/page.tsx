@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { DatabaseBackup, Download, MonitorDown, Save, Upload } from "lucide-react";
+import { CircleCheck, DatabaseBackup, Download, MonitorDown, Save, Upload } from "lucide-react";
 import Link from "next/link";
-import { api, auth, download, type Settings, type User } from "@/lib/api";
+import { api, auth, download, REGIME_LABELS, weakFlag, type Settings, type TaxRegime, type User } from "@/lib/api";
 import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
 import { roleLabel, useSession } from "@/lib/session";
-import { formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime, formatNumber } from "@/lib/utils";
+import { useData } from "@/lib/use-data";
 import { PrintArea } from "@/components/receipt";
+import { PharmaVatWarning } from "@/components/tax-notes";
 import { TelegramIcon } from "@/components/telegram-icon";
 import { telegramConfig, telegramSignIn } from "@/lib/telegram";
-import { Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
+import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
@@ -20,12 +22,13 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Sozlamalar" description={owner ? "Apteka rekvizitlari, soliq rejimi, kassa, ombor, bildirishnomalar va fiskal apparat" : "Profilingiz, parol va PIN kod"} />
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Profile />
         {owner && settings && (
           <>
             <Pharmacy value={settings.pharmacy} onSaved={reload} />
             <Tax value={settings.tax} onSaved={reload} />
+            <Acquiring value={settings.acquiring} onSaved={reload} />
             <Pos value={settings.pos} onSaved={reload} />
             <StockCustomers stock={settings.stock} customers={settings.customers} onSaved={reload} />
             <Notify value={settings.notify} onSaved={reload} />
@@ -80,8 +83,30 @@ function Profile() {
   const [name, setName] = useState(me?.fullName ?? "");
   const [phone, setPhone] = useState(me?.phone ?? "");
   const [login, setLogin] = useState({ username: me?.username ?? "", password: "" });
+  // Sessiya keyinroq yuklansa (sahifa to'g'ridan-to'g'ri ochilganda) — maydonlar bo'sh qolmasin va
+  // «Saqlash» mavjud ism/telefonni o'chirib yubormasin
+  const [synced, setSynced] = useState(me?.id ?? null);
+  if (me && synced !== me.id) {
+    setSynced(me.id);
+    setName(me.fullName ?? "");
+    setPhone(me.phone ?? "");
+    setLogin({ username: me.username, password: "" });
+  }
+  const profileDirty = !!me && (name.trim() !== (me.fullName ?? "") || phone.trim() !== (me.phone ?? ""));
   const [pw, setPw] = useState({ current: "", next: "" });
   const [pin, setPin] = useState({ password: "", pin: "" });
+  // O'chiq tugma yonida sababi yoziladi: nima yetishmayotgani ko'rinib tursin
+  const loginWhy = !login.username.trim()
+    ? "Yangi loginni yozing"
+    : !/^[A-Za-z0-9_.-]{3,60}$/.test(login.username.trim())
+      ? "Login: 3–60 ta lotin harf, raqam yoki _ . -"
+      : login.username.trim() === me?.username
+        ? "Bu hozirgi loginingiz"
+        : !login.password
+          ? "Tasdiqlash uchun parolingizni kiriting"
+          : null;
+  const pwWhy = !pw.current ? "Joriy parolni kiriting" : pw.next.length < 8 ? `Yangi parol kamida 8 belgi (${pw.next.length}/8)` : null;
+  const pinWhy = pin.pin.length < 4 ? "PIN — 4–8 ta raqam" : !pin.password ? "Tasdiqlash uchun parolingizni kiriting" : null;
   const [error, setError] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setError(null);
@@ -95,29 +120,35 @@ function Profile() {
   return (
     <Card title="Profil">
       <div className="flex flex-col gap-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label="F.I.Sh.">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
           </Field>
           <Field label="Telefon">
-            <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" />
           </Field>
         </div>
         <div className="flex justify-end">
-          <Button variant="soft" onClick={() => run(async () => setMe(await api.patch<User>("/api/auth/me", { fullName: name, phone })), "Profil saqlandi")}>
+          <Button
+            variant="soft"
+            disabled={!profileDirty || !name.trim()}
+            onClick={() => run(async () => setMe(await api.patch<User>("/api/auth/me", { fullName: name.trim(), phone: phone.trim() })), "Profil saqlandi")}
+          >
             Saqlash
           </Button>
         </div>
         <TelegramLink />
         <p className="mt-2 text-[14px] font-medium">Loginni almashtirish</p>
-        <div className="grid grid-cols-2 gap-3">
-          <Input placeholder="Yangi login (lotin harf, raqam)" value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="username" />
-          <Input type="password" placeholder="Parolingiz" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} autoComplete="current-password" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input aria-label="Yangi login" placeholder="Yangi login (lotin harf, raqam)" value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="username" />
+          <Input type="password" aria-label="Parolingiz (loginni tasdiqlash)" placeholder="Parolingiz" value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} autoComplete="current-password" />
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {loginWhy && (login.password || login.username.trim() !== me?.username) && <span className="text-[12.5px] text-muted">{loginWhy}</span>}
           <Button
             variant="soft"
-            disabled={!login.password || !/^[A-Za-z0-9_.-]{3,60}$/.test(login.username.trim()) || login.username.trim() === me?.username}
+            title={loginWhy ?? undefined}
+            disabled={Boolean(loginWhy)}
             onClick={() =>
               run(async () => {
                 const u = await api.post<User>("/api/auth/me/username", { username: login.username.trim(), password: login.password });
@@ -130,18 +161,22 @@ function Profile() {
           </Button>
         </div>
         <p className="mt-2 text-[14px] font-medium">Parolni almashtirish</p>
-        <div className="grid grid-cols-2 gap-3">
-          <Input type="password" placeholder="Joriy parol" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
-          <Input type="password" placeholder="Yangi parol (kamida 8 belgi)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input type="password" aria-label="Joriy parol" placeholder="Joriy parol" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} autoComplete="current-password" />
+          <Input type="password" aria-label="Yangi parol" placeholder="Yangi parol (kamida 8 belgi)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} autoComplete="new-password" />
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {pwWhy && (pw.current || pw.next) && <span className="text-[12.5px] text-muted">{pwWhy}</span>}
           <Button
             variant="soft"
-            disabled={!pw.current || pw.next.length < 8}
+            title={pwWhy ?? undefined}
+            disabled={Boolean(pwWhy)}
             onClick={() =>
               run(async () => {
-                const r = await api.post<{ accessToken: string }>("/api/auth/me/password", { currentPassword: pw.current, newPassword: pw.next });
+                const r = await api.post<{ accessToken: string; user: User }>("/api/auth/me/password", { currentPassword: pw.current, newPassword: pw.next });
                 auth.set(r.accessToken);
+                weakFlag.set(false);
+                setMe(r.user);
                 setPw({ current: "", next: "" });
               }, "Parol almashtirildi")
             }
@@ -150,14 +185,17 @@ function Profile() {
           </Button>
         </div>
         <p className="mt-2 text-[14px] font-medium">PIN kod {me?.hasPin ? "(oʻrnatilgan)" : "(yoʻq)"}</p>
-        <div className="grid grid-cols-2 gap-3">
-          <Input type="password" placeholder="Parolingiz" value={pin.password} onChange={(e) => setPin({ ...pin, password: e.target.value })} autoComplete="current-password" />
-          <Input inputMode="numeric" type="password" placeholder="Yangi PIN (4–8 raqam)" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, "").slice(0, 8) })} autoComplete="off" />
+        <p className="-mt-1 text-[12px] text-muted">Kassada tezkor kirish: login + PIN. Ega va menejer PIN kodi chegirma va qaytarishni tasdiqlaydi.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input type="password" aria-label="Parolingiz (PINni tasdiqlash)" placeholder="Parolingiz" value={pin.password} onChange={(e) => setPin({ ...pin, password: e.target.value })} autoComplete="current-password" />
+          <Input inputMode="numeric" type="password" aria-label="Yangi PIN" placeholder="Yangi PIN (4–8 raqam)" value={pin.pin} onChange={(e) => setPin({ ...pin, pin: e.target.value.replace(/\D/g, "").slice(0, 8) })} autoComplete="off" />
         </div>
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          {pinWhy && (pin.password || pin.pin) && <span className="text-[12.5px] text-muted">{pinWhy}</span>}
           <Button
             variant="soft"
-            disabled={!pin.password || pin.pin.length < 4}
+            title={pinWhy ?? undefined}
+            disabled={Boolean(pinWhy)}
             onClick={() =>
               run(async () => {
                 setMe(await api.post<User>("/api/auth/me/pin", pin));
@@ -168,9 +206,79 @@ function Profile() {
             PIN oʻrnatish
           </Button>
         </div>
+        <ActiveSessions />
+        <div className="neu-inset mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+          <span className="min-w-0">
+            <span className="block text-[14px] font-medium">Boshqa qurilmalardan chiqish</span>
+            <span className="block text-[12px] text-muted">Telefon yoki kompyuter yoʻqolsa: u yerdagi sessiyalar yopiladi, shu qurilma qoladi</span>
+          </span>
+          <Button
+            variant="soft"
+            onClick={() =>
+              run(async () => {
+                const r = await api.post<{ accessToken: string }>("/api/auth/logout-others");
+                auth.set(r.accessToken);
+              }, "Boshqa qurilmalardagi sessiyalar yopildi")
+            }
+          >
+            Chiqarish
+          </Button>
+        </div>
         <ErrorNote message={error} />
       </div>
     </Card>
+  );
+}
+
+type AuthSession = { id: string; device: string; ip: string; kind: string; createdAt: string; lastSeenAt: string; remember: boolean; current: boolean };
+
+/** Faol kirishlar: qaysi qurilmada, qachon va qanday kirilgan — begonasini shu yerdan yopish mumkin. */
+function ActiveSessions() {
+  const toast = useToast();
+  const list = useData(() => api.get<AuthSession[]>("/api/auth/sessions"), []);
+  const [busy, setBusy] = useState<string | null>(null);
+  return (
+    <div className="mt-2">
+      <p className="text-[14px] font-medium">Faol sessiyalar</p>
+      <p className="mb-2 text-[12px] text-muted">Tanimagan qurilmani koʻrsangiz — «Chiqarish»ni bosing va parolni almashtiring.</p>
+      <ErrorNote message={list.error} />
+      <ul className="flex flex-col gap-1.5">
+        {(list.data ?? []).map((s) => (
+          <li key={s.id} className="neu-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl px-4 py-2.5">
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2 text-[14px] font-medium">
+                {s.device}
+                {s.current && <Badge tone="ok">shu qurilma</Badge>}
+              </span>
+              <span className="block text-[12px] text-muted">
+                {s.kind} · {s.ip || "IP nomaʼlum"} · kirgan {formatDateTime(s.createdAt)} · oxirgi faollik {formatDateTime(s.lastSeenAt)}
+              </span>
+            </span>
+            {!s.current && (
+              <Button
+                variant="soft"
+                className="h-9 px-4 text-[13px]"
+                busy={busy === s.id}
+                onClick={async () => {
+                  setBusy(s.id);
+                  try {
+                    await api.del(`/api/auth/sessions/${s.id}`);
+                    toast("Qurilma chiqarildi", "ok");
+                    list.reload();
+                  } catch (e) {
+                    toast((e as Error).message, "bad");
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                Chiqarish
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -185,7 +293,7 @@ function TelegramLink() {
       () => setEnabled(false),
     );
   }, []);
-  if (!enabled || !me) return null;
+  if (!me || (!enabled && !me.telegramId)) return null;
   const link = async () => {
     setBusy(true);
     try {
@@ -207,13 +315,26 @@ function TelegramLink() {
           <TelegramIcon className="size-4" />
         </span>
         <span className="min-w-0">
-          <span className="block text-[14px] font-medium">Telegram orqali kirish</span>
-          <span className="block text-[12px] text-muted">{me.telegramId ? `Biriktirilgan: ID ${me.telegramId}` : "Biriktirilmagan — parolsiz kirish uchun ulang"}</span>
+          <span className="flex flex-wrap items-center gap-2 text-[14px] font-medium">
+            Telegram:
+            {me.telegramId ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-ok/12 px-2.5 py-0.5 text-[13px] font-semibold text-ok">
+                <CircleCheck className="size-4" aria-hidden /> Ulangan
+              </span>
+            ) : (
+              <span className="rounded-full bg-sunken px-2.5 py-0.5 text-[13px] text-muted">Ulanmagan</span>
+            )}
+          </span>
+          <span className="mt-0.5 block text-[12px] text-muted">
+            {me.telegramId ? `ID ${me.telegramId}${enabled ? " · Telegram orqali parolsiz kirasiz" : " · bildirishnomalar va hisobotlar shu akkauntga"}` : "Parolsiz kirish va bildirishnomalar uchun ulang"}
+          </span>
         </span>
       </span>
-      <Button variant="soft" busy={busy} onClick={link}>
-        {me.telegramId ? "Boshqa akkaunt" : "Telegram'ni ulash"}
-      </Button>
+      {enabled && (
+        <Button variant="soft" busy={busy} onClick={link}>
+          {me.telegramId ? "Boshqa akkaunt" : "Telegram'ni ulash"}
+        </Button>
+      )}
     </div>
   );
 }
@@ -278,20 +399,48 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
   const { f, set, footer } = useGroup("tax", value, onSaved);
   return (
     <Card title="Soliq rejimi">
+      <Field label="Tadbirkorlik shakli" className="mb-3">
+        <Segmented
+          label="Tadbirkorlik shakli"
+          value={f.entity}
+          onChange={(v) => set("entity", v)}
+          options={[
+            { value: "llc", label: "MChJ (yuridik shaxs)" },
+            { value: "sole", label: "YaTT" },
+          ]}
+        />
+      </Field>
       <Segmented
         label="Rejim"
         value={f.regime}
         onChange={(v) => set("regime", v)}
-        options={[
-          { value: "turnover", label: "Aylanma soliq" },
-          { value: "vat", label: "QQS + foyda soligʻi" },
-        ]}
+        options={(Object.keys(REGIME_LABELS) as TaxRegime[]).map((value) => ({ value, label: REGIME_LABELS[value] }))}
       />
       <p className="mt-3 text-[13px] text-muted">
         {f.regime === "turnover"
           ? "Kichik biznes: tushumdan foiz. QQS va foyda soligʻi toʻlanmaydi."
-          : "Umumbelgilangan tartib: sotuvdagi QQS − kirimdagi QQS byudjetga; foydadan foyda soligʻi."}
+          : f.regime === "vat"
+            ? "Umumbelgilangan tartib: sotuvdagi QQS − kirimdagi QQS byudjetga; foydadan foyda soligʻi."
+            : "Soddalashtirilgan QQS (savdo uchun, ixtiyoriy): QQS solinadigan tovarlarga bitta pasaytirilgan stavka, kirim QQS ayirilmaydi — xarid QQSi tovar tannarxiga qoʻshiladi. Foyda soligʻi umumiy tartibda."}
       </p>
+      {f.regime === "turnover" && f.entity === "llc" && <PharmaVatWarning />}
+      {f.regime === "turnover" && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-[12px] text-muted">Aylanma soligʻi stavkasi (tanlang yoki pastda qoʻlda kiriting):</p>
+          <div className="flex flex-wrap gap-2">
+            {TURNOVER_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => set("turnoverRate", p.rate)}
+                className={cn("min-h-10 rounded-full px-3.5 py-1.5 text-left text-[12.5px] shadow-soft-sm", f.turnoverRate === p.rate ? "bg-brass text-[#0d2321]" : "bg-raised")}
+              >
+                <b>{p.rate}%</b> — {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3">
         {f.regime === "turnover" ? (
           <Field label="Aylanma soliq, %">
@@ -299,9 +448,15 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
           </Field>
         ) : (
           <>
-            <Field label="QQS, %">
-              <Input inputMode="decimal" value={f.vatRate} onChange={(e) => set("vatRate", num(e.target.value))} />
-            </Field>
+            {f.regime === "vat" ? (
+              <Field label="QQS, %">
+                <Input inputMode="decimal" value={f.vatRate} onChange={(e) => set("vatRate", num(e.target.value))} />
+              </Field>
+            ) : (
+              <Field label="Soddalashtirilgan QQS, %">
+                <Input inputMode="decimal" value={f.simpleVatRate} onChange={(e) => set("simpleVatRate", num(e.target.value))} />
+              </Field>
+            )}
             <Field label="Foyda soligʻi, %">
               <Input inputMode="decimal" value={f.profitRate} onChange={(e) => set("profitRate", num(e.target.value))} />
             </Field>
@@ -313,8 +468,59 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
         <Field label="Ijtimoiy soliq, %">
           <Input inputMode="decimal" value={f.socialRate} onChange={(e) => set("socialRate", num(e.target.value))} />
         </Field>
+        <Field label="INPS, %" hint="JShDS ichidan shaxsiy pensiya hisobiga">
+          <Input inputMode="decimal" value={f.inpsRate} onChange={(e) => set("inpsRate", num(e.target.value))} />
+        </Field>
+        {f.entity === "llc" ? (
+          <Field label="Dividend soligʻi, %" hint="«Egasi oldi» — dividend, soliq ushlanadi">
+            <Input inputMode="decimal" value={f.dividendRate} onChange={(e) => set("dividendRate", num(e.target.value))} />
+          </Field>
+        ) : (
+          <Field label="YaTT ijtimoiy soligʻi, soʻm/oy" hint="Oʻzingiz uchun qatʼiy summa; 0 — hisoblanmaydi">
+            <MoneyInput value={f.soleSocialMonthly} onValue={(v) => set("soleSocialMonthly", v)} />
+          </Field>
+        )}
       </div>
-      <p className="mt-3 text-[12px] text-muted">Stavkalar qonunchilikka qarab oʻzgarishi mumkin — buxgalteringiz bilan tekshiring. Rejim oʻzgarsa, keyingi hisob-kitoblar yangi rejim boʻyicha boʻladi.</p>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <Field label="Aylanma soligʻi chegarasi, BHM" hint="Yil boshidan daromad shundan oshsa — QQS toʻlovchiga oʻtiladi">
+          <Input inputMode="numeric" value={f.thresholdBhm} onChange={(e) => set("thresholdBhm", num(e.target.value))} />
+        </Field>
+        <Field label="1 BHM qiymati, soʻm" hint={`Chegara: ${formatNumber((f.thresholdBhm || 0) * (f.bhmValue || 0))} soʻm`}>
+          <MoneyInput value={f.bhmValue} onValue={(v) => set("bhmValue", v)} />
+        </Field>
+      </div>
+      {f.entity === "sole" && f.regime === "turnover" && <p className="mt-3 rounded-xl bg-warn/10 px-3 py-2 text-[12px]">YaTT uchun aylanma soligʻi stavkasi MChJ dan farq qilishi mumkin — soliq maslahatchingiz bilan aniqlab, yuqoridagi foizni moslang.</p>}
+      <p className="mt-3 text-[12px] text-muted">Stavkalar, chegara va BHM qiymati qonunchilikka qarab oʻzgaradi — buxgalteringiz bilan tekshiring. Rejim yoki stavka oʻzgarsa, joriy oydan boshlab yangisi qoʻllanadi; oʻtgan oylar eski qoida boʻyicha qoladi.</p>
+      {footer}
+    </Card>
+  );
+}
+
+/** Aptekalar uchun hududga qarab pasaytirilgan aylanma soligʻi (soliq qoʻmitasi, 2024) va umumiy stavka. */
+const TURNOVER_PRESETS = [
+  { rate: 4, label: "umumiy stavka" },
+  { rate: 3, label: "apteka: aholisi 100 mingdan ortiq shahar" },
+  { rate: 2, label: "apteka: boshqa aholi punktlari" },
+  { rate: 1, label: "apteka: chekka va togʻli hudud / YaTT (2026)" },
+];
+
+function Acquiring({ value, onSaved }: { value: Settings["acquiring"]; onSaved: () => void }) {
+  const { f, set, footer } = useGroup("acquiring", value, onSaved);
+  return (
+    <Card title="Karta va Click/Payme (ekvayring)">
+      <p className="mb-3 text-[13px] text-muted">Karta yoki oʻtkazma bilan tushgan pul avval «yoʻlda» (5710) turadi, bankka tushganda hisob-kitob schyotiga (5110) oʻtadi — bank koʻchirmasi bilan solishtirish oson. Komissiya sotish xarajatiga (9410) yoziladi.</p>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Karta komissiyasi, %">
+          <Input inputMode="decimal" value={f.cardFee} onChange={(e) => set("cardFee", num(e.target.value))} />
+        </Field>
+        <Field label="Click/Payme komissiyasi, %">
+          <Input inputMode="decimal" value={f.transferFee} onChange={(e) => set("transferFee", num(e.target.value))} />
+        </Field>
+      </div>
+      <div className="mt-3">
+        <Toggle checked={f.autoSettle} onChange={(v) => set("autoSettle", v)} label="Smena yopilganda yoʻldagi pul avtomatik bankka oʻtsin (komissiya bilan)" />
+      </div>
+      <p className="mt-2 text-[12px] text-muted">Oʻchirilsa — «Pul» boʻlimida «Bankka tushdi» tugmasi bilan bank koʻchirmasidagi summani kiritasiz.</p>
       {footer}
     </Card>
   );

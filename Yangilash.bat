@@ -23,7 +23,7 @@ pushd "%~dp0bot" && call uv sync && popd
 echo [4/4] Panel qayta yig'ilmoqda (bir necha daqiqa)...
 pushd "%~dp0web"
 call pnpm install --frozen-lockfile
-call pnpm build
+call node scripts\build-local.mjs
 popd
 
 echo.

@@ -129,7 +129,7 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
         >
           <div className="relative flex-1">
             <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-            <Input autoFocus value={number} onChange={(e) => setNumber(e.target.value)} placeholder="Chek raqami (masalan 125)" className="pl-11" />
+            <Input aria-label="Chek raqami" autoFocus value={number} onChange={(e) => setNumber(e.target.value)} placeholder="Chek raqami (masalan 125)" className="pl-11" />
           </div>
           <Button type="submit">Topish</Button>
         </form>

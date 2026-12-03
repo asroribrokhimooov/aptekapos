@@ -57,6 +57,24 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class AuthSession(Base):
+    """Kirish sessiyasi (qurilma): profilda ro'yxati ko'rinadi va har birini alohida yopish mumkin.
+    Token ichida ``sid`` bo'ladi; yopilgan (revoked) yoki eski ``ver`` dagi sessiya tokeni qabul qilinmaydi."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    device: Mapped[str] = mapped_column(String(160), default="")
+    kind: Mapped[str] = mapped_column(String(12), default="password")  # password|pin|telegram|reset|setup
+    remember: Mapped[bool] = mapped_column(Boolean, default=False)
+    ver: Mapped[int] = mapped_column(Integer, default=0)  # foydalanuvchining token_version'i (parol almashsa eskiradi)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Setting(Base):
     __tablename__ = "settings"
 
@@ -118,6 +136,17 @@ class Product(Base):
     min_stock: Mapped[int] = mapped_column(Integer, default=0)  # asosiy birlikda
     note: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Veterinariya preparati: davlat ro'yxati, kelib chiqishi, shakli, saqlash harorati
+    registration_no: Mapped[str] = mapped_column(String(60), default="")
+    country: Mapped[str] = mapped_column(String(60), default="")
+    dosage_form: Mapped[str] = mapped_column(String(60), default="")
+    storage_min: Mapped[int | None] = mapped_column(Integer, nullable=True)  # °C
+    storage_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Oziq-ovqat uchun boqiladigan hayvon: so'yishgacha / sutni iste'mol qilishgacha kutish (karantin), kun
+    withdrawal_meat: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    withdrawal_milk: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Sifatli holda qaytarib olinmaydigan tovar (dori vositalari): qaytarishni faqat ega/menejer tasdiqlaydi
+    non_returnable: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     # Qidiruv va saralash uchun: nom, kod, modda, ishlab chiqaruvchi — bir xil yozuvda (kichik harf, bir xil apostrof)
@@ -211,6 +240,8 @@ class Employee(Base):
     owed: Mapped[int] = mapped_column(Integer, default=0)  # xodimning bizga qarzi: berilgan qarz, kamomad (4710)
     hired_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Ish haqi xarajati qaysi hisobga: 9410 — savdo (sotish) xodimi, 9420 — ma'muriy xodim
+    expense_account: Mapped[str] = mapped_column(String(8), default="9420")
 
 
 # ---------------------------------------------------------------- Ombor
@@ -234,6 +265,10 @@ class Purchase(Base):
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Elektron hisob-faktura (ESF: Didox / Faktura.uz / soliq.uz): kirim QQS faqat tasdiqlangan ESF bo'yicha olinadi
+    esf_number: Mapped[str] = mapped_column(String(60), default="")
+    esf_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    esf_status: Mapped[str] = mapped_column(String(12), default="none")  # none|pending|confirmed|rejected
 
     supplier: Mapped[Supplier | None] = relationship(lazy="selectin")
     lines: Mapped[list["PurchaseLine"]] = relationship(
@@ -420,6 +455,8 @@ class Sale(Base):
     returned_total: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(Text, default="")
     approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Retseptli preparat sotilganda: veterinar, retsept raqami va sanasi, hayvon egasi, hayvon (retseptlar jurnali)
+    prescription: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Kassa oynasining bir martalik kaliti: javob yo'qolib qayta yuborilsa, ikkinchi chek yaratilmaydi
     client_ref: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True, index=True)
     # Fiskal
@@ -455,6 +492,8 @@ class SaleLine(Base):
     ikpu_code: Mapped[str] = mapped_column(String(20), default="")
     package_code: Mapped[str] = mapped_column(String(20), default="")
     marking_codes: Mapped[list] = mapped_column(JSON, default=list)
+    # Sotuv paytidagi karantin muddati (chekda chiqadi): «go'sht 28 kun, sut 4 kun»
+    withdrawal: Mapped[str] = mapped_column(String(80), default="")
     returned_qty: Mapped[int] = mapped_column(Integer, default=0)
 
     sale: Mapped[Sale] = relationship(back_populates="lines")
@@ -597,6 +636,7 @@ class PayrollRun(Base):
     pit_total: Mapped[int] = mapped_column(Integer, default=0)
     social_total: Mapped[int] = mapped_column(Integer, default=0)
     net_total: Mapped[int] = mapped_column(Integer, default=0)
+    inps_total: Mapped[int] = mapped_column(Integer, default=0)  # JShDS ichidan INPS ga
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     lines: Mapped[list["PayrollLine"]] = relationship(
@@ -610,6 +650,13 @@ class PayrollLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("payroll_runs.id", ondelete="CASCADE"), index=True)
     employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"))
+    # Tabel: oklad oyning ish kunlari normasiga nisbatan ishlangan kunlarga mutanosib hisoblanadi
+    salary: Mapped[int] = mapped_column(Integer, default=0)  # shu oydagi oklad (to'liq oy uchun)
+    days_norm: Mapped[int] = mapped_column(Integer, default=0)
+    days_worked: Mapped[int] = mapped_column(Integer, default=0)
+    vacation: Mapped[int] = mapped_column(Integer, default=0)  # ta'til puli (JShDS va ijtimoiy soliq solinadi)
+    sick: Mapped[int] = mapped_column(Integer, default=0)  # kasallik varaqasi nafaqasi (JShDS bor, ijtimoiy soliq yo'q)
+    inps: Mapped[int] = mapped_column(Integer, default=0)  # JShDS ichidan shaxsiy jamg'arib boriladigan pensiyaga
     base: Mapped[int] = mapped_column(Integer, default=0)
     bonus: Mapped[int] = mapped_column(Integer, default=0)
     deduction: Mapped[int] = mapped_column(Integer, default=0)
@@ -759,6 +806,19 @@ class PeriodClose(Base):
     auto: Mapped[bool] = mapped_column(Boolean, default=False)
     summary: Mapped[dict] = mapped_column(JSON, default=dict)
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class BalanceSnapshot(Base):
+    """Yopilgan oy oxiriga hisoblar bo'yicha jamlangan aylanmalar ({hisob: [debet, kredit]}): balans va aylanma
+    vedomosti ish boshidan hamma provodkani qayta yig'maydi — oxirgi snapshot + undan keyingi yozuvlar.
+    Snapshotdan oldingi sanaga yozuv qo'shilsa/o'chirilsa yoki oy qayta ochilsa — u o'chiriladi (ledger)."""
+
+    __tablename__ = "balance_snapshots"
+
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)
+    cutoff: Mapped[datetime] = mapped_column(DateTime, index=True)  # keyingi oyning 1-kuni 00:00 (shu vaqtgacha)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class OAuthState(Base):

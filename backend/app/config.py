@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     reset_bot_username: str = ""
 
     backup_dir: str = "./backups"
+    # Hujjat fayllari (ustav, shartnomalar...). Bo'sh bo'lsa — bazaning yonidagi documents/ papkasi.
+    documents_dir: str = ""
+    # Kunlik avtomatik zaxirani (ZIP, ≤49 MB) ega Telegram chatiga ham yuborish: server diski/volume yo'qolsa ham
+    # nusxa qoladi. BOT_TOKEN va OWNER_TELEGRAM_ID kerak. Telegram — egasining shaxsiy chati (boshqa hech kimga emas).
+    backup_telegram: bool = False
 
     # Yig'ilgan panel (web/out) papkasi. Berilsa, server panelni ham o'zi beradi — Windows ilovasi shunday ishlaydi.
     web_dir: str = ""
@@ -99,6 +104,11 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_to_none(cls, v):
         return None if isinstance(v, str) and not v.strip() else v
+
+    @field_validator("backup_telegram", mode="before")
+    @classmethod
+    def _empty_false(cls, v):
+        return False if isinstance(v, str) and not v.strip() else v
 
     @field_validator("backup_dir", "downloads_dir", mode="before")
     @classmethod

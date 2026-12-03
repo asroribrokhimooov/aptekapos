@@ -40,6 +40,7 @@ SHORTAGE_SOURCES = {
     "count": "Inventarizatsiya kamomadi",
     "shift": "Kassa kamomadi",
     "writeoff": "Singan / yo'qolgan tovar",
+    "adjust": "Qoldiq tuzatishdagi kamomad",
     "manual": "Kamomad",
 }
 RESOLVE_KINDS = {
@@ -250,19 +251,18 @@ async def depreciate(session: AsyncSession, period: str, user_id: int | None) ->
 
 async def dispose_asset(session: AsyncSession, a: FixedAsset, user: User, *, price: int = 0, method: str = "cash",
                         note: str = "") -> int:  # fmt: skip
-    """Hisobdan chiqarish: Dt 0200 (eskirgan qismi) + Dt 9430 (qoldiq qiymat) — Kt 01xx (boshlang'ich qiymat).
-    Sotilsa: Dt 5010/5110 — Kt 9390 (sotuvdan tushum). Qaytadi: qoldiq qiymat."""
+    """Hisobdan chiqarish (BHMS 5) — 9210 «Asosiy vositalarning chiqib ketishi» oraliq hisobi orqali:
+    1) Dt 9210 — Kt 01xx (boshlang'ich qiymat); Dt 0200 — Kt 9210 (eskirgan qismi);
+    2) sotilsa: Dt 5010/5110 — Kt 9210 (tushum);
+    3) natija: foyda — Dt 9210 — Kt 9310, zarar — Dt 9430 — Kt 9210. Qaytadi: qoldiq qiymat."""
     if a.status != "active":
         raise HTTPException(409, "Bu vosita allaqachon hisobdan chiqarilgan")
     residual = a.cost - a.accumulated
-    await ledger.post(
-        session,
-        "asset",
-        a.id,
-        f"Asosiy vosita hisobdan chiqarildi: {a.name}. {note}".strip(". "),
-        [("0200", a.accumulated, 0), ("9430", residual, 0), (a.account, 0, a.cost)],
-        user_id=user.id,
-    )
+    title = f"{a.name}. {note}".strip(". ")
+    await ledger.post(session, "asset", a.id, f"Asosiy vosita chiqib ketdi (boshlang'ich qiymat): {title}",
+                      [("9210", a.cost, 0), (a.account, 0, a.cost)], user_id=user.id)  # fmt: skip
+    await ledger.post(session, "asset", a.id, f"Chiqib ketgan vositaning eskirishi: {a.name}",
+                      [("0200", a.accumulated, 0), ("9210", 0, a.accumulated)], user_id=user.id)  # fmt: skip
     if price > 0:
         from app import ops
 
@@ -270,8 +270,15 @@ async def dispose_asset(session: AsyncSession, a: FixedAsset, user: User, *, pri
                       ref_id=a.id, note=f"Sotildi: {a.name}")  # fmt: skip
         await ledger.post(
             session, "asset", a.id, f"Asosiy vosita sotildi: {a.name}",
-            [(ledger.money_account(method), price, 0), ("9390", 0, price)], user_id=user.id,
+            [(ledger.money_account(method), price, 0), ("9210", 0, price)], user_id=user.id,
         )  # fmt: skip
+    result = price - residual
+    if result > 0:
+        await ledger.post(session, "asset", a.id, f"Asosiy vosita chiqib ketishidan foyda: {a.name}",
+                          [("9210", result, 0), ("9310", 0, result)], user_id=user.id)  # fmt: skip
+    elif result < 0:
+        await ledger.post(session, "asset", a.id, f"Asosiy vosita chiqib ketishidan zarar: {a.name}",
+                          [("9430", -result, 0), ("9210", 0, -result)], user_id=user.id)  # fmt: skip
     a.status, a.disposed_at = "disposed", today()
     return residual
 
@@ -279,14 +286,64 @@ async def dispose_asset(session: AsyncSession, a: FixedAsset, user: User, *, pri
 # ---------------------------------------------------------------- shubhali qarzlar (4910)
 
 
-async def doubtful_target(session: AsyncSession, on: date, days: int) -> tuple[int, list[Customer]]:
-    limit = on - timedelta(days=days)
-    rows = list(
-        await session.scalars(
-            select(Customer).where(Customer.debt > 0, Customer.debt_since.is_not(None), Customer.debt_since <= limit)
+AGING_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
+    ("0–30", 0, 30),
+    ("31–60", 31, 60),
+    ("61–90", 61, 90),
+    ("90+", 91, None),
+)
+
+
+async def aging(session: AsyncSession, on: date) -> list[dict]:
+    """Mijozlar qarzining hujjatlar bo'yicha yoshi (FIFO): to'lov va qaytarishlar eng eski qarzni yopadi, shuning
+    uchun qolgan qarz — eng oxirgi nasiya cheklaridan iborat. Cheklar yetmasa, qolgani — boshlang'ich qarz."""
+    from collections import defaultdict
+
+    from app.models import Sale
+
+    customers = list(await session.scalars(select(Customer).where(Customer.debt > 0).order_by(Customer.name)))
+    if not customers:
+        return []
+    rows = (
+        await session.execute(
+            select(Sale.customer_id, Sale.number, Sale.created_at, Sale.paid_credit)
+            .where(Sale.customer_id.in_([c.id for c in customers]), Sale.paid_credit > 0, Sale.status != "void")
+            .order_by(Sale.created_at.desc(), Sale.id.desc())
         )
-    )
-    return sum(c.debt for c in rows), rows
+    ).all()
+    docs: dict[int, list[tuple[date, int, str]]] = defaultdict(list)
+    for cid, number, at, credit in rows:
+        docs[cid].append((at.date(), int(credit), number))
+    out = []
+    for c in customers:
+        left, parts = c.debt, []
+        for day, amount, number in docs.get(c.id, []):
+            if left <= 0:
+                break
+            take = min(amount, left)
+            parts.append({"date": day, "amount": take, "doc": number})
+            left -= take
+        if left > 0:
+            parts.append({"date": c.debt_since or c.created_at.date(), "amount": left, "doc": "Boshlang'ich qarz"})
+        buckets = [0] * len(AGING_BUCKETS)
+        for p in parts:
+            p["days"] = max(0, (on - p["date"]).days)
+            i = next(i for i, (_, lo, hi) in enumerate(AGING_BUCKETS) if hi is None or p["days"] <= hi)
+            buckets[i] += p["amount"]
+        out.append({"customer": c, "debt": c.debt, "parts": parts, "buckets": buckets})
+    return out
+
+
+async def doubtful_target(session: AsyncSession, on: date, days: int) -> tuple[int, list[Customer]]:
+    """Rezerv bazasi: har bir nasiya hujjatining yoshi bo'yicha — `days` kundan eskirgan qismlar (BHMS 21, 4910)."""
+    total, rows = 0, []
+    for row in await aging(session, on):
+        old = sum(p["amount"] for p in row["parts"] if p["days"] >= days)
+        if old:
+            total += old
+            row["customer"].overdue = old  # ko'rsatish uchun (bazaga yozilmaydi)
+            rows.append(row["customer"])
+    return total, rows
 
 
 async def adjust_reserve(session: AsyncSession, period: str, user_id: int | None) -> int:
@@ -352,6 +409,27 @@ async def close_month(session: AsyncSession, period: str, user: User | None, *, 
     period = valid_period(period)
     if month_bounds(period)[1] > datetime.combine(today(), datetime.min.time()):
         raise HTTPException(409, "Oy hali tugamagan — yopish keyingi oyning 1-kunidan mumkin")
+    token = ledger.closing.set(True)
+    try:
+        return await _close_month(session, period, user, auto=auto)
+    finally:
+        ledger.closing.reset(token)
+
+
+async def reopen_month(session: AsyncSession, period: str) -> bool:
+    """Yopilgan oyni qayta ochish (tuzatish kiritish uchun). Keyingi yopilishda provodkalar qayta tekshiriladi."""
+    row = await session.get(PeriodClose, valid_period(period))
+    if row is None:
+        return False
+    later = await session.scalar(select(PeriodClose.period).where(PeriodClose.period > period).limit(1))
+    if later:
+        raise HTTPException(409, f"Avval keyingi yopilgan oyni ({later}) qayta oching")
+    await session.delete(row)
+    await ledger.invalidate_snapshots(session, month_bounds(period)[0])
+    return True
+
+
+async def _close_month(session: AsyncSession, period: str, user: User | None, *, auto: bool) -> dict:
     uid = user.id if user else None
     cfg = await store.get(session, "accounting")
     summary = {
@@ -373,11 +451,21 @@ async def close_month(session: AsyncSession, period: str, user: User | None, *, 
         row.closed_at, row.summary, row.auto, row.user_id = now(), summary, auto, uid
     else:
         session.add(PeriodClose(period=period, closed_at=now(), summary=summary, auto=auto, user_id=uid))
+    # Balans snapshoti: keyingi hisobotlar shu oy oxirigacha provodkalarni qayta yig'maydi
+    await ledger.take_snapshot(session, period, month_bounds(period)[1])
     return summary
 
 
 async def auto_close(session: AsyncSession) -> list[str]:
     """Fon vazifasi: yopilmagan o'tgan oylar (oxirgi 12 oy ichida, birinchi provodkadan keyingi) yopiladi."""
+    out = await pending_closes(session)
+    for p in out:
+        await close_month(session, p, None, auto=True)
+    return out
+
+
+async def pending_closes(session: AsyncSession) -> list[str]:
+    """Avtomatik yopilishi kerak bo'lgan oylar (faqat o'qiydi — yozish qulfini olmaydi)."""
     cfg = await store.get(session, "accounting")
     if not cfg.get("autoClose"):
         return []
@@ -393,21 +481,32 @@ async def auto_close(session: AsyncSession) -> list[str]:
         if p not in closed:
             out.append(p)
         p = prev_period(p)
-    for p in sorted(out):
-        await close_month(session, p, None, auto=True)
     return sorted(out)
 
 
 async def loop() -> None:  # pragma: no cover - fon vazifasi
     import asyncio
 
-    from app.db import SessionLocal
+    from app.db import SQLITE, SessionLocal, read_only
 
     await asyncio.sleep(30)
     while True:
         try:
+            # Avval yozish qulfisiz tekshiramiz: yopiladigan oy bo'lmasa, kassaga umuman xalaqit bermaydi
             async with SessionLocal() as session:
-                done = await auto_close(session)
+                if SQLITE:
+                    await read_only(session)
+                todo = await pending_closes(session)
+            done = []
+            for p in todo:  # har oy alohida tranzaksiyada — yozish qulfi qisqa ushlanadi
+                async with SessionLocal() as session:
+                    await close_month(session, p, None, auto=True)
+                    await session.commit()
+                done.append(p)
+            async with SessionLocal() as session:
+                from app.routers.auth import prune_sessions
+
+                await prune_sessions(session)
                 await session.commit()
             if done:
                 log.info("Buxgalteriya: oy avtomatik yopildi: %s", ", ".join(done))

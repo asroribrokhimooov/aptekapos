@@ -127,7 +127,7 @@ export function StatutoryCalendar() {
                 <li key={id} className={cn("neu-inset flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3", it.status === "done" && "opacity-70")}>
                   <div className="w-24 shrink-0 text-center">
                     <p className="text-price text-[15px] font-medium">{formatDate(it.due)}</p>
-                    <p className={cn("text-[11px]", it.status === "overdue" ? "text-sale" : "text-muted")}>
+                    <p className={cn("text-[11.5px]", it.status === "overdue" ? "text-sale" : "text-muted")}>
                       {it.status === "done" ? "topshirildi" : it.daysLeft >= 0 ? `${it.daysLeft} kun qoldi` : `${-it.daysLeft} kun oʻtdi`}
                     </p>
                   </div>

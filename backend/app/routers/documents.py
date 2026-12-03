@@ -1,11 +1,10 @@
 """Korxona hujjatlari: ustav, ta'sischilar hujjatlari, shartnomalar, litsenziyalar va boshqalar.
 
-Fayllar bazaning o'zida saqlanadi: zaxira nusxa olinganda yoki boshqa kompyuterga ko'chirilganda hujjatlar ham
-birga ketadi. Tekshiruv kelganda «Hujjatlar» bo'limidan darhol ochib ko'rsatiladi yoki hammasi bitta ZIP bo'lib yuklanadi.
+Fayllar diskda (app/docstore.py: DOCUMENTS_DIR, xesh bo'yicha), bazada — faqat ma'lumotlari: baza kichik qoladi.
+Zaxira nusxa olinganda fayllar ham zaxira papkasiga ko'chiriladi va tiklashda qaytariladi. Tekshiruv kelganda «Hujjatlar» bo'limidan darhol ochib ko'rsatiladi yoki hammasi bitta ZIP bo'lib yuklanadi.
 """
 
 import asyncio
-import hashlib
 import io
 import re
 import zipfile
@@ -17,6 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import select
 
+from app import docstore
 from app.audit import record
 from app.db import now, search, today
 from app.deps import Me, Session, UserDep
@@ -164,12 +164,10 @@ async def documents_create(
         file_name=name,
         mime=mime,
         size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
+        sha256=await asyncio.to_thread(docstore.put, data),
         user_id=me.id,
     )
     session.add(d)
-    await session.flush()
-    session.add(DocumentFile(document_id=d.id, data=data))
     record(session, request, "document.create", d.title, {"category": d.category, "file": name})
     await session.commit()
     return doc_out(d)
@@ -200,16 +198,27 @@ async def documents_update(
     changes: dict = {}
     if file is not None and file.filename:
         data, name, mime = await _read_file(file)
+        sha = await asyncio.to_thread(docstore.put, data)
+        old = d.sha256
         blob = await session.get(DocumentFile, d.id)
         if blob:
-            blob.data = data
-        else:
-            session.add(DocumentFile(document_id=d.id, data=data))
-        d.file_name, d.mime, d.size, d.sha256 = name, mime, len(data), hashlib.sha256(data).hexdigest()
+            await session.delete(blob)  # eski versiyadan qolgan bazadagi nusxa
+        d.file_name, d.mime, d.size, d.sha256 = name, mime, len(data), sha
         changes["file"] = name
+    else:
+        old = None
     record(session, request, "document.update", d.title, changes)
     await session.commit()
-    return doc_out(d)
+    out = doc_out(d)
+    if old and old != d.sha256:
+        await _forget(session, old)
+    return out
+
+
+async def _forget(session, sha: str) -> None:
+    """Faylni boshqa hech bir hujjat ishlatmasa — diskdan o'chiriladi (zaxiradagi nusxasi qoladi)."""
+    if sha and not await session.scalar(select(Document.id).where(Document.sha256 == sha).limit(1)):
+        await asyncio.to_thread(docstore.discard, sha)
 
 
 @router.delete("/{doc_id}", status_code=204)
@@ -220,8 +229,10 @@ async def documents_delete(doc_id: int, session: Session, request: Request, me: 
     if not d:
         raise HTTPException(404, "Hujjat topilmadi")
     record(session, request, "document.delete", d.title, {"category": d.category, "file": d.file_name})
+    sha = d.sha256
     await session.delete(d)
     await session.commit()
+    await _forget(session, sha)
 
 
 def _file_response(data: bytes, name: str, mime: str, inline: bool) -> Response:
@@ -239,10 +250,18 @@ def _file_response(data: bytes, name: str, mime: str, inline: bool) -> Response:
 @router.get("/{doc_id}/file")
 async def documents_file(doc_id: int, session: Session, inline: bool = False):
     d = await session.get(Document, doc_id)
-    blob = await session.get(DocumentFile, doc_id) if d else None
-    if not d or not blob:
+    data = await _content(session, d) if d else None
+    if data is None:
         raise HTTPException(404, "Hujjat fayli topilmadi")
-    return _file_response(blob.data, d.file_name, d.mime, inline)
+    return _file_response(data, d.file_name, d.mime, inline)
+
+
+async def _content(session, d: Document) -> bytes | None:
+    data = await asyncio.to_thread(docstore.get, d.sha256)
+    if data is None:  # eski versiya bazasi (tiklangandan keyin, ko'chirish tugamagan bo'lsa)
+        blob = await session.get(DocumentFile, d.id)
+        data = blob.data if blob else None
+    return data
 
 
 def folder_name(label: str) -> str:
@@ -251,8 +270,12 @@ def folder_name(label: str) -> str:
 
 async def all_files(session) -> list[tuple[Document, bytes]]:
     docs = list(await session.scalars(select(Document).order_by(Document.category, Document.id)))
-    blobs = {b.document_id: b.data for b in await session.scalars(select(DocumentFile))}
-    return [(d, blobs[d.id]) for d in docs if d.id in blobs]
+    out = []
+    for d in docs:
+        data = await _content(session, d)
+        if data is not None:
+            out.append((d, data))
+    return out
 
 
 def unique_path(used: set[str], folder: str, d: Document) -> str:

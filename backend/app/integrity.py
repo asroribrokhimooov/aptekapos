@@ -101,6 +101,15 @@ async def check(session: AsyncSession) -> dict:
             "Pul harakatlari ↔ 5110 hisobi",
         )
     )
+    items.append(
+        _item(
+            "transit",
+            "Yo'ldagi pul (karta/o'tkazma)",
+            int(money.get("transit", 0)),
+            bal.get("5710", 0),
+            "Pul harakatlari ↔ 5710 hisobi",
+        )
+    )
 
     batches = (await session.execute(select(Batch.id, Batch.qty_left, Batch.unit_cost))).all()
     stock_value = sum(value_of(q, c) for _, q, c in batches)

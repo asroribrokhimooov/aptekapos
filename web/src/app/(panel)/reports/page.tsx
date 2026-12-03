@@ -332,7 +332,7 @@ function Debts() {
                       <Td className="text-muted">
                         {formatDate(c.since)} {c.days !== null && <Badge tone={c.days > 30 ? "bad" : "neutral"}>{c.days} kun</Badge>}
                       </Td>
-                      <Td right className={c.debt > 0 ? "text-brass" : "text-ok"}>
+                      <Td right className={c.debt > 0 ? "text-warn" : "text-ok"}>
                         {formatNumber(c.debt)}
                       </Td>
                     </tr>

@@ -15,5 +15,8 @@ COPY backend/app /app/backend/app
 COPY bot/aptekabot /app/bot/aptekabot
 COPY deploy/railway/start.sh /app/start.sh
 
+# Server root sifatida ishlamaydi: start.sh volume egasini to'g'rilaydi va shu foydalanuvchiga o'tadi
+RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /tmp --shell /usr/sbin/nologin app
+
 WORKDIR /app
 CMD ["bash", "/app/start.sh"]

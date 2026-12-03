@@ -24,6 +24,28 @@ DEFAULTS: dict[str, dict] = {
         "profitRate": 15.0,
         "pitRate": 12.0,  # JShDS
         "socialRate": 12.0,  # ijtimoiy soliq (ish beruvchi)
+        "entity": "llc",  # llc — MChJ (yuridik shaxs), sole — YaTT (yakka tartibdagi tadbirkor)
+        # Aylanma solig'idan QQSga o'tish chegarasi: yil boshidan jami daromad (BHM soni × BHM qiymati).
+        # Qiymatlar qonun o'zgarganda sozlamada yangilanadi — soliq maslahatchisi bilan tekshiring.
+        "thresholdBhm": 12000,
+        "bhmValue": 412000,
+        # vat_simple — soddalashtirilgan QQS: QQS solinadigan tovarlarga bitta pasaytirilgan stavka, kirim QQS
+        # hisobga olinmaydi (xarid QQSi tovar tannarxiga qo'shiladi)
+        "simpleVatRate": 6,
+        # MChJ: egasi olgan pul — dividend, undan ushlanadigan soliq (rezident jismoniy shaxs uchun 5%)
+        "dividendRate": 5.0,
+        # YaTT: o'zi uchun to'laydigan qat'iy ijtimoiy soliq (oyiga, so'm). 0 — hisoblanmaydi
+        "soleSocialMonthly": 0,
+        # INPS: JShDS ichidan shaxsiy jamg'arib boriladigan pensiya hisobvarag'iga (yalpi ish haqidan %)
+        "inpsRate": 0.1,
+    },
+    "acquiring": {
+        # Karta va Click/Payme puli avval «yo'lda» (5710), bankka tushganda 5110 ga o'tadi.
+        # Komissiya (%) — bank/ekvayring shartnomasidagi; 0 bo'lsa bankka to'liq summa tushadi deb olinadi.
+        "cardFee": 0.0,
+        "transferFee": 0.0,
+        # Smena yopilganda yo'ldagi pul avtomatik bankka o'tkaziladi (komissiya bilan). O'chiq — «Pul» bo'limida qo'lda
+        "autoSettle": True,
     },
     "pos": {
         "allowPriceEdit": False,
@@ -105,7 +127,8 @@ async def get_all(session: AsyncSession) -> dict:
 
 
 CHOICES: dict[tuple[str, str], tuple] = {
-    ("tax", "regime"): ("turnover", "vat"),
+    ("tax", "regime"): ("turnover", "vat", "vat_simple"),
+    ("tax", "entity"): ("llc", "sole"),
     ("fiscal", "mode"): ("off", "manual", "api"),
     ("pos", "receiptWidth"): (58, 80),
     ("accounting", "stockAccount"): ("2920", "2810"),
@@ -114,6 +137,9 @@ CHOICES: dict[tuple[str, str], tuple] = {
 # Butun sonli sozlamalarning yuqori chegarasi (berilmagani — 1 trln)
 LIMITS: dict[tuple[str, str], int] = {
     ("tax", "vatRate"): 50,
+    ("tax", "simpleVatRate"): 50,
+    ("tax", "thresholdBhm"): 1_000_000,
+    ("tax", "bhmValue"): 100_000_000,
     ("pos", "cashierMaxDiscountPct"): 100,
     ("pos", "returnDays"): 3650,
     ("stock", "expiryWarnDays"): 3650,
@@ -168,12 +194,28 @@ def _coerce(group: str, key: str, value):
     return out
 
 
+TAX_HISTORY = "tax_history"
+TAX_RULES = (
+    "regime",
+    "turnoverRate",
+    "vatRate",
+    "profitRate",
+    "pitRate",
+    "socialRate",
+    "simpleVatRate",
+    "dividendRate",
+    "soleSocialMonthly",
+    "inpsRate",
+)
+
+
 async def patch(session: AsyncSession, group: str, data: dict) -> dict:
     if group not in DEFAULTS:
         raise KeyError(group)
     allowed = DEFAULTS[group].keys()
     row = await session.get(Setting, group)
     current = dict(row.value) if row and isinstance(row.value, dict) else {}
+    before = await get(session, group) if group == "tax" else None
     for k, v in data.items():
         if k in allowed:
             current[k] = _coerce(group, k, v)
@@ -181,7 +223,38 @@ async def patch(session: AsyncSession, group: str, data: dict) -> dict:
         row.value = current
     else:
         session.add(Setting(key=group, value=current))
-    return await get(session, group) | current
+    after = await get(session, group) | current
+    if before is not None and any(before[k] != after[k] for k in TAX_RULES):
+        await _remember_tax(session, before, after)
+    return after
+
+
+async def _remember_tax(session: AsyncSession, before: dict, after: dict) -> None:
+    """Soliq rejimi/stavkasi o'zgarsa — joriy oydan boshlab amal qiladi; o'tgan oylar eski qoida bilan hisoblanadi."""
+    from app.db import today
+
+    month = today().strftime("%Y-%m")
+    row = await session.get(Setting, TAX_HISTORY)
+    history = list(row.value) if row and isinstance(row.value, list) else []
+    if not history:
+        history.append({"from": "0000-00", "values": {k: before[k] for k in TAX_RULES}})
+    history = [h for h in history if h["from"] != month] + [{"from": month, "values": {k: after[k] for k in TAX_RULES}}]
+    history.sort(key=lambda h: h["from"])
+    if row:
+        row.value = history
+    else:
+        session.add(Setting(key=TAX_HISTORY, value=history))
+
+
+async def tax_for(session: AsyncSession, period: str) -> dict:
+    """Shu oy (YYYY-MM) uchun amal qilgan soliq sozlamalari: rejim almashgandan keyin o'tgan oylar o'zgarmaydi."""
+    tax = await get(session, "tax")
+    row = await session.get(Setting, TAX_HISTORY)
+    if row and isinstance(row.value, list):
+        valid = [h for h in row.value if h.get("from", "") <= period]
+        if valid:
+            tax.update(valid[-1].get("values", {}))
+    return tax
 
 
 async def next_number(session: AsyncSession, key: str, prefix: str = "", width: int = 6) -> str:

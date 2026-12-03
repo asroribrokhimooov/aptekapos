@@ -99,7 +99,7 @@ export default function DashboardPage() {
         <Stat label="Nasiya" value={formatPrice(t.credit)} tone={t.credit ? "warn" : undefined} />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Card
           title="Savdo dinamikasi"
           actions={
@@ -148,7 +148,7 @@ export default function DashboardPage() {
               </p>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <MiniStat label="Savdo" value={formatPrice(data.shift.report?.net)} />
-                <MiniStat label="Kassada" value={formatPrice(data.shift.report?.expectedCash)} />
+                <MiniStat label="Kassa qutisida" hint="smena boshidagi + shu smenadagi naqd" value={formatPrice(data.shift.report?.expectedCash)} />
               </div>
             </Card>
           ) : (
@@ -159,8 +159,8 @@ export default function DashboardPage() {
           {data.balances && (
             <Card title="Pul qoldigʻi">
               <div className="grid grid-cols-2 gap-3">
-                <MiniStat label="Kassa (naqd)" value={formatPrice(data.balances.cash)} />
-                <MiniStat label="Bank / karta" value={formatPrice(data.balances.bank)} />
+                <MiniStat label="Jami naqd (5010)" hint="kassa qutisi + seyf, buxgalteriya boʻyicha" value={formatPrice(data.balances.cash)} />
+                <MiniStat label="Bank / karta (5110)" value={formatPrice(data.balances.bank)} />
               </div>
             </Card>
           )}
@@ -179,10 +179,10 @@ export default function DashboardPage() {
         <Card
           title={
             <span className="flex items-center gap-2">
-              <CalendarClock className="size-4 text-brass" /> Muddati yaqin
+              <CalendarClock className="size-4 text-warn" /> Muddati yaqin
             </span>
           }
-          actions={<Link href="/stock?tab=expiring" className="text-[13px] text-muted hover:text-ink">Hammasi</Link>}
+          actions={<Link href="/stock?tab=expiring" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Hammasi</Link>}
         >
           {data.alerts.expiring.length ? (
             <ul className="flex flex-col gap-2">
@@ -205,7 +205,7 @@ export default function DashboardPage() {
               <PackageMinus className="size-4 text-sale" /> Kam qolgan
             </span>
           }
-          actions={<Link href="/stock?tab=reorder" className="text-[13px] text-muted hover:text-ink">Buyurtma roʻyxati</Link>}
+          actions={<Link href="/stock?tab=reorder" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Buyurtma roʻyxati</Link>}
         >
           {data.alerts.lowStock.length ? (
             <ul className="flex flex-col gap-2">
@@ -213,7 +213,7 @@ export default function DashboardPage() {
                 <li key={p.productId} className="flex items-center justify-between gap-3 text-[14px]">
                   <span className="min-w-0 truncate">{p.product}</span>
                   <span className="text-price shrink-0 text-[13px]">
-                    <span className={p.have === 0 ? "text-sale" : "text-brass"}>{p.have}</span>
+                    <span className={p.have === 0 ? "text-sale" : "text-warn"}>{p.have}</span>
                     <span className="text-muted"> / {p.min} {p.baseUnit}</span>
                   </span>
                 </li>
@@ -226,10 +226,10 @@ export default function DashboardPage() {
         <Card
           title={
             <span className="flex items-center gap-2">
-              <UserRound className="size-4 text-brass" /> Muddati oʻtgan qarzlar
+              <UserRound className="size-4 text-warn" /> Muddati oʻtgan qarzlar
             </span>
           }
-          actions={<Link href="/customers?debt=1" className="text-[13px] text-muted hover:text-ink">Hammasi</Link>}
+          actions={<Link href="/customers?debt=1" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Hammasi</Link>}
         >
           {data.alerts.overdueDebts.length ? (
             <ul className="flex flex-col gap-2">
@@ -248,7 +248,7 @@ export default function DashboardPage() {
         </Card>
       </div>
       {(data.alerts.fiscalPending > 0 || data.alerts.fiscalReturnsPending > 0) && (
-        <p className="neu-inset mt-6 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-brass">
+        <p className="neu-inset mt-6 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-warn">
           <AlertTriangle className="size-4" />
           {data.alerts.fiscalPending > 0 && <>{data.alerts.fiscalPending} ta chek ERA (fiskal) apparatida urilmagan yoki biriktirilmagan.</>}
           {data.alerts.fiscalReturnsPending > 0 && <>{data.alerts.fiscalReturnsPending} ta qaytarish ERA&apos;da urilmagan.</>}{" "}
@@ -261,11 +261,12 @@ export default function DashboardPage() {
   );
 }
 
-function MiniStat({ label, value }: { label: string; value: React.ReactNode }) {
+function MiniStat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div className="neu-inset min-w-0 rounded-2xl px-4 py-3">
+    <div className="neu-inset min-w-0 rounded-2xl px-4 py-3" title={hint}>
       <p className="text-[12px] text-muted">{label}</p>
-      <p className="text-price mt-0.5 truncate text-[16px] font-medium">{value}</p>
+      <p className="text-price mt-0.5 text-[15px] font-medium [overflow-wrap:anywhere] sm:text-[16px]">{value}</p>
+      {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
     </div>
   );
 }

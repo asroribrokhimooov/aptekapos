@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { CheckCircle2, Plus, ScanLine, Search, XCircle } from "lucide-react";
+import { useSession } from "@/lib/session";
 import { api, type Category } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice } from "@/lib/utils";
@@ -13,6 +14,7 @@ type Count = { id: number; number: string; status: "open" | "closed" | "cancelle
 const statusLabel = { open: "Ochiq", closed: "Yopilgan", cancelled: "Bekor" } as const;
 
 export default function CountsPage() {
+  const { can } = useSession();
   const toast = useToast();
   const list = useData(() => api.get<Count[]>("/api/counts"), []);
   const cats = useData(() => api.get<Category[]>("/api/categories"), []);
@@ -28,9 +30,11 @@ export default function CountsPage() {
         title="Inventarizatsiya"
         description="Ombordagi haqiqiy qoldiqni sanash, kamomad va ortiqchani aniqlash"
         actions={
-          <Button disabled={hasOpen} onClick={() => setCreating(true)}>
-            <Plus /> Yangi inventarizatsiya
-          </Button>
+          can("stock-write") && (
+            <Button disabled={hasOpen} onClick={() => setCreating(true)}>
+              <Plus /> Yangi inventarizatsiya
+            </Button>
+          )
         }
       />
       <Card>
@@ -240,12 +244,12 @@ function CountSheet({ id, onClose, onChanged }: { id: number; onClose: () => voi
                 }}
               >
                 <ScanLine className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-                <Input autoFocus value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Shtrix-kodni skanerlang" className="h-11 pl-11" />
+                <Input aria-label="Shtrix-kodni skanerlang" autoFocus value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Shtrix-kodni skanerlang" className="h-11 pl-11" />
               </form>
             )}
             <div className="relative min-w-48 flex-1">
               <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tovar yoki partiya" className="h-11 pl-11" />
+              <Input aria-label="Tovar yoki partiya" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tovar yoki partiya" className="h-11 pl-11" />
             </div>
             <Segmented
               label="Filtr"
@@ -284,6 +288,7 @@ function CountSheet({ id, onClose, onChanged }: { id: number; onClose: () => voi
                     <Td right>
                       {open ? (
                         <Input
+                          aria-label="Haqiqiy qoldiq"
                           ref={(el) => {
                             refs.current[l.id] = el;
                           }}
