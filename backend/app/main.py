@@ -31,6 +31,7 @@ from app.routers import (
     password_reset,
     payroll,
     pos,
+    printdoc,
     purchases,
     reports,
     service_reports,
@@ -73,7 +74,7 @@ async def lifespan(_: FastAPI):
 settings = get_settings()
 app = FastAPI(
     title="Ubox POS API",
-    version="1.1.9",
+    version="2.0.0",
     lifespan=lifespan,
     docs_url="/docs" if settings.api_docs else None,
     redoc_url=None,
@@ -115,6 +116,7 @@ for r in (
     dashboard.service,
     service_reports.router,
     download.router,
+    printdoc.router,
 ):
     app.include_router(r)
 

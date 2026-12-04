@@ -99,6 +99,26 @@ DEFAULTS: dict[str, dict] = {
         "clientId": "",
         "clientSecret": "",
     },
+    "devices": {
+        # Shtrix-kod skaneri (USB/Bluetooth, klaviatura rejimi): kod oxirida qaysi tugma yuboriladi
+        "scannerSuffix": "enter",
+        "scannerPrefix": "",
+        # Bank (karta) terminali: hozircha summa terminalga kassir tomonidan kiritiladi; bu yerda — qaysi terminal
+        "terminalEnabled": False,
+        "terminalBank": "",
+        "terminalModel": "",
+        "terminalId": "",
+        "terminalConnection": "manual",  # manual|usb|lan|wifi|bluetooth
+        "terminalAddress": "",
+        # Pul qutisi: chek printeriga ulangan (RJ-11) — printer drayverida «chop etishda ochish» yoqiladi
+        "drawerEnabled": False,
+        "drawerOnCash": True,
+        # Tarozi: vaznli tovar yorlig'i (EAN-13, prefiks 20–29 + tovar kodi + vazn grammda)
+        "scaleEnabled": False,
+        "scalePrefix": "21",
+        # Mijoz displeyi (ikkinchi monitor)
+        "displayEnabled": False,
+    },
     "fiscal": {
         # manual — kassir ERA terminalida (PAX A930) uradi va chekdagi QR-ni skanerlaydi; api — ERA·API (bulut)
         "mode": "manual",
@@ -131,6 +151,8 @@ CHOICES: dict[tuple[str, str], tuple] = {
     ("tax", "entity"): ("llc", "sole"),
     ("fiscal", "mode"): ("off", "manual", "api"),
     ("pos", "receiptWidth"): (58, 80),
+    ("devices", "scannerSuffix"): ("enter", "tab", "none"),
+    ("devices", "terminalConnection"): ("manual", "usb", "lan", "wifi", "bluetooth"),
     ("accounting", "stockAccount"): ("2920", "2810"),
 }
 

@@ -6,6 +6,7 @@ import { api, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { formatDateTime, formatPrice, methodLabel } from "@/lib/utils";
+import { DocActions } from "@/components/doc-print";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Money, MoneyInput, PageHeader, Segmented, Stat, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
 import { PaymentModal } from "@/components/party";
 
@@ -27,9 +28,33 @@ export default function SuppliersPage() {
         title="Yetkazib beruvchilar"
         description="Distributorlar, ular oldidagi qarz va toʻlovlar tarixi"
         actions={
-          <Button onClick={() => setEdit("new")}>
-            <Plus /> Qoʻshish
-          </Button>
+          <>
+            <DocActions
+              disabled={!list.data?.length}
+              build={() =>
+                list.data && {
+                  title: "Yetkazib beruvchilar",
+                  filename: "yetkazib-beruvchilar",
+                  subtitle: `${debt ? "Qarzi borlar · " : ""}Holat: ${new Date().toLocaleDateString("ru-RU")}`,
+                  stats: [
+                    { label: "Yetkazib beruvchilar", value: list.data.length, kind: "int" },
+                    { label: "Biz qarzmiz (jami)", value: total },
+                  ],
+                  tables: [
+                    {
+                      title: "Roʻyxat",
+                      columns: [{ name: "Nomi" }, { name: "Telefon" }, { name: "STIR" }, { name: "Manzil" }, { name: "Qarzimiz", kind: "money" }],
+                      rows: list.data.map((x) => [x.name + (x.isActive ? "" : " (nofaol)"), x.phone, x.inn, x.address, x.debt]),
+                      totals: ["Jami", null, null, null, list.data.reduce((a, x) => a + x.debt, 0)],
+                    },
+                  ],
+                }
+              }
+            />
+            <Button onClick={() => setEdit("new")}>
+              <Plus /> Qoʻshish
+            </Button>
+          </>
         }
       />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
@@ -111,6 +136,28 @@ function SupplierDetail({ id, canPay, onClose, onEdit, onChanged }: { id: number
       footer={
         data && (
           <>
+            <span className="mr-auto flex gap-2">
+              <DocActions
+                build={() => ({
+                  title: `Yetkazib beruvchi: ${data.name}`,
+                  filename: `yetkazib-beruvchi-${data.id}`,
+                  statsTitle: "Maʼlumot",
+                  stats: [
+                    { label: "Qarzimiz", value: data.debt },
+                    { label: "Telefon", value: data.phone || "—", kind: "text" },
+                    { label: "STIR", value: data.inn || "—", kind: "text" },
+                    { label: "Manzil", value: data.address || "—", kind: "text" },
+                  ],
+                  tables: [
+                    {
+                      title: "Kirim va toʻlovlar tarixi",
+                      columns: [{ name: "Sana", kind: "date" }, { name: "Amal" }, { name: "Usul" }, { name: "Summa", kind: "money" }],
+                      rows: data.history.map((h) => [h.date, h.label, h.method ? (methodLabel[h.method] ?? h.method) : "", h.amount]),
+                    },
+                  ],
+                })}
+              />
+            </span>
             <Button variant="soft" onClick={() => onEdit(data)}>
               Tahrirlash
             </Button>

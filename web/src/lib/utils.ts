@@ -9,7 +9,7 @@ const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
 
 export function formatNumber(value: number | null | undefined) {
-  return money.format(Math.round(value ?? 0)).replace(/[  ]/g, " ");
+  return money.format(Math.round(value ?? 0) || 0).replace(/[  ]/g, " ");
 }
 
 export function formatDecimal(value: number | null | undefined) {

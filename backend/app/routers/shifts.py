@@ -376,6 +376,33 @@ async def post_difference(sid: int, session: Session, me: Me, request: Request):
     return shift_out(s)
 
 
+class RecountIn(In):
+    counted_cash: Money
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/{sid}/recount")
+async def recount(sid: int, data: RecountIn, session: Session, me: Me, request: Request):
+    """Yopilgan smenada sanalgan naqdni tuzatish (masalan, yopishda summa kiritilmay 0 yozilgan bo'lsa).
+    Farq hali buxgalteriyaga o'tkazilmagan bo'lishi kerak."""
+    if me.role not in FINANCE:
+        raise HTTPException(403, "Sanalgan summani faqat ega, menejer yoki buxgalter tuzatadi")
+    s = await session.get(Shift, sid, populate_existing=True)
+    if not s or s.status != "closed":
+        raise HTTPException(409, "Faqat yopilgan smenada tuzatiladi")
+    if s.difference_posted:
+        raise HTTPException(409, "Farq buxgalteriyaga o'tkazilgan — endi tuzatib bo'lmaydi")
+    before = s.counted_cash
+    s.counted_cash = data.counted_cash
+    s.difference = data.counted_cash - (s.expected_cash or 0)
+    if data.note:
+        s.note = (s.note + chr(10) + data.note).strip()
+    record(session, request, "shift.recount", f"Smena #{s.number}",
+           {"from": before, "to": s.counted_cash, "difference": s.difference})  # fmt: skip
+    await session.commit()
+    return shift_out(s)
+
+
 @router.get("")
 async def shifts(
     session: Session, me: Me, page: int = Query(1, ge=1, le=1_000_000), size: int = Query(30, ge=1, le=200)

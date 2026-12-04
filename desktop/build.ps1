@@ -49,7 +49,7 @@ Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
     uv run --with $PyInstaller --with $PyHooks pyinstaller --noconfirm --clean --log-level WARN --name aptekapos-server `
       --distpath dist --workpath build\pyi --specpath build `
       --collect-submodules app --collect-submodules uvicorn `
-      --hidden-import aiosqlite --hidden-import sqlalchemy.dialects.sqlite.aiosqlite `
+      --hidden-import aiosqlite --hidden-import xlrd --hidden-import sqlalchemy.dialects.sqlite.aiosqlite `
       --collect-data tzdata --collect-submodules tzdata --collect-submodules fpdf --collect-data fpdf `
       --add-data "$root\backend\app\fonts;app\fonts" --add-data "$root\backend\app\assets;app\assets" desktop_server.py
   }

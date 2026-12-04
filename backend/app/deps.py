@@ -35,6 +35,7 @@ COSTS = FINANCE | STOCK  # tannarxni ko'radiganlar (foydani — faqat FINANCE)
 # Hech bir qoidaga tushmagan manzil YOPIQ: yangi endpoint unutilib, hammaga ochiq qolib ketmaydi.
 ROLE_RULES: list[tuple[str, set[str] | None, set[str]]] = [
     ("/api/auth", None, ALL),
+    ("/api/print", None, ALL),  # sahifadagi ro'yxatni PDF ga aylantirish (ma'lumot so'rov tanasida keladi)
     ("/api/meta", None, ALL),
     ("/api/staff", None, OWNER),
     ("/api/settings/backup", None, OWNER),

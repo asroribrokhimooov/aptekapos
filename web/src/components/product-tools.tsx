@@ -6,6 +6,7 @@ import { api, ApiError, type Batch, type Category, type Product, type Supplier, 
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, qtyWithPacks } from "@/lib/utils";
+import { ImagePicker, saveProductImage, type ProductImageData } from "@/components/product-image";
 import { Badge, Button, Confirm, DateInput, ErrorNote, Field, Input, Loading, Modal, MoneyInput, Segmented, Select, Table, Td, Th, useToast } from "@/components/ui";
 
 export const UNIT_CHOICES = ["dona", "tabletka", "flakon", "ampula", "shisha", "quti", "paket", "doza", "pipetka", "ml", "litr", "g", "kg"];
@@ -190,6 +191,7 @@ export function QuickProduct({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [duplicate, setDuplicate] = useState<{ again: boolean; message: string } | null>(null);
+  const [image, setImage] = useState<ProductImageData | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const set = <K extends keyof Quick>(k: K, v: Quick[K]) => setF((s) => ({ ...s, [k]: v }));
 
@@ -238,11 +240,13 @@ export function QuickProduct({
         receive:
           !noStock && f.qty > 0 ? { unitName: useUnit.name, qty: f.qty, cost: receiveCost, expiry: f.expiry || null, source, supplierId: source === "supplier" ? supplierId : null, paid: source === "supplier" ? paid : 0, method: "cash" } : null,
       });
+      if (image) await saveProductImage(p.id, image).catch((e) => toast(`Rasm saqlanmadi: ${(e as Error).message}`, "bad"));
       toast(!noStock && f.qty > 0 ? `«${p.name}» qoʻshildi va omborga ${formatNumber(baseQty)} ${f.unit} kirdi` : `«${p.name}» qoʻshildi`);
       if (!p.ikpuCode) toast("IKPU kiritilmagan — fiskal chek uchun «Tahrirlash»da qoʻshing", "info");
       if (again) {
         setF((s) => ({ ...blank, vat: s.vat, unit: s.unit, categoryId: s.categoryId, pack: s.pack, packName: s.packName, packFactor: s.packFactor, costPerPack: s.costPerPack, qtyInPacks: s.qtyInPacks, barcodeOnPack: s.barcodeOnPack }));
         setPaid(0);
+        setImage(null);
         setBusy(false);
         nameRef.current?.focus();
         onSaved(p);
@@ -287,7 +291,8 @@ export function QuickProduct({
         }}
       >
         <Section n={1} title="Tovar" hint="Nomi va sotish narxi majburiy. Shtrix-kodni skaner bilan oʻqiting">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-[120px_1fr_1fr]">
+            <ImagePicker value={image?.thumb ?? null} onChange={setImage} className="sm:row-span-2" />
             <Field label="Nomi *" className="sm:col-span-2">
               <Input ref={nameRef} autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
             </Field>
@@ -307,7 +312,7 @@ export function QuickProduct({
                 ))}
               </Select>
             </Field>
-            <Field label="IKPU (MXIK) kodi" hint={ikpuBad ? undefined : "17 raqam, tasnif.soliq.uz — fiskal chek uchun kerak"} error={ikpuBad ? `17 ta raqam boʻlsin (hozir ${f.ikpu.length})` : undefined}>
+            <Field className="sm:col-span-2" label="IKPU (MXIK) kodi" hint={ikpuBad ? undefined : "17 raqam, tasnif.soliq.uz — fiskal chek uchun kerak"} error={ikpuBad ? `17 ta raqam boʻlsin (hozir ${f.ikpu.length})` : undefined}>
               <Input inputMode="numeric" value={f.ikpu} onChange={(e) => set("ikpu", e.target.value.replace(/\D/g, "").slice(0, 17))} placeholder="00000000000000000" />
             </Field>
             <Field label="QQS" hint={settings?.tax.regime === "turnover" ? "Aylanma soligʻi rejimida — QQSsiz" : "Veterinariya dorilari ham QQS ga tortiladi (2024-yildan)"}>
@@ -812,6 +817,8 @@ export function HistoryModal({ product, onClose }: { product: Product; onClose: 
 
 export function ProductCard({ product, canWrite, showCost, onClose, onChanged, onEdit }: { product: Product; canWrite: boolean; showCost: boolean; onClose: () => void; onChanged: (p: Product) => void; onEdit: () => void }) {
   const [mode, setMode] = useState<"receive" | "adjust" | "history" | null>(null);
+  const [imgBusy, setImgBusy] = useState(false);
+  const toast = useToast();
   const def = product.units.find((u) => u.isDefault) ?? product.units[0];
   const cost = product.lastCost ? Math.round(product.lastCost * def.factor) : null;
   const done = (p: Product) => {
@@ -846,49 +853,97 @@ export function ProductCard({ product, canWrite, showCost, onClose, onChanged, o
           </>
         }
       >
-        <div className="mb-4 flex flex-wrap gap-1.5">
-          {product.category && <Badge>{product.category}</Badge>}
-          {product.prescription && <Badge tone="warn">Retsept bilan</Badge>}
-          {product.marked && <Badge>Markirovka</Badge>}
-          {product.lowStock && <Badge tone="warn">Kam qolgan</Badge>}
-          {product.stock.expired > 0 && <Badge tone="bad">{product.stock.expired} muddati oʻtgan</Badge>}
-          {!product.isActive && <Badge>Arxivda</Badge>}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Tile label="Omborda" value={qtyWithPacks(product.stock.sellable, product.baseUnit, product.units)} />
-          <Tile label={`Sotish narxi (1 ${def.name})`} value={`${formatNumber(def.price)} soʻm`} strong />
-          {showCost && <Tile label={`Tan narxi (1 ${def.name})`} value={cost ? `${formatNumber(cost)} soʻm` : "—"} hint={cost && def.price ? `Ustama ${Math.round(((def.price - cost) / cost) * 100)}%` : undefined} />}
-        </div>
-        {product.units.length > 1 && (
-          <div className="mt-4">
-            <p className="mb-2 text-[13px] text-muted">Barcha narxlar</p>
-            <div className="flex flex-wrap gap-2">
-              {product.units.map((u) => (
-                <span key={u.id} className="rounded-full bg-raised px-3 py-1.5 text-[13px] shadow-soft-sm">
-                  1 {u.name}
-                  {u.factor > 1 ? ` (${u.factor} ${product.baseUnit})` : ""}: <b>{formatNumber(u.price)}</b>
-                </span>
-              ))}
-            </div>
+        <div className="mb-5 grid gap-5 sm:grid-cols-[180px_1fr]">
+          <div>
+            <ImagePicker
+              value={product.image ?? product.thumb ?? null}
+              disabled={!canWrite || imgBusy}
+              onChange={async (img) => {
+                setImgBusy(true);
+                try {
+                  onChanged(await saveProductImage(product.id, img));
+                  toast(img ? "Rasm saqlandi" : "Rasm olib tashlandi");
+                } catch (e) {
+                  toast((e as Error).message, "bad");
+                } finally {
+                  setImgBusy(false);
+                }
+              }}
+            />
           </div>
-        )}
-        <dl className="mt-4 grid gap-x-6 gap-y-2 text-[14px] sm:grid-cols-2">
-          <Row k="Yaqin muddat" v={product.stock.nearestExpiry ? product.stock.nearestExpiry.split("-").reverse().join(".") : "—"} />
-          <Row k="Shtrix-kod" v={product.barcodes.map((b) => b.code).join(", ") || "—"} />
-          {showCost && <Row k="Ombordagi qiymati (tannarx)" v={`${formatNumber(product.stock.value)} soʻm`} />}
-          <Row k="Kam qolsa ogohlantirish" v={product.minStock ? `${formatNumber(product.minStock)} ${product.baseUnit}` : "—"} />
-          {product.activeSubstance && <Row k="Taʼsir etuvchi modda" v={product.activeSubstance} />}
-          {product.manufacturer && <Row k="Ishlab chiqaruvchi" v={product.manufacturer} />}
-          {product.ikpuCode && <Row k="IKPU" v={product.ikpuCode} />}
-          {product.dosageForm && <Row k="Dori shakli" v={product.dosageForm} />}
-          {product.country && <Row k="Ishlab chiqarilgan mamlakat" v={product.country} />}
-          {product.registrationNo && <Row k="Roʻyxatdan oʻtganlik guvohnomasi" v={product.registrationNo} />}
-          {(product.storageMin != null || product.storageMax != null) && <Row k="Saqlash harorati" v={`${product.storageMin ?? "…"} … ${product.storageMax ?? "…"} °C`} />}
-          {(product.withdrawalMeat != null || product.withdrawalMilk != null) && (
-            <Row k="Karantin (kutish muddati)" v={[product.withdrawalMeat != null && `goʻsht ${product.withdrawalMeat} kun`, product.withdrawalMilk != null && `sut ${product.withdrawalMilk} kun`].filter(Boolean).join(", ")} />
-          )}
-          {product.nonReturnable && <Row k="Qaytarish" v="Faqat nuqson boʻlsa (sababi bilan)" />}
-        </dl>
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {product.category && <Badge>{product.category}</Badge>}
+              {product.prescription && <Badge tone="warn">Retsept bilan</Badge>}
+              {product.marked && <Badge>Markirovka</Badge>}
+              {product.lowStock && <Badge tone="warn">Kam qolgan</Badge>}
+              {product.stock.sellable === 0 && <Badge tone="bad">Tugagan</Badge>}
+              {product.stock.expired > 0 && <Badge tone="bad">{product.stock.expired} muddati oʻtgan</Badge>}
+              {!product.isActive && <Badge>Arxivda</Badge>}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <Tile label="Omborda" value={qtyWithPacks(product.stock.sellable, product.baseUnit, product.units)} />
+              <Tile label={`Sotish narxi (1 ${def.name})`} value={`${formatNumber(def.price)} soʻm`} strong />
+              {showCost && <Tile label={`Tan narxi (1 ${def.name})`} value={cost ? `${formatNumber(cost)} soʻm` : "—"} hint={cost && def.price ? `Ustama ${Math.round(((def.price - cost) / cost) * 100)}%` : undefined} />}
+            </div>
+            {product.units.length > 1 && (
+              <div className="flex flex-wrap gap-2">
+                {product.units.map((u) => (
+                  <span key={u.id} className="rounded-full bg-raised px-3 py-1.5 text-[13px] shadow-soft-sm">
+                    1 {u.name}
+                    {u.factor > 1 ? ` (${u.factor} ${product.baseUnit})` : ""}: <b>{formatNumber(u.price)}</b>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {/* To'liq ma'lumot: kiritilmagan maydonlar ham ko'rinadi — nimani to'ldirish kerakligi bilinsin */}
+        <DetailGroup title="Asosiy">
+          <Row k="Nomi" v={product.name} />
+          <Row k="Ichki kod (artikul)" v={product.code} />
+          <Row k="Kategoriya" v={product.category} />
+          <Row k="Shtrix-kod" v={product.barcodes.map((b) => (b.unit ? `${b.code} (${b.unit})` : b.code)).join(", ")} />
+          <Row k="Asosiy birlik" v={product.baseUnit} />
+          <Row k="Holat" v={product.isActive ? "Faol" : "Arxivda"} />
+        </DetailGroup>
+        <DetailGroup title="Ombor va narx">
+          <Row k="Sotiladigan qoldiq" v={qtyWithPacks(product.stock.sellable, product.baseUnit, product.units)} />
+          <Row k="Jami qoldiq (muddati oʻtgan bilan)" v={`${formatNumber(product.stock.total)} ${product.baseUnit}`} />
+          <Row k="Yaqin muddat" v={product.stock.nearestExpiry ? product.stock.nearestExpiry.split("-").reverse().join(".") : null} />
+          <Row k="Kam qolsa ogohlantirish" v={product.minStock ? `${formatNumber(product.minStock)} ${product.baseUnit}` : null} />
+          {showCost && <Row k="Ombordagi qiymati (tannarx)" v={`${formatNumber(product.stock.value ?? 0)} soʻm`} />}
+          {product.units.map((u) => (
+            <Row key={u.id} k={`Narx: 1 ${u.name}${u.factor > 1 ? ` (${u.factor} ${product.baseUnit})` : ""}`} v={`${formatNumber(u.price)} soʻm`} />
+          ))}
+        </DetailGroup>
+        <DetailGroup title="Preparat">
+          <Row k="Taʼsir etuvchi modda" v={product.activeSubstance} />
+          <Row k="Ishlab chiqaruvchi" v={product.manufacturer} />
+          <Row k="Ishlab chiqarilgan mamlakat" v={product.country} />
+          <Row k="Dori shakli" v={product.dosageForm} />
+          <Row k="Roʻyxatdan oʻtganlik guvohnomasi" v={product.registrationNo} />
+          <Row k="Qaysi hayvonlar uchun" v={product.animals.join(", ")} />
+          <Row k="Retsept bilan" v={product.prescription ? "Ha" : "Yoʻq"} />
+          <Row k="Saqlash joyi" v={product.storage} />
+          <Row k="Saqlash harorati" v={product.storageMin != null || product.storageMax != null ? `${product.storageMin ?? "…"} … ${product.storageMax ?? "…"} °C` : null} />
+          <Row
+            k="Karantin (kutish muddati)"
+            v={product.withdrawalMeat != null || product.withdrawalMilk != null ? [product.withdrawalMeat != null && `goʻsht ${product.withdrawalMeat} kun`, product.withdrawalMilk != null && `sut ${product.withdrawalMilk} kun`].filter(Boolean).join(", ") : null}
+          />
+          <Row k="Qaytarish" v={product.nonReturnable ? "Faqat nuqson boʻlsa (sababi bilan)" : "Odatdagidek"} />
+        </DetailGroup>
+        <DetailGroup title="Soliq va fiskal">
+          <Row k="IKPU (MXIK)" v={product.ikpuCode} />
+          <Row k="Qadoq kodi" v={product.packageCode} />
+          <Row k="QQS" v={product.vatRate ? `${product.vatRate}%` : "QQSsiz"} />
+          <Row k="Markirovka (Asl belgisi)" v={product.marked ? "Ha" : "Yoʻq"} />
+        </DetailGroup>
+        <DetailGroup title="Qoʻshimcha">
+          <Row k="Izoh" v={product.note} />
+          <Row k="Qoʻshilgan" v={product.createdAt ? formatDateTime(product.createdAt) : null} />
+          <Row k="Oxirgi oʻzgarish" v={product.updatedAt ? formatDateTime(product.updatedAt) : null} />
+        </DetailGroup>
         <BatchList product={product} showCost={showCost} />
       </Modal>
       {mode === "receive" && <ReceiveModal product={product} onClose={() => setMode(null)} onDone={done} />}
@@ -946,11 +1001,21 @@ function Tile({ label, value, hint, strong }: { label: string; value: ReactNode;
   );
 }
 
-function Row({ k, v }: { k: string; v: ReactNode }) {
+function DetailGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex justify-between gap-3 border-b border-line/60 py-1.5">
+    <section className="mt-4">
+      <h3 className="mb-1 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">{title}</h3>
+      <dl className="grid gap-x-6 rounded-2xl bg-raised px-4 py-1 text-[14px] shadow-soft-sm sm:grid-cols-2">{children}</dl>
+    </section>
+  );
+}
+
+function Row({ k, v }: { k: string; v: ReactNode }) {
+  const empty = v === null || v === undefined || v === "";
+  return (
+    <div className="flex justify-between gap-3 border-b border-line/50 py-2">
       <dt className="text-muted">{k}</dt>
-      <dd className="text-right">{v}</dd>
+      <dd className={cn("text-right", empty && "text-muted/70 italic")}>{empty ? "Kiritilmagan" : v}</dd>
     </div>
   );
 }

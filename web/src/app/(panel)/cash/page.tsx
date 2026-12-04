@@ -8,6 +8,7 @@ import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, monthStart, isoDate } from "@/lib/utils";
 import { Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Select, Stat, Table, Td, Th, Toggle, useToast, type Range } from "@/components/ui";
 import { CustomerPicker } from "@/components/pickers";
+import { DocActions } from "@/components/doc-print";
 
 type Op = { id: number; createdAt: string; account: "cash" | "bank" | "transit"; method: string; methodLabel: string; amount: number; kind: string; kindLabel: string; category: string | null; party: string | null; taxType: string | null; taxLabel: string | null; note: string; user: string | null; shiftId: number | null };
 type Cat = { id: number; name: string; account: string; isActive: boolean };
@@ -60,6 +61,7 @@ export default function CashPage() {
   const [creating, setCreating] = useState<"in" | "out" | null>(null);
   const [cats, setCats] = useState(false);
   const [settling, setSettling] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
   const balances = useData(() => api.get<Balances>("/api/cash/balances"), []);
   const params = { from: range.from, to: range.to, account, kind, direction };
   const ops = useData(
@@ -205,7 +207,7 @@ export default function CashPage() {
               </thead>
               <tbody>
                 {d.items.map((o) => (
-                  <tr key={o.id}>
+                  <tr key={o.id} onClick={() => setViewing(o.id)} className="cursor-pointer hover:bg-sunken/60">
                     <Td className="whitespace-nowrap text-muted">{formatDateTime(o.createdAt)}</Td>
                     <Td>
                       <span className="flex items-center gap-1.5">
@@ -248,6 +250,7 @@ export default function CashPage() {
         />
       )}
       {cats && <CategoriesModal onClose={() => setCats(false)} />}
+      {viewing && <OpDetail id={viewing} onClose={() => setViewing(null)} />}
       {settling && b && (
         <SettleModal
           balances={b}
@@ -259,6 +262,154 @@ export default function CashPage() {
         />
       )}
     </>
+  );
+}
+
+type OpFull = {
+  id: number;
+  createdAt: string;
+  account: string;
+  accountLabel: string;
+  methodLabel: string;
+  amount: number;
+  kindLabel: string;
+  category: string | null;
+  taxLabel: string | null;
+  note: string;
+  user: string | null;
+  customer: { id: number; name: string; phone: string; debt: number } | null;
+  supplier: { id: number; name: string; phone: string; debt: number } | null;
+  employee: { id: number; name: string } | null;
+  shift: { id: number; number: number } | null;
+  ref: { type: string; id: number | null; label: string; total: number | null } | null;
+  pair: { id: number; account: string; methodLabel: string; amount: number; note: string }[];
+  balanceAfter: number | null;
+};
+
+const REF_LINK: Record<string, (id: number) => string> = {
+  shift: (id) => `/shifts?id=${id}`,
+};
+
+/** Pul amalining to'liq tafsiloti (tarixdagi qatorni bosganda). */
+function OpDetail({ id, onClose }: { id: number; onClose: () => void }) {
+  const { data, error } = useData(() => api.get<OpFull>(`/api/cash/operations/${id}`), [id]);
+  const income = (data?.amount ?? 0) > 0;
+  const rows: [string, React.ReactNode][] = data
+    ? [
+        ["Amal turi", data.kindLabel],
+        ["Sana va vaqt", formatDateTime(data.createdAt)],
+        ["Hisob", data.accountLabel],
+        ["Toʻlov usuli", data.methodLabel],
+        ["Xarajat turi", data.category],
+        ["Soliq turi", data.taxLabel],
+        ["Mijoz", data.customer && `${data.customer.name}${data.customer.phone ? ` · ${data.customer.phone}` : ""} (hozirgi qarzi ${formatNumber(data.customer.debt)})`],
+        ["Yetkazib beruvchi", data.supplier && `${data.supplier.name}${data.supplier.phone ? ` · ${data.supplier.phone}` : ""} (qarzimiz ${formatNumber(data.supplier.debt)})`],
+        ["Xodim", data.employee?.name],
+        [
+          "Bogʻliq hujjat",
+          data.ref &&
+            (data.ref.id && REF_LINK[data.ref.type] ? (
+              <a href={REF_LINK[data.ref.type](data.ref.id)} className="text-brass underline">
+                {data.ref.label}
+              </a>
+            ) : (
+              data.ref.label
+            )),
+        ],
+        [
+          "Smena",
+          data.shift && (
+            <a href={`/shifts?id=${data.shift.id}`} className="text-brass underline">
+              #{data.shift.number}
+            </a>
+          ),
+        ],
+        ["Kim kiritdi", data.user],
+        ["Izoh", data.note],
+        ["Amal raqami", `№ ${data.id}`],
+      ]
+    : [];
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={data ? data.kindLabel : "Amal"}
+      footer={
+        data && (
+          <>
+            <span className="mr-auto flex gap-2">
+              <DocActions
+                build={() => ({
+                  title: `${data.kindLabel} № ${data.id}`,
+                  filename: `pul-amali-${data.id}`,
+                  subtitle: formatDateTime(data.createdAt),
+                  statsTitle: "Amal",
+                  stats: [
+                    { label: income ? "Kirim" : "Chiqim", value: Math.abs(data.amount) },
+                    ...rows.filter(([, v]) => typeof v === "string" && v).map(([k, v]) => ({ label: k, value: v as string, kind: "text" as const })),
+                    ...(data.balanceAfter !== null ? [{ label: "Qoldiq (shu amaldan keyin)", value: data.balanceAfter }] : []),
+                  ],
+                })}
+              />
+            </span>
+            <Button variant="soft" onClick={onClose}>
+              Yopish
+            </Button>
+          </>
+        )
+      }
+    >
+      <ErrorNote message={error} />
+      {!data ? (
+        <Loading />
+      ) : (
+        <>
+          <div className={cn("flex items-center gap-4 rounded-3xl p-5", income ? "bg-ok/10" : "bg-sale/10")}>
+            <span className={cn("grid size-12 place-items-center rounded-full", income ? "bg-ok/20 text-ok" : "bg-sale/20 text-sale")}>
+              {income ? <ArrowDownLeft className="size-6" /> : <ArrowUpRight className="size-6" />}
+            </span>
+            <span>
+              <span className="block text-[13px] text-muted">{income ? "Kirim" : "Chiqim"}</span>
+              <span className={cn("text-price block text-[28px] font-semibold", income ? "text-ok" : "text-sale")}>
+                {income ? "+" : "−"}
+                {formatPrice(Math.abs(data.amount))}
+              </span>
+            </span>
+            {data.balanceAfter !== null && (
+              <span className="ml-auto text-right">
+                <span className="block text-[12px] text-muted">Qoldiq shu amaldan keyin</span>
+                <span className="text-price block text-[16px] font-medium">{formatPrice(data.balanceAfter)}</span>
+              </span>
+            )}
+          </div>
+          <dl className="mt-4 rounded-2xl bg-raised px-4 py-1 text-[14px] shadow-soft-sm">
+            {rows.map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-4 border-b border-line/50 py-2 last:border-0">
+                <dt className="text-muted">{k}</dt>
+                <dd className={cn("text-right", (v === null || v === undefined || v === "") && "text-muted/70 italic")}>{v === null || v === undefined || v === "" ? "—" : v}</dd>
+              </div>
+            ))}
+          </dl>
+          {data.pair.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-1.5 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Shu amalning ikkinchi tomoni</p>
+              {data.pair.map((x) => (
+                <div key={x.id} className="neu-inset flex justify-between gap-3 rounded-2xl px-4 py-2.5 text-[14px]">
+                  <span>
+                    {x.account === "cash" ? "Kassa" : x.account === "bank" ? "Bank" : "Yoʻldagi pul"} · {x.methodLabel}
+                    {x.note && <span className="block text-[12px] text-muted">{x.note}</span>}
+                  </span>
+                  <span className={cn("text-price", x.amount > 0 ? "text-ok" : "text-sale")}>
+                    {x.amount > 0 ? "+" : "−"}
+                    {formatNumber(Math.abs(x.amount))}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
   );
 }
 

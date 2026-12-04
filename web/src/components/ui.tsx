@@ -92,9 +92,9 @@ export function Card({ className, children, title, actions }: { className?: stri
   );
 }
 
-export function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function Toggle({ checked, onChange, label, hint, className }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; className?: string }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className="-my-1.5 flex min-h-10 cursor-pointer items-start gap-3 py-1.5 text-left text-[14px]">
+    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={cn("-my-1.5 flex min-h-10 cursor-pointer items-start gap-3 py-1.5 text-left text-[14px]", className)}>
       <span className={cn("neu-inset relative mt-0.5 h-7 w-12 shrink-0 rounded-full transition-colors", checked && "bg-ink")}>
         <span className={cn("absolute top-1 left-1 size-5 rounded-full bg-raised shadow-soft-sm transition-transform duration-200", checked && "translate-x-5")} />
       </span>
@@ -329,20 +329,47 @@ export function Money({ value, className, signed }: { value: number | null | und
 export function Pager({ page, size, total, onPage }: { page: number; size: number; total: number; onPage: (p: number) => void }) {
   const pages = Math.max(1, Math.ceil(total / size));
   if (pages <= 1) return null;
+  // Sahifa raqamlari: 1 … 4 5 6 … 20
+  const nums: (number | "…")[] = [];
+  for (let i = 1; i <= pages; i++) {
+    if (i === 1 || i === pages || Math.abs(i - page) <= 1) nums.push(i);
+    else if (nums[nums.length - 1] !== "…") nums.push("…");
+  }
+  const go = (p: number) => {
+    onPage(p);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   return (
-    <div className="mt-4 flex items-center justify-between gap-3 text-[13px] text-muted">
+    <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted" aria-label="Sahifalar">
       <span>
-        {(page - 1) * size + 1}–{Math.min(total, page * size)} / {total}
+        {(page - 1) * size + 1}–{Math.min(total, page * size)} / {formatNumber(total)}
       </span>
-      <div className="flex gap-1">
-        <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} className="neu-press grid size-9 cursor-pointer place-items-center rounded-full disabled:opacity-40" aria-label="Oldingi">
-          <ChevronLeft className="size-4" />
+      <div className="flex items-center gap-1">
+        <button type="button" disabled={page <= 1} onClick={() => go(page - 1)} className="neu-press flex h-9 cursor-pointer items-center gap-1 rounded-full px-3 disabled:opacity-40" aria-label="Oldingi sahifa">
+          <ChevronLeft className="size-4" /> <span className="hidden sm:inline">Oldingi</span>
         </button>
-        <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} className="neu-press grid size-9 cursor-pointer place-items-center rounded-full disabled:opacity-40" aria-label="Keyingi">
-          <ChevronRight className="size-4" />
+        {nums.map((n, i) =>
+          n === "…" ? (
+            <span key={`e${i}`} className="px-1">
+              …
+            </span>
+          ) : (
+            <button
+              key={n}
+              type="button"
+              onClick={() => go(n)}
+              aria-current={n === page ? "page" : undefined}
+              className={cn("grid h-9 min-w-9 cursor-pointer place-items-center rounded-full px-2 tabular-nums", n === page ? "bg-ink font-medium text-inverse" : "hover:bg-sunken")}
+            >
+              {n}
+            </button>
+          ),
+        )}
+        <button type="button" disabled={page >= pages} onClick={() => go(page + 1)} className="neu-press flex h-9 cursor-pointer items-center gap-1 rounded-full px-3 disabled:opacity-40" aria-label="Keyingi sahifa">
+          <span className="hidden sm:inline">Keyingi {Math.min(size, total - page * size) > 0 ? Math.min(size, total - page * size) : ""}</span> <ChevronRight className="size-4" />
         </button>
       </div>
-    </div>
+    </nav>
   );
 }
 

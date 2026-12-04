@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, AlertTriangle } from "lucide-react";
+import { AlertTriangle, BookOpen, Building, CalendarClock, CheckCircle2, FileSpreadsheet, FileText, LayoutDashboard, Lock, PackageX, Scale, ShieldCheck, TrendingUp, Users } from "lucide-react";
 import { api } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
@@ -9,57 +9,73 @@ import { IntegrityCard } from "@/components/integrity";
 import { StatutoryCalendar } from "@/components/statutory";
 import { OfficialForms } from "@/components/official-forms";
 import { Assets, BookkeepingOverview, Debts, MonthClose, Shortages } from "@/components/bookkeeping";
-import { Card, DateInput, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, PageHeader, Pager, type Range, Segmented, Stat, Table, Td, Th } from "@/components/ui";
+import { Card, DateInput, DateRange, Empty, ErrorNote, ExportButton, Field, Loading, Modal, PageHeader, Pager, type Range, Stat, Table, Td, Th } from "@/components/ui";
+import { type NavGroup, SectionNav, SectionTitle } from "@/components/section-nav";
 
 type Tab = "overview" | "shortages" | "assets" | "debts" | "close" | "calendar" | "check" | "forms" | "pnl" | "balance" | "trial" | "journal";
 
 const WITH_RANGE: Tab[] = ["overview", "pnl", "trial", "journal"];
 
+const NAV: NavGroup<Tab>[] = [
+  {
+    group: "Kundalik ish",
+    items: [
+      { value: "overview", label: "Ish stoli", hint: "Holat, vazifalar, asosiy hisoblar", icon: LayoutDashboard, color: "#0a84ff" },
+      { value: "debts", label: "Qarzdorlik va materiallar", hint: "Debitorlar yoshi, kreditorlar", icon: Users, color: "#ff9f0a" },
+      { value: "shortages", label: "Kamomadlar", hint: "Javobgar shaxslar, undirish", icon: PackageX, color: "#ff453a" },
+      { value: "assets", label: "Asosiy vositalar", hint: "Jihozlar va amortizatsiya", icon: Building, color: "#8e8e93" },
+    ],
+  },
+  {
+    group: "Oy oxiri",
+    items: [
+      { value: "close", label: "Oy yopish", hint: "Amortizatsiya, soliqlar, natija", icon: Lock, color: "#5e5ce6" },
+      { value: "check", label: "Tekshiruv", hint: "Balans va qoldiqlar mosligi", icon: ShieldCheck, color: "#30a14e" },
+      { value: "calendar", label: "Hisobot kalendari", hint: "Topshirish muddatlari", icon: CalendarClock, color: "#ff375f" },
+    ],
+  },
+  {
+    group: "Hisobotlar",
+    items: [
+      { value: "forms", label: "Rasmiy shakllar", hint: "1, 2, 4, 5-shakllar (140-son)", icon: FileText, color: "#0a84ff" },
+      { value: "pnl", label: "Moliyaviy natijalar", hint: "Daromad, xarajat, foyda", icon: TrendingUp, color: "#30a14e" },
+      { value: "balance", label: "Balans (hisoblar)", hint: "Aktiv va passiv sanaga", icon: Scale, color: "#bf5af2" },
+      { value: "trial", label: "Aylanma-saldo", hint: "Hisoblar boʻyicha oborot", icon: FileSpreadsheet, color: "#64d2ff" },
+      { value: "journal", label: "Jurnal", hint: "Barcha provodkalar", icon: BookOpen, color: "#ac8e68" },
+    ],
+  },
+];
+
 export default function AccountingPage() {
   const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>({ from: monthStart(), to: isoDate() });
   const [card, setCard] = useState<string | null>(null);
+  const item = NAV.flatMap((g) => g.items).find((i) => i.value === tab);
   return (
     <>
       <PageHeader
         title="Buxgalteriya"
         description="Har bir operatsiya ikki tomonlama provodka bilan avtomatik yoziladi (BHMS 21). Oy oxiri ishlari va hisobotlar buxgaltersiz tayyor"
       />
-      <div className="mb-5 flex flex-col gap-3">
-        <Segmented
-          label="Boʻlim"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "overview", label: "Ish stoli" },
-            { value: "shortages", label: "Kamomadlar" },
-            { value: "assets", label: "Asosiy vositalar" },
-            { value: "debts", label: "Qarzdorlik va materiallar" },
-            { value: "close", label: "Oy yopish" },
-            { value: "calendar", label: "Hisobot kalendari" },
-            { value: "check", label: "Tekshiruv" },
-            { value: "forms", label: "Rasmiy shakllar" },
-            { value: "pnl", label: "Moliyaviy natijalar" },
-            { value: "balance", label: "Balans (hisoblar)" },
-            { value: "trial", label: "Aylanma-saldo" },
-            { value: "journal", label: "Jurnal" },
-          ]}
-        />
-        {WITH_RANGE.includes(tab) && <DateRange value={range} onChange={setRange} />}
-      </div>
-      <div key={tab} className="animate-fade">
-        {tab === "overview" && <BookkeepingOverview range={range} onTab={(t) => setTab(t as Tab)} onAccount={setCard} />}
-        {tab === "shortages" && <Shortages />}
-        {tab === "assets" && <Assets />}
-        {tab === "debts" && <Debts />}
-        {tab === "close" && <MonthClose />}
-        {tab === "calendar" && <StatutoryCalendar />}
-        {tab === "check" && <IntegrityCard />}
-        {tab === "forms" && <OfficialForms />}
-        {tab === "pnl" && <Pnl range={range} />}
-        {tab === "balance" && <Balance onAccount={setCard} />}
-        {tab === "trial" && <Trial range={range} onAccount={setCard} />}
-        {tab === "journal" && <Journal range={range} onAccount={setCard} />}
+      <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:items-start lg:gap-6">
+        <SectionNav label="Buxgalteriya boʻlimlari" groups={NAV} value={tab} onChange={setTab} />
+        <div className="min-w-0">
+          <SectionTitle item={item}>{WITH_RANGE.includes(tab) && <DateRange value={range} onChange={setRange} />}</SectionTitle>
+          <div key={tab} className="animate-fade">
+            {tab === "overview" && <BookkeepingOverview range={range} onTab={(t) => setTab(t as Tab)} onAccount={setCard} />}
+            {tab === "shortages" && <Shortages />}
+            {tab === "assets" && <Assets />}
+            {tab === "debts" && <Debts />}
+            {tab === "close" && <MonthClose />}
+            {tab === "calendar" && <StatutoryCalendar />}
+            {tab === "check" && <IntegrityCard />}
+            {tab === "forms" && <OfficialForms />}
+            {tab === "pnl" && <Pnl range={range} />}
+            {tab === "balance" && <Balance onAccount={setCard} />}
+            {tab === "trial" && <Trial range={range} onAccount={setCard} />}
+            {tab === "journal" && <Journal range={range} onAccount={setCard} />}
+          </div>
+        </div>
       </div>
       {card && <AccountCard code={card} range={range} onClose={() => setCard(null)} />}
     </>

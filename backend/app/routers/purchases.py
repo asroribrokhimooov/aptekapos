@@ -129,6 +129,7 @@ async def purchases(
     status: str | None = Query(None, max_length=20),
     page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=200),
+    lines: bool = False,  # PDF/chek uchun: qatorlari bilan
 ):
     start, end, _, _ = period(date_from, date_to, 90)
     stmt = select(Purchase).where(Purchase.created_at >= start, Purchase.created_at < end)
@@ -138,7 +139,7 @@ async def purchases(
         stmt = stmt.where(Purchase.status == status)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = await session.scalars(stmt.order_by(Purchase.id.desc()).offset((page - 1) * size).limit(size))
-    return {"total": total, "items": [purchase_out(p, full=False) for p in rows]}
+    return {"total": total, "items": [purchase_out(p, full=lines) for p in rows]}
 
 
 @router.get("/{pid}")

@@ -7,6 +7,7 @@ import { api, type Customer, type Paged } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { formatDate, formatDateTime, formatNumber, formatPrice, methodLabel, saleStatusLabel } from "@/lib/utils";
+import { DocActions } from "@/components/doc-print";
 import { Badge, Button, Card, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, Money, MoneyInput, PageHeader, Pager, Segmented, Stat, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
 import { PaymentModal } from "@/components/party";
 
@@ -50,6 +51,34 @@ function Customers() {
         actions={
           <>
             {can("reports") && <ExportButton path="/api/reports/debts" label="Qarzlar Excel" />}
+            <DocActions
+              disabled={!list.data?.total}
+              build={async () => {
+                // Hamma sahifalar: filtr va qidiruv bo'yicha to'liq ro'yxat
+                const all: Customer[] = [];
+                for (let p = 1; p <= 40; p++) {
+                  const r = await api.get<Paged<Customer>>("/api/customers", { q: dq, debt: filter === "debt", overdue: filter === "overdue", page: p, size: 500 });
+                  all.push(...r.items);
+                  if (all.length >= r.total || !r.items.length) break;
+                }
+                return {
+                  title: filter === "all" ? "Mijozlar" : filter === "debt" ? "Qarzdor mijozlar" : "Muddati oʻtgan qarzdorlar",
+                  filename: "mijozlar",
+                  stats: [
+                    { label: "Mijozlar", value: all.length, kind: "int" },
+                    { label: "Qarz (jami)", value: all.reduce((a, c) => a + Math.max(0, c.debt), 0) },
+                  ],
+                  tables: [
+                    {
+                      title: "Roʻyxat",
+                      columns: [{ name: "Ism" }, { name: "Telefon" }, { name: "Manzil" }, { name: "Chegirma", kind: "pct" }, { name: "Qarz kunlari", kind: "int" }, { name: "Qarz", kind: "money" }],
+                      rows: all.map((c) => [c.name, c.phone, c.address, c.discountPct || null, c.debt > 0 ? c.debtDays : null, c.debt]),
+                      totals: ["Jami", null, null, null, null, all.reduce((a, c) => a + c.debt, 0)],
+                    },
+                  ],
+                };
+              }}
+            />
             <Button onClick={() => setEdit("new")}>
               <Plus /> Yangi mijoz
             </Button>
@@ -155,6 +184,34 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
       footer={
         data && (
           <>
+            <span className="mr-auto flex gap-2">
+              <DocActions
+                build={() => ({
+                  title: `Mijoz: ${data.name}`,
+                  filename: `mijoz-${data.id}`,
+                  statsTitle: "Maʼlumot",
+                  stats: [
+                    { label: "Qarz", value: data.debt },
+                    { label: "Jami xaridlar", value: data.purchasesTotal, hint: `${data.purchasesCount} chek` },
+                    { label: "Chegirma", value: data.discountPct || null, kind: "pct" },
+                    { label: "Telefon", value: data.phone || "—", kind: "text" },
+                    { label: "Manzil", value: data.address || "—", kind: "text" },
+                  ],
+                  tables: [
+                    {
+                      title: "Qarz tarixi",
+                      columns: [{ name: "Sana", kind: "date" }, { name: "Amal" }, { name: "Usul" }, { name: "Summa", kind: "money" }],
+                      rows: data.debtHistory.map((h) => [h.date, h.label, h.method ?? "", h.amount]),
+                    },
+                    {
+                      title: "Xaridlar",
+                      columns: [{ name: "Sana", kind: "date" }, { name: "Chek" }, { name: "Nasiya", kind: "money" }, { name: "Summa", kind: "money" }],
+                      rows: data.sales.map((x) => [x.createdAt, `№ ${x.number}`, x.credit || null, x.total]),
+                    },
+                  ],
+                })}
+              />
+            </span>
             <Button variant="soft" onClick={() => onEdit(data)}>
               Tahrirlash
             </Button>

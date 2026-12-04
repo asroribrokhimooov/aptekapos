@@ -215,58 +215,89 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
 export function ShiftSummary({ shift }: { shift: Shift }) {
   const r = shift.report;
   if (!r) return null;
-  const rows: [string, number][] = [
-    ["Sotuv", r.salesTotal],
-    ["Naqd", r.cash],
-    ["Karta", r.card],
-    ["Oʻtkazma", r.transfer],
-    ["Nasiya", r.credit],
-    ["Chegirmalar", r.discount],
-    ["Qaytarishlar", r.returnsTotal],
-    ["Sof savdo", r.net],
+  const pays = [
+    { key: "cash", label: "Naqd", value: r.cash, color: "var(--series-3)" },
+    { key: "card", label: "Karta", value: r.card, color: "var(--series-1)" },
+    { key: "transfer", label: "Oʻtkazma", value: r.transfer, color: "var(--series-7)" },
+    { key: "credit", label: "Nasiya", value: r.credit, color: "var(--series-4)" },
   ];
+  const paid = pays.reduce((a, p) => a + Math.max(p.value, 0), 0);
+  const avg = r.salesCount ? Math.round(r.salesTotal / r.salesCount) : 0;
+  const expected = shift.expectedCash ?? r.expectedCash;
+  const diff = shift.difference;
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div className="neu-inset rounded-2xl p-4 text-[14px]">
-        <p className="mb-2 text-[12px] text-muted">{r.salesCount} chek</p>
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex justify-between py-0.5">
-            <span className="text-muted">{k}</span>
-            <span className="text-price">{formatPrice(v)}</span>
-          </div>
-        ))}
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Tile label="Sof savdo" value={formatPrice(r.net)} strong />
+        <Tile label="Cheklar" value={formatNumber(r.salesCount)} hint={avg ? `oʻrtacha ${formatNumber(avg)}` : undefined} />
+        <Tile label="Qaytarish va chegirma" value={formatPrice(r.returnsTotal + r.discount)} tone={r.returnsTotal + r.discount ? "warn" : undefined} />
+        <Tile
+          label={diff === null || diff === undefined ? "Kassada boʻlishi kerak" : diff < 0 ? "Kamomad" : diff > 0 ? "Ortiqcha" : "Kassa mos"}
+          value={diff === null || diff === undefined ? formatPrice(expected) : diff === 0 ? "✓" : formatPrice(Math.abs(diff))}
+          tone={diff ? (diff < 0 ? "bad" : "ok") : undefined}
+        />
       </div>
-      <div className="neu-inset rounded-2xl p-4 text-[14px]">
-        <p className="mb-2 text-[12px] text-muted">Naqd pul harakati</p>
-        <div className="flex justify-between py-0.5">
-          <span className="text-muted">Boshlangʻich</span>
-          <span className="text-price">{formatPrice(shift.openingCash)}</span>
-        </div>
-        {r.cashMoves.map((m) => (
-          <div key={m.kind} className="flex justify-between py-0.5">
-            <span className="text-muted">{m.label}</span>
-            <span className={cn("text-price", m.amount < 0 && "text-sale")}>{formatPrice(m.amount)}</span>
+      <div className="grid gap-3 md:grid-cols-[1.2fr_1fr]">
+        <div className="neu-inset rounded-2xl p-4 text-[14px]">
+          <p className="mb-3 text-[12px] font-medium tracking-wide text-muted uppercase">Toʻlov turlari</p>
+          <div className="mb-3 flex h-2.5 overflow-hidden rounded-full bg-sunken" aria-hidden>
+            {paid > 0 && pays.map((p) => p.value > 0 && <span key={p.key} style={{ width: `${(p.value / paid) * 100}%`, background: p.color }} />)}
           </div>
-        ))}
-        <div className="mt-2 flex justify-between border-t border-line pt-2 font-medium">
-          <span>Kassada boʻlishi kerak</span>
-          <span className="text-price">{formatPrice(shift.expectedCash ?? r.expectedCash)}</span>
+          {pays.map((p) => (
+            <div key={p.key} className="flex items-center justify-between py-1">
+              <span className="flex items-center gap-2 text-muted">
+                <span className="size-2.5 rounded-full" style={{ background: p.color }} />
+                {p.label}
+                {paid > 0 && p.value > 0 && <span className="text-[12px]">{Math.round((p.value / paid) * 100)}%</span>}
+              </span>
+              <span className="text-price">{formatPrice(p.value)}</span>
+            </div>
+          ))}
+          <div className="mt-2 flex justify-between border-t border-line pt-2 text-[13px] text-muted">
+            <span>Sotuv (chegirma va qaytarishdan oldin)</span>
+            <span className="text-price">{formatPrice(r.salesTotal)}</span>
+          </div>
         </div>
-        {shift.countedCash !== null && (
-          <>
-            <div className="flex justify-between py-0.5">
+        <div className="neu-inset rounded-2xl p-4 text-[14px]">
+          <p className="mb-3 text-[12px] font-medium tracking-wide text-muted uppercase">Kassadagi naqd pul</p>
+          <div className="flex justify-between py-1">
+            <span className="text-muted">Boshlangʻich</span>
+            <span className="text-price">{formatPrice(shift.openingCash)}</span>
+          </div>
+          {r.cashMoves.map((m) => (
+            <div key={m.kind} className="flex justify-between py-1">
+              <span className="text-muted">{m.label}</span>
+              <span className={cn("text-price", m.amount < 0 && "text-sale")}>{formatPrice(m.amount)}</span>
+            </div>
+          ))}
+          <div className="mt-2 flex justify-between border-t border-line pt-2 font-medium">
+            <span>Kassada boʻlishi kerak</span>
+            <span className="text-price">{formatPrice(expected)}</span>
+          </div>
+          {shift.countedCash !== null && (
+            <div className="flex justify-between py-1">
               <span className="text-muted">Sanaldi</span>
               <span className="text-price">{formatPrice(shift.countedCash)}</span>
             </div>
-            {shift.difference !== null && shift.difference !== 0 && (
-              <div className={cn("flex justify-between py-0.5 font-medium", shift.difference < 0 ? "text-sale" : "text-ok")}>
-                <span>{shift.difference < 0 ? "Kamomad" : "Ortiqcha"}</span>
-                <span className="text-price">{formatPrice(Math.abs(shift.difference))}</span>
-              </div>
-            )}
-          </>
-        )}
+          )}
+          {diff !== null && diff !== undefined && diff !== 0 && (
+            <div className={cn("flex justify-between py-1 font-medium", diff < 0 ? "text-sale" : "text-ok")}>
+              <span>{diff < 0 ? "Kamomad" : "Ortiqcha"}</span>
+              <span className="text-price">{formatPrice(Math.abs(diff))}</span>
+            </div>
+          )}
+        </div>
       </div>
+    </div>
+  );
+}
+
+function Tile({ label, value, hint, tone, strong }: { label: string; value: string; hint?: string; tone?: "ok" | "bad" | "warn"; strong?: boolean }) {
+  return (
+    <div className="neu-inset rounded-2xl px-4 py-3">
+      <p className="text-[12px] text-muted">{label}</p>
+      <p className={cn("text-price mt-0.5 truncate text-[18px] font-semibold", strong && "text-[20px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
+      {hint && <p className="text-[11.5px] text-muted">{hint}</p>}
     </div>
   );
 }

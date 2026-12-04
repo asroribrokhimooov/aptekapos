@@ -1,11 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, FileText, Info, XCircle } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { cn, formatDate, formatDateTime, formatNumber, formatPrice, formatShort } from "@/lib/utils";
-import { Delta, Heatmap, ShareBars, pct } from "@/components/charts";
+import { Delta, Heatmap, LineChart, ShareBars, pct } from "@/components/charts";
 import { Clock, FlowChart, Gauge, Sparkline, Strip, Treemap, seriesColor, type GaugeSpec } from "@/components/insight-charts";
 import { Button, Card, Empty, ErrorNote, Loading, Segmented, Table, Td, Th, useToast, type Range } from "@/components/ui";
 
@@ -230,30 +230,10 @@ function Trends({ series }: { series: Series[] }) {
   );
 }
 
-/** Kunlik qator: joriy davr (chiziq + maydon) va oldingi davr (uzuq chiziq), bitta o'q. Kursor bo'yicha tooltip. */
-function TrendChart({ s, height = 240 }: { s: Series; height?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState<number | null>(null);
+/** Kunlik qator: joriy davr (silliq chiziq + gradient) va oldingi davr (uzuq chiziq), o'rtacha va eng yuqori nuqta. */
+function TrendChart({ s, height = 260 }: { s: Series; height?: number }) {
   const pts = s.points;
   const prev = s.prev && s.prev.length === pts.length ? s.prev : null;
-  const W = 1000;
-  const H = 100;
-  const all = [...pts.map((p) => p.value), ...(prev?.map((p) => p.value) ?? [])];
-  const max = Math.max(1, ...all) * 1.08;
-  const min = Math.min(0, ...all) * 1.08;
-  const x = (i: number) => (pts.length <= 1 ? W / 2 : (i / (pts.length - 1)) * W);
-  const y = (v: number) => H - ((v - min) / (max - min || 1)) * H;
-  const path = (arr: Point[]) => arr.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(2)}`).join("");
-  const line = path(pts);
-  const area = pts.length ? `${line}L${x(pts.length - 1).toFixed(1)},${y(0).toFixed(2)}L${x(0).toFixed(1)},${y(0).toFixed(2)}Z` : "";
-  const ticks = [max, (max + min) / 2, min];
-  const every = Math.max(1, Math.ceil(pts.length / 8));
-  const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
-  const onMove = (e: React.PointerEvent) => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r || !pts.length) return;
-    setHover(Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (pts.length - 1)));
-  };
   if (pts.length === 1) {
     return (
       <p className="neu-inset rounded-2xl px-4 py-6 text-center text-[14px] text-muted">
@@ -262,70 +242,43 @@ function TrendChart({ s, height = 240 }: { s: Series; height?: number }) {
       </p>
     );
   }
-  const a = hover !== null ? pts[hover] : null;
+  const level = s.key === "balance" || s.key === "avg";
+  const total = pts.reduce((a, p) => a + p.value, 0);
+  const prevTotal = prev ? prev.reduce((a, p) => a + p.value, 0) : null;
+  const best = pts.reduce((b, p) => (p.value > b.value ? p : b), pts[0]);
+  const worst = pts.reduce((b, p) => (p.value < b.value ? p : b), pts[0]);
+  const change = prevTotal ? ((total - prevTotal) / Math.abs(prevTotal)) * 100 : null;
+  const dm = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
   return (
-    <div role="img" aria-label={`${s.label}: kunlik grafik`}>
-      {prev && (
-        <div className="mb-3 flex items-center gap-4 text-[12px] text-muted">
-          <span className="flex items-center gap-1.5">
-            <span className="h-0.5 w-5 rounded-full" style={{ background: "var(--series-1)" }} /> Joriy davr
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-0 w-5 border-t-2 border-dashed border-muted" /> Oldingi davr
-          </span>
+    <>
+      <LineChart
+        label={`${s.label}: kunlik grafik`}
+        name="Joriy davr"
+        height={height}
+        points={pts.map((p, i) => ({ date: p.date, value: p.value, sub: prev ? `oldingi (${dm(prev[i].date)}): ${fmt(prev[i].value, s.kind)}` : undefined }))}
+        second={prev ? { label: "Oldingi davr", points: prev.map((p, i) => ({ date: pts[i].date, value: p.value })), color: "var(--series-other)", dashed: true } : undefined}
+        format={(v) => fmt(v, s.kind)}
+        average={!level}
+      />
+      <div className="mt-4 grid grid-cols-2 gap-2 text-[13px] sm:grid-cols-4">
+        <div className="rounded-2xl bg-sunken/70 px-3 py-2">
+          <p className="text-[11.5px] text-muted">{level ? "Oxirgi qiymat" : "Davr jami"}</p>
+          <p className="text-price font-medium">{fmt(level ? pts[pts.length - 1].value : total, s.kind)}</p>
         </div>
-      )}
-      <div className="grid grid-cols-[52px_1fr] gap-2">
-        <div className="text-price relative text-right text-[11.5px] text-muted" style={{ height }} aria-hidden>
-          {ticks.map((t, i) => (
-            <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }}>
-              {short(Math.round(t), s.kind)}
-            </span>
-          ))}
+        <div className="rounded-2xl bg-sunken/70 px-3 py-2">
+          <p className="text-[11.5px] text-muted">Oldingi davrga nisbatan</p>
+          <p className={cn("text-price font-medium", change === null ? "text-muted" : change >= 0 ? "text-ok" : "text-sale")}>{change === null || level ? "—" : `${change >= 0 ? "▲ +" : "▼ "}${change.toFixed(1)}%`}</p>
         </div>
-        <div ref={ref} className="relative touch-none" style={{ height }} onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
-          {ticks.map((_, i) => (
-            <span key={i} aria-hidden className="absolute inset-x-0 h-px bg-line" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }} />
-          ))}
-          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
-            <defs>
-              <linearGradient id={`grad-${s.key}`} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor="var(--series-1)" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="var(--series-1)" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {prev && <path d={path(prev)} className="fill-none stroke-muted" strokeWidth={1.5} strokeDasharray="5 4" vectorEffect="non-scaling-stroke" opacity={0.7} />}
-            <path d={area} fill={`url(#grad-${s.key})`} className="chart-draw-area" />
-            <path d={line} fill="none" stroke="var(--series-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" className="chart-draw" />
-          </svg>
-          {a && hover !== null && (
-            <>
-              <span aria-hidden className="absolute inset-y-0 w-px bg-ink/30" style={{ left: `${(x(hover) / W) * 100}%` }} />
-              <span aria-hidden className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[var(--surface-raised)]" style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(a.value) / H) * 100}%`, background: "var(--series-1)" }} />
-              <div className="neu pointer-events-none absolute top-1 z-10 rounded-2xl px-3 py-2 text-[12px] whitespace-nowrap" style={{ left: `${(x(hover) / W) * 100}%`, transform: `translateX(${hover > pts.length / 2 ? "calc(-100% - 10px)" : "10px"})` }}>
-                <span className="block text-muted">{formatDate(a.date)}</span>
-                <span className="text-price block font-medium">{fmt(a.value, s.kind)}</span>
-                {prev && (
-                  <span className="block text-muted">
-                    oldingi ({dm(prev[hover].date)}): {fmt(prev[hover].value, s.kind)}
-                  </span>
-                )}
-              </div>
-            </>
-          )}
+        <div className="rounded-2xl bg-sunken/70 px-3 py-2">
+          <p className="text-[11.5px] text-muted">Eng yuqori · {formatDate(best.date)}</p>
+          <p className="text-price font-medium">{fmt(best.value, s.kind)}</p>
         </div>
-        <span />
-        <div className="relative h-4">
-          {pts.map((p, i) =>
-            i % every === 0 || i === pts.length - 1 ? (
-              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] whitespace-nowrap text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
-                {dm(p.date)}
-              </span>
-            ) : null,
-          )}
+        <div className="rounded-2xl bg-sunken/70 px-3 py-2">
+          <p className="text-[11.5px] text-muted">Eng past · {formatDate(worst.date)}</p>
+          <p className="text-price font-medium">{fmt(worst.value, s.kind)}</p>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 

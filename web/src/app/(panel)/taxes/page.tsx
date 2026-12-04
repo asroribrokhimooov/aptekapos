@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Calculator, Plus, Wallet } from "lucide-react";
+import { Building, Calculator, ChevronDown, Coins, FileDown, HeartHandshake, Landmark, type LucideIcon, MapPinned, Percent, Plus, Receipt, TrendingUp, UserRound, Wallet } from "lucide-react";
 import Link from "next/link";
 import { api, REGIME_LABELS, type TaxRegime } from "@/lib/api";
 import { PharmaVatWarning } from "@/components/tax-notes";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, currentPeriod, formatNumber, formatPrice } from "@/lib/utils";
-import { Badge, Button, Card, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, monthLabel, MonthInput, PageHeader, Segmented, Stat, Table, Td, Th, useToast } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, monthLabel, MonthInput, PageHeader, Segmented, Table, Td, Th, useToast } from "@/components/ui";
 
 type TaxItem = { type: string; label: string; base: number; baseLabel?: string; rate: number; amount: number; note: string; accrued: number | null; accruedAt: string | null; paid: number; auto?: boolean; manual?: boolean; outputVat?: number; inputVat?: number };
 type Threshold = { income: number; limit: number; pct: number; level: "ok" | "near" | "over"; regime: TaxRegime; bhm: number; bhmValue: number };
@@ -30,6 +30,20 @@ type Summary = {
 type Year = { year: number; months: { period: string; revenue: number; total: number; paid: number; items: Record<string, number> }[] };
 
 const monthName = monthLabel;
+
+/** Har soliq turi uchun belgi va rang (iOS uslubidagi rangli kvadrat). */
+const TAX_LOOK: Record<string, { icon: LucideIcon; color: string }> = {
+  turnover: { icon: Percent, color: "#0a84ff" },
+  vat: { icon: Receipt, color: "#5e5ce6" },
+  profit: { icon: TrendingUp, color: "#30a14e" },
+  pit: { icon: UserRound, color: "#ff9f0a" },
+  social: { icon: HeartHandshake, color: "#ff375f" },
+  sole_social: { icon: HeartHandshake, color: "#ff375f" },
+  property: { icon: Building, color: "#8e8e93" },
+  land: { icon: MapPinned, color: "#ac8e68" },
+  dividend: { icon: Coins, color: "#bf5af2" },
+};
+const lookOf = (type: string) => TAX_LOOK[type] ?? { icon: Landmark, color: "#64d2ff" };
 
 /** Aylanma solig'i chegarasi: yil boshidan daromad. 80% dan oshsa ogohlantiradi, 100% — QQSga o'tish vaqti. */
 function ThresholdCard({ t }: { t: Threshold }) {
@@ -95,7 +109,7 @@ export default function TaxesPage() {
               : `Rejim: aylanmadan olinadigan soliq (${settings?.tax.turnoverRate ?? 4}%). Sozlamalardan oʻzgartiriladi`
         }
       />
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-5 flex flex-wrap items-center gap-3">
         <Segmented
           label="Koʻrinish"
           value={view}
@@ -106,18 +120,7 @@ export default function TaxesPage() {
           ]}
         />
         {view === "month" ? (
-          <>
-            <MonthInput value={period} onChange={setPeriod} />
-            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-              <span className="text-[12.5px] text-muted">Hisobot (soliq.uz tuzilmasida):</span>
-              {settings?.tax.regime === "turnover" ? (
-                <ExportButton path="/api/accounting/statutory/aylanma" params={{ period }} label="Aylanma soligʻi" />
-              ) : (
-                <ExportButton path="/api/accounting/statutory/qqs" params={{ period }} label="QQS + ilovalar" />
-              )}
-              <ExportButton path="/api/accounting/statutory/jshds" params={{ period }} label="JShDS va ijtimoiy" />
-            </div>
-          </>
+          <MonthInput value={period} onChange={setPeriod} />
         ) : (
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="neu-inset h-10 rounded-full px-4 text-[13px]" aria-label="Yil">
             {[0, 1, 2].map((d) => {
@@ -138,16 +141,49 @@ export default function TaxesPage() {
           {data.loading && !s ? (
             <Loading />
           ) : s ? (
-            <>
-              <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
-                <Stat label="Oy tushumi" value={formatPrice(s.revenue)} hint="qaytarishlarsiz" />
-                <Stat label="Hisoblangan soliqlar" value={formatPrice(s.total)} />
-                <Stat label="Toʻlangan (shu oyda)" value={formatPrice(s.paidTotal)} tone="ok" />
-                <Stat label="Byudjetga qarz (641x)" value={formatPrice(s.budgetDebt)} tone={s.budgetDebt > 0 ? "warn" : undefined} hint="oy oxiriga" />
-                <Stat label="Fondlarga qarz (6520, 6521)" value={formatPrice(s.socialDebt)} tone={s.socialDebt > 0 ? "warn" : undefined} />
+            <div key={s.period} className="animate-fade">
+              {/* Oy xulosasi: hisoblangan / to'langan / qarz va soliq.uz hisobotlari */}
+              <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+                <section className="neu animate-rise rounded-[24px] p-5 md:p-6">
+                  <p className="text-[13px] text-muted">{monthName(s.period)} · hisoblangan soliqlar</p>
+                  <p className="text-price font-display mt-1 text-[clamp(28px,6vw,38px)] leading-none font-semibold">{formatPrice(s.total)}</p>
+                  <PaidBar paid={s.paidTotal} total={s.total} />
+                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <Mini label="Oy tushumi" value={formatPrice(s.revenue)} hint="qaytarishlarsiz" />
+                    <Mini label="Boshqa daromad" value={formatPrice(s.otherIncome)} />
+                    <Mini label="Byudjetga qarz" value={formatPrice(s.budgetDebt)} hint="641x, oy oxiriga" tone={s.budgetDebt > 0 ? "warn" : "ok"} />
+                    <Mini label="Fondlarga qarz" value={formatPrice(s.socialDebt)} hint="6520, 6521" tone={s.socialDebt > 0 ? "warn" : "ok"} />
+                  </div>
+                </section>
+                <section className="neu animate-rise rounded-[24px] p-5 md:p-6">
+                  <div className="mb-3 flex items-center gap-3">
+                    <span className="grid size-9 place-items-center rounded-[10px] bg-[#30a14e] text-white">
+                      <FileDown className="size-[18px]" />
+                    </span>
+                    <span>
+                      <h2 className="text-title text-[16px]">Hisobotlar</h2>
+                      <p className="text-[12px] text-muted">soliq.uz tuzilmasida, Excel</p>
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-line/60 overflow-hidden rounded-2xl bg-sunken/60">
+                    {settings?.tax.regime === "turnover" ? (
+                      <ReportRow title="Aylanma soligʻi" hint="Oylik hisob-kitob">
+                        <ExportButton path="/api/accounting/statutory/aylanma" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
+                      </ReportRow>
+                    ) : (
+                      <ReportRow title="QQS hisob-kitobi" hint="1-ilova (stavkalar), 2-ilova (ESF reyestri)">
+                        <ExportButton path="/api/accounting/statutory/qqs" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
+                      </ReportRow>
+                    )}
+                    <ReportRow title="JShDS va ijtimoiy soliq" hint="Xodimlar kesimida, INPS bilan">
+                      <ExportButton path="/api/accounting/statutory/jshds" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
+                    </ReportRow>
+                  </ul>
+                </section>
               </div>
+
               {s.regime === "turnover" && s.entity === "llc" && (
-                <div className="-mt-1 mb-4">
+                <div className="mb-4">
                   <PharmaVatWarning />
                 </div>
               )}
@@ -160,93 +196,55 @@ export default function TaxesPage() {
                   boʻlimida ESF raqami va holatini kiriting.
                 </p>
               )}
-              {s.debts.length > 0 && (
-                <div className="mb-4 flex flex-wrap gap-2">
-                  {s.debts.map((d) => (
-                    <span key={d.account} className="rounded-full bg-raised px-3 py-1.5 text-[12.5px] shadow-soft-sm">
-                      <span className="text-muted">{d.account} · {d.name.replace(/^Byudjetga qarz: /, "")}:</span> <b className={cn("text-price", d.amount > 0 ? "text-warn" : "text-ok")}>{formatNumber(d.amount)}</b>
-                    </span>
+              <ThresholdCard t={s.threshold} />
+
+              <div className="mt-6 mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-title text-[19px]">Soliqlar</h2>
+                <Button variant="soft" onClick={() => setManual(true)}>
+                  <Plus /> Mol-mulk / yer soligʻi
+                </Button>
+              </div>
+              {s.items.length === 0 ? (
+                <Empty>Bu oy uchun soliq yoʻq</Empty>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {s.items.map((i) => (
+                    <TaxCard key={i.type} i={i} busy={busy === i.type} onAccrue={() => accrue(i)} onPay={() => setPay(i)} />
                   ))}
                 </div>
               )}
-              <ThresholdCard t={s.threshold} />
-              <Card
-                title={monthName(s.period)}
-                actions={
-                  <Button variant="soft" onClick={() => setManual(true)}>
-                    <Plus /> Mol-mulk / yer soligʻi
-                  </Button>
-                }
-              >
-                <Table>
-                  <thead>
-                    <tr>
-                      <Th>Soliq</Th>
-                      <Th right>Hisob asosi</Th>
-                      <Th right>Stavka</Th>
-                      <Th right>Hisob boʻyicha</Th>
-                      <Th right>Yozilgan</Th>
-                      <Th right>Toʻlangan</Th>
-                      <Th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {s.items.map((i) => {
-                      const stale = i.accrued !== null && !i.auto && i.accrued !== i.amount;
-                      return (
-                        <tr key={i.type}>
-                          <Td>
-                            <span className="font-medium">{i.label}</span>
-                            <span className="block text-[12px] text-muted">{i.note}</span>
-                          </Td>
-                          <Td right>
-                            {formatNumber(i.base)}
-                            {i.baseLabel && <span className="block text-[12px] text-muted">{i.baseLabel}</span>}
-                          </Td>
-                          <Td right className="text-muted">
-                            {i.rate ? `${i.rate}%` : "—"}
-                          </Td>
-                          <Td right className="font-medium">
-                            {formatNumber(i.amount)}
-                          </Td>
-                          <Td right>
-                            {i.accrued === null ? <Badge tone="warn">yozilmagan</Badge> : <span className={cn(stale && "text-warn")}>{formatNumber(i.accrued)}</span>}
-                            {stale && <span className="block text-[11.5px] text-brass">qayta hisoblang</span>}
-                          </Td>
-                          <Td right className={i.paid ? "text-ok" : "text-muted"}>
-                            {i.paid ? formatNumber(i.paid) : "—"}
-                          </Td>
-                          <Td right>
-                            <div className="flex justify-end gap-1.5">
-                              {!i.auto && (
-                                <Button variant="soft" className="h-9 px-3" busy={busy === i.type} onClick={() => accrue(i)}>
-                                  <Calculator /> {i.accrued === null ? "Hisoblash" : "Qayta"}
-                                </Button>
-                              )}
-                              <Button variant="soft" className="h-9 px-3" onClick={() => setPay(i)}>
-                                <Wallet /> Toʻlash
-                              </Button>
-                            </div>
-                          </Td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </Table>
-                <div className="neu-inset mt-5 rounded-2xl p-4 text-[13px] text-muted">
-                  <p className="mb-1 font-medium text-ink">Qanday ishlaydi</p>
-                  <ul className="list-disc space-y-1 pl-5">
-                    <li>«Hisoblash» tugmasi oy soligʻini buxgalteriyaga yozadi: aylanma soligʻi Dt 9820 — Kt 6411, foyda soligʻi Dt 9810 — Kt 6413, mol-mulk va yer soligʻi Dt 9430 — Kt 6415. Har soliq boʻyicha qarz oʻz subhisobida koʻrinadi. Oy davomida sotuv boʻlsa, oy oxirida qayta bosing.</li>
-                    <li>Sotuvdagi QQS darhol 6412 ga yoziladi; QQS rejimida kirim QQS (4410) «Hisoblash»da zachyot qilinadi.</li>
-                    <li>Dividend soligʻi (MChJ) «Pul → Egasi oldi» bilan avtomatik ushlanadi: Dt 8710 — Kt 6610, keyin Dt 6610 — Kt 6416 va kassa/bank.</li>
-                    <li>Foyda soligʻi yil boshidan oʻsib boruvchi jamida hisoblanadi: oldingi oylarda yozilgani ayiriladi.</li>
-                    <li>JShDS va ijtimoiy soliq «Ish haqi» vedomosti tasdiqlanganda avtomatik yoziladi.</li>
-                    <li>«Toʻlash» — bankdan soliq toʻlovi (Dt 641x — Kt 5110), «Pul» boʻlimida ham koʻrinadi.</li>
-                    <li>Hisob-kitob yordamchi vosita: hisobotni soliq.uz orqali topshirishdan oldin buxgalter bilan tekshiring.</li>
+
+              {s.debts.length > 0 && (
+                <Card title="Byudjet bilan hisob-kitob" className="mt-4">
+                  <ul className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+                    {s.debts.map((d) => (
+                      <li key={d.account} className="flex items-baseline justify-between gap-3 border-b border-line/60 py-2.5 text-[13.5px]">
+                        <span className="min-w-0 truncate">
+                          <span className="text-price text-muted">{d.account}</span> {d.name.replace(/^Byudjetga qarz: /, "")}
+                        </span>
+                        <b className={cn("text-price shrink-0", d.amount > 0 ? "text-warn" : "text-ok")}>{formatNumber(d.amount)}</b>
+                      </li>
+                    ))}
                   </ul>
-                </div>
-              </Card>
-            </>
+                </Card>
+              )}
+
+              <details className="group neu-inset mt-4 rounded-2xl p-4 text-[13px] text-muted">
+                <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-ink">
+                  Qanday ishlaydi
+                  <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
+                </summary>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>«Hisoblash» tugmasi oy soligʻini buxgalteriyaga yozadi: aylanma soligʻi Dt 9820 — Kt 6411, foyda soligʻi Dt 9810 — Kt 6413, mol-mulk va yer soligʻi Dt 9430 — Kt 6415. Har soliq boʻyicha qarz oʻz subhisobida koʻrinadi. Oy davomida sotuv boʻlsa, oy oxirida qayta bosing.</li>
+                  <li>Sotuvdagi QQS darhol 6412 ga yoziladi; QQS rejimida kirim QQS (4410) «Hisoblash»da zachyot qilinadi.</li>
+                  <li>Dividend soligʻi (MChJ) «Pul → Egasi oldi» bilan avtomatik ushlanadi: Dt 8710 — Kt 6610, keyin Dt 6610 — Kt 6416 va kassa/bank.</li>
+                  <li>Foyda soligʻi yil boshidan oʻsib boruvchi jamida hisoblanadi: oldingi oylarda yozilgani ayiriladi.</li>
+                  <li>JShDS va ijtimoiy soliq «Ish haqi» vedomosti tasdiqlanganda avtomatik yoziladi.</li>
+                  <li>«Toʻlash» — bankdan soliq toʻlovi (Dt 641x — Kt 5110), «Pul» boʻlimida ham koʻrinadi.</li>
+                  <li>Hisob-kitob yordamchi vosita: hisobotni soliq.uz orqali topshirishdan oldin buxgalter bilan tekshiring.</li>
+                </ul>
+              </details>
+            </div>
           ) : null}
         </>
       ) : (
@@ -283,6 +281,101 @@ export default function TaxesPage() {
         />
       )}
     </>
+  );
+}
+
+function PaidBar({ paid, total }: { paid: number; total: number }) {
+  const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : paid > 0 ? 100 : 0;
+  return (
+    <div className="mt-4">
+      <div className="mb-1.5 flex justify-between text-[12.5px] text-muted">
+        <span>
+          Toʻlangan: <b className="text-price text-ok">{formatPrice(paid)}</b>
+        </span>
+        <span className="text-price">{pct}%</span>
+      </div>
+      <div className="neu-inset h-2.5 overflow-hidden rounded-full" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Toʻlangan ulushi">
+        <div className="h-full rounded-full bg-ok transition-[width] duration-500" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Mini({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: "ok" | "warn" }) {
+  return (
+    <div className="min-w-0 rounded-2xl bg-sunken/60 px-3 py-2.5">
+      <p className="truncate text-[12px] text-muted">{label}</p>
+      <p className={cn("text-price mt-0.5 truncate text-[15px] font-medium", tone === "warn" && "text-warn", tone === "ok" && "text-ok")}>{value}</p>
+      {hint && <p className="truncate text-[11.5px] text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+function ReportRow({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <li className="flex items-center gap-3 px-3.5 py-3">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] font-medium">{title}</span>
+        <span className="block truncate text-[12px] text-muted">{hint}</span>
+      </span>
+      {children}
+    </li>
+  );
+}
+
+/** Bitta soliq: summa, asos va stavka, holat (yozilmagan / yozilgan / to'langan) va amallar. */
+function TaxCard({ i, busy, onAccrue, onPay }: { i: TaxItem; busy: boolean; onAccrue: () => void; onPay: () => void }) {
+  const look = lookOf(i.type);
+  const Icon = look.icon;
+  const stale = i.accrued !== null && !i.auto && i.accrued !== i.amount;
+  const due = i.accrued ?? i.amount;
+  const left = Math.max(0, due - i.paid);
+  const pct = due > 0 ? Math.min(100, Math.round((i.paid / due) * 100)) : 0;
+  return (
+    <section className="neu lift flex min-w-0 flex-col rounded-[22px] p-4">
+      <div className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-[11px] text-white" style={{ background: look.color }}>
+          <Icon className="size-5" strokeWidth={2.1} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] leading-tight font-medium">{i.label}</span>
+          <span className="mt-0.5 block text-[12px] text-muted">{i.note}</span>
+        </span>
+        {i.accrued === null ? <Badge tone="warn">yozilmagan</Badge> : i.paid > 0 && left === 0 ? <Badge tone="ok">toʻlangan</Badge> : stale ? <Badge tone="accent">qayta hisoblang</Badge> : <Badge>yozilgan</Badge>}
+      </div>
+      <p className="text-price font-display mt-4 text-[24px] leading-none font-semibold">{formatNumber(i.amount)}</p>
+      <p className="mt-1.5 text-[12.5px] text-muted">
+        Asos: <span className="text-price text-ink">{formatNumber(i.base)}</span>
+        {i.baseLabel && <> ({i.baseLabel})</>}
+        {i.rate ? <> · stavka {i.rate}%</> : null}
+      </p>
+      {i.accrued !== null && (
+        <p className={cn("mt-0.5 text-[12.5px] text-muted", stale && "text-warn")}>
+          Yozilgan: <span className="text-price">{formatNumber(i.accrued)}</span>
+        </p>
+      )}
+      <div className="mt-3">
+        <div className="neu-inset h-1.5 overflow-hidden rounded-full" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${i.label}: toʻlangan ulushi`}>
+          <div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
+        </div>
+        <p className="mt-1 flex justify-between text-[12px] text-muted">
+          <span>
+            Toʻlangan: <span className={cn("text-price", i.paid > 0 && "text-ok")}>{i.paid ? formatNumber(i.paid) : "—"}</span>
+          </span>
+          {left > 0 && <span className="text-price">qoldi {formatNumber(left)}</span>}
+        </p>
+      </div>
+      <div className="mt-auto flex gap-2 pt-4">
+        {!i.auto && (
+          <Button variant="soft" className="h-9 flex-1 px-3" busy={busy} onClick={onAccrue}>
+            <Calculator /> {i.accrued === null ? "Hisoblash" : "Qayta"}
+          </Button>
+        )}
+        <Button variant="soft" className="h-9 flex-1 px-3" onClick={onPay}>
+          <Wallet /> Toʻlash
+        </Button>
+      </div>
+    </section>
   );
 }
 

@@ -539,6 +539,7 @@ export default function PosPage() {
 // ---------------------------------------------------------------- Qidiruv / skaner
 
 function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (p: Product, unitId?: number | null, code?: string | null) => void; onFiscal: (scan: string) => void }) {
+  const scanPrefix = useSession().settings?.devices?.scannerPrefix;
   const toast = useToast();
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 180);
@@ -579,8 +580,11 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
   };
 
   const submit = async () => {
-    const term = q.trim();
+    let term = q.trim();
     if (!term) return;
+    // Sozlamalar → Qurilmalar: skaner kod oldiga qo'shadigan prefiks olib tashlanadi
+    const prefix = scanPrefix ?? "";
+    if (prefix && term.startsWith(prefix)) term = term.slice(prefix.length).trim();
     if (isFiscalQr(term)) {
       // Bu tovar emas — ERA fiskal chekining QR-kodi
       setQ("");
@@ -953,6 +957,7 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cashRef = useRef<HTMLInputElement>(null);
+  const dev = useSession().settings?.devices;
   // Har to'lov oynasi uchun bir martalik kalit: javob kelmay qolib qayta bosilsa, server ikkinchi chek yaratmaydi
   const [clientRef] = useState(newRef);
 
@@ -1073,7 +1078,10 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
             </Field>
           )}
           {(mode === "card" || mode === "mixed") && (
-            <Field label="Karta (Uzcard / Humo)">
+            <Field
+              label="Karta (Uzcard / Humo)"
+              hint={dev?.terminalEnabled ? `Terminal: ${[dev.terminalBank, dev.terminalModel, dev.terminalId && `TID ${dev.terminalId}`].filter(Boolean).join(" · ") || "bank terminali"} — shu summani terminalga kiriting` : undefined}
+            >
               <MoneyInput value={p.card} onValue={(v) => setP({ ...p, card: v })} className="h-14 text-[20px]" />
             </Field>
           )}
@@ -1457,6 +1465,7 @@ function CashOpModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
 function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; shift: Shift; onClose: () => void; onClosed: (s: Shift) => void }) {
   const [current, setCurrent] = useState<Shift | null>(null);
   const [counted, setCounted] = useState(0);
+  const [zeroCash, setZeroCash] = useState(false); // kassada naqd pul umuman yo'q — 0 ataylab kiritildi
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -1470,6 +1479,7 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
     setFiscalAck(false);
     setNote("");
     setCounted(0);
+    setZeroCash(false);
     /* eslint-enable react-hooks/set-state-in-effect */
     api.get<Shift>("/api/shifts/current").then(setCurrent, () => setCurrent(shift));
   }, [open, shift]);
@@ -1477,6 +1487,8 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
   const s = current ?? shift;
   const expected = s.report?.expectedCash ?? 0;
   const diff = counted - expected;
+  // Sanalgan summa kiritilmasa smena yopilmaydi: aks holda 0 «sanaldi» deb yozilib, butun naqd kamomad bo'lib chiqadi
+  const countedReady = counted > 0 || zeroCash || expected === 0;
   const fp = s.report?.fiscalPending;
   // Fiskal chek ixtiyoriy bo'lsa (ERA ulanmagan) — ogohlantirish ham, cheklov ham yo'q
   const fiscalOpen = !!fp && fp.required !== false && (fp.count > 0 || fp.returnsCount > 0);
@@ -1506,7 +1518,11 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
             <Button variant="soft" onClick={printPage}>
               <Printer /> X-hisobot
             </Button>
-            <Button onClick={() => setConfirm(true)} disabled={fiscalOpen && !fiscalAck} title={fiscalOpen && !fiscalAck ? "Avval ERA’da urilmagan cheklar haqidagi belgini qoʻying" : undefined}>
+            <Button
+              onClick={() => setConfirm(true)}
+              disabled={(fiscalOpen && !fiscalAck) || !countedReady}
+              title={!countedReady ? "Avval kassadagi naqd pulni sanab kiriting" : fiscalOpen && !fiscalAck ? "Avval ERA’da urilmagan cheklar haqidagi belgini qoʻying" : undefined}
+            >
               Smenani yopish
             </Button>
           </>
@@ -1530,12 +1546,26 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
           </div>
         )}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Field label="Kassadagi naqd pulni sanab kiriting">
-            <MoneyInput autoFocus value={counted} onValue={setCounted} className="h-14 text-[20px]" />
-          </Field>
-          <div className={cn("neu-inset rounded-2xl p-4", diff < 0 && counted ? "text-sale" : diff > 0 ? "text-ok" : "")}>
+          <div>
+            <Field label="Kassadagi naqd pulni sanab kiriting">
+              <MoneyInput autoFocus value={counted} onValue={(v) => (setCounted(v), v && setZeroCash(false))} className="h-14 text-[20px]" placeholder={formatNumber(expected)} />
+            </Field>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px]">
+              <Button variant="ghost" className="h-9 px-3" onClick={() => (setCounted(expected), setZeroCash(false))} disabled={!expected}>
+                Hisobdagidek: {formatNumber(expected)}
+              </Button>
+              {expected > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 text-muted">
+                  <input type="checkbox" className="size-4" checked={zeroCash} onChange={(e) => (setZeroCash(e.target.checked), e.target.checked && setCounted(0))} />
+                  Kassada naqd pul yoʻq (0)
+                </label>
+              )}
+            </div>
+            {!countedReady && <p className="mt-1 text-[12px] text-warn">Sanalgan summani kiriting — aks holda butun naqd kamomad boʻlib chiqadi.</p>}
+          </div>
+          <div className={cn("neu-inset rounded-2xl p-4", diff < 0 && countedReady ? "text-sale" : diff > 0 ? "text-ok" : "")}>
             <p className="text-[12px] text-muted">Farq</p>
-            <p className="text-price text-title mt-1 text-[24px]">{counted ? `${diff > 0 ? "+" : ""}${formatPrice(diff)}` : "—"}</p>
+            <p className="text-price text-title mt-1 text-[24px]">{countedReady ? `${diff > 0 ? "+" : ""}${formatPrice(diff)}` : "—"}</p>
           </div>
         </div>
         <Field label="Izoh" className="mt-3">

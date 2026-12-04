@@ -6,8 +6,9 @@ import { api, ApiError, download, type Category, type Paged, type Product } from
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, qtyWithPacks } from "@/lib/utils";
-import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
+import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Textarea, Toggle, useToast } from "@/components/ui";
 import { ProductCard, QuickProduct, UNIT_CHOICES } from "@/components/product-tools";
+import { ImagePicker, ProductThumb, saveProductImage, type ProductImageData } from "@/components/product-image";
 
 /** Ixtiyoriy butun son: bo'sh — null; harorat uchun minus ham mumkin. */
 const optInt = (raw: string): number | null => {
@@ -121,27 +122,47 @@ export default function ProductsPage() {
           <Empty>{q ? "Hech narsa topilmadi" : "Tovar yoʻq. «Yangi tovar» tugmasi yoki Excel import orqali qoʻshing"}</Empty>
         ) : (
           <>
-            {/* Telefonda — kartochkalar: nom, qoldiq va narx to'liq ko'rinadi */}
-            <ul className="-mx-1 flex flex-col gap-2 md:hidden">
+            {/* Har bir qator: rasm, nom, qoldiq, sotish narxi. Bosilsa — to'liq tafsilot */}
+            <div className="hidden grid-cols-[48px_minmax(0,1fr)_minmax(160px,auto)_150px] gap-4 px-4 pb-2 text-[12px] font-medium tracking-[0.04em] text-muted uppercase md:grid">
+              <span />
+              <span>Tovar</span>
+              <span className="text-right">Qoldiq</span>
+              <span className="text-right">Sotish narxi</span>
+            </div>
+            <ul className="flex flex-col gap-1.5">
               {list.data.items.map((p) => {
                 const def = p.units.find((u) => u.isDefault) ?? p.units[0];
+                const out = p.stock.sellable === 0;
                 return (
                   <li key={p.id}>
-                    <button type="button" onClick={() => open(p)} className="neu-press flex w-full cursor-pointer flex-col gap-1.5 rounded-2xl px-4 py-3 text-left">
-                      <span className="flex flex-wrap items-center gap-1.5 text-[14.5px] font-medium">
-                        {p.name}
-                        {p.prescription && <Badge tone="warn">Retsept</Badge>}
-                        {!p.isActive && <Badge>arxiv</Badge>}
-                      </span>
-                      {(p.activeSubstance || p.manufacturer) && <span className="text-[12.5px] text-muted">{[p.activeSubstance, p.manufacturer].filter(Boolean).join(" · ")}</span>}
-                      <span className="flex items-end justify-between gap-3 text-[13px]">
-                        <span className={cn("min-w-0", p.stock.sellable === 0 ? "text-sale" : p.lowStock ? "text-warn" : "text-muted")}>
-                          {qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}
-                          {p.stock.nearestExpiry && <span className="block text-muted">muddat {formatDate(p.stock.nearestExpiry)}</span>}
+                    <button
+                      type="button"
+                      onClick={() => open(p)}
+                      className="neu-inset grid w-full cursor-pointer grid-cols-[48px_1fr_auto] items-center gap-x-4 gap-y-1 rounded-2xl px-4 py-2.5 text-left transition-colors hover:bg-raised md:grid-cols-[48px_minmax(0,1fr)_minmax(160px,auto)_150px]"
+                    >
+                      <ProductThumb src={p.thumb} name={p.name} className={cn(!p.isActive && "opacity-50")} />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-1.5 text-[14.5px] font-medium">
+                          <span className="truncate">{p.name}</span>
+                          {p.prescription && <Badge tone="warn">Retsept</Badge>}
+                          {p.marked && <Badge>Markirovka</Badge>}
+                          {!p.isActive && <Badge>arxiv</Badge>}
                         </span>
-                        <span className="text-price shrink-0 text-right text-[15px] font-medium">
-                          {formatNumber(def?.price)}
-                          <span className="block text-[12px] font-normal text-muted">/{def?.name}</span>
+                        <span className="block truncate text-[12px] text-muted">{[p.category, p.activeSubstance, p.manufacturer, p.code].filter(Boolean).join(" · ") || "—"}</span>
+                      </span>
+                      <span className="row-start-2 col-start-2 text-[13px] md:row-start-auto md:col-start-auto md:text-right">
+                        <span className={cn("font-medium", out ? "text-sale" : p.lowStock ? "text-warn" : "")}>{out ? "Tugagan" : qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
+                        {p.stock.expired > 0 ? (
+                          <span className="ml-2 text-[12px] text-sale md:ml-0 md:block">{p.stock.expired} muddati oʻtgan</span>
+                        ) : (
+                          p.stock.nearestExpiry && <span className="ml-2 text-[12px] text-muted md:ml-0 md:block">muddat {formatDate(p.stock.nearestExpiry)}</span>
+                        )}
+                      </span>
+                      <span className="row-span-2 text-right md:row-span-1">
+                        <span className="text-price block text-[15.5px] font-semibold">{formatNumber(def?.price)}</span>
+                        <span className="block text-[12px] text-muted">
+                          soʻm / {def?.name}
+                          {can("reports") && p.lastCost && def?.price ? ` · +${Math.round(((def.price - p.lastCost * def.factor) / (p.lastCost * def.factor)) * 100)}%` : ""}
                         </span>
                       </span>
                     </button>
@@ -149,52 +170,6 @@ export default function ProductsPage() {
                 );
               })}
             </ul>
-            <Table className="hidden md:block">
-              <thead>
-                <tr>
-                  <Th>Nomi</Th>
-                  <Th>Kategoriya</Th>
-                  <Th right>Qoldiq</Th>
-                  <Th>Yaqin muddat</Th>
-                  <Th right>Sotish narxi</Th>
-                  {can("reports") && <Th right>Tan narxi</Th>}
-                </tr>
-              </thead>
-              <tbody>
-                {list.data.items.map((p) => {
-                  const def = p.units.find((u) => u.isDefault) ?? p.units[0];
-                  return (
-                    <tr key={p.id} onClick={() => open(p)} className="cursor-pointer hover:bg-sunken/60">
-                      <Td>
-                        <span className="flex flex-wrap items-center gap-1.5 font-medium">
-                          {p.name}
-                          {p.prescription && <Badge tone="warn">Retsept</Badge>}
-                          {p.marked && <Badge>Markirovka</Badge>}
-                          {!p.isActive && <Badge>arxiv</Badge>}
-                        </span>
-                        <span className="block text-[12px] text-muted">{[p.code, p.activeSubstance, p.manufacturer].filter(Boolean).join(" · ")}</span>
-                      </Td>
-                      <Td className="text-muted">{p.category ?? "—"}</Td>
-                      <Td right>
-                        <span className={cn(p.stock.sellable === 0 ? "text-sale" : p.lowStock && "text-warn")}>{qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
-                        {p.stock.expired > 0 && <span className="block text-[12px] text-sale">{p.stock.expired} muddati oʻtgan</span>}
-                      </Td>
-                      <Td className="whitespace-nowrap text-muted">{formatDate(p.stock.nearestExpiry)}</Td>
-                      <Td right>
-                        {formatNumber(def?.price)}
-                        <span className="block text-[12px] text-muted">/{def?.name}</span>
-                      </Td>
-                      {can("reports") && (
-                        <Td right className="text-muted">
-                          {p.lastCost ? formatNumber(Math.round(p.lastCost * (def?.factor ?? 1))) : "—"}
-                          {p.lastCost && def?.price ? <span className="block text-[12px]">+{Math.round(((def.price - p.lastCost * def.factor) / (p.lastCost * def.factor)) * 100)}%</span> : null}
-                        </Td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </Table>
             <Pager page={page} size={50} total={list.data.total} onPage={setPage} />
           </>
         )}
@@ -345,6 +320,9 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
   const [busy, setBusy] = useState(false);
   const [del, setDel] = useState(false);
   const [duplicate, setDuplicate] = useState<string | null>(null);
+  // undefined — rasm o'zgarmagan; null — olib tashlandi
+  const [image, setImage] = useState<ProductImageData | null | undefined>(undefined);
+  const shownImage = image === undefined ? (product?.image ?? product?.thumb ?? null) : (image?.full ?? null);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const locked = Boolean(product?.hasMoves);
   const ikpuBad = f.ikpuCode !== "" && f.ikpuCode.length !== 17;
@@ -357,8 +335,8 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
     const units = f.units.map((u) => (u.factor === 1 ? { ...u, name: f.baseUnit.trim() } : { ...u, name: u.name.trim() }));
     try {
       const body = { ...f, baseUnit: f.baseUnit.trim(), units, code: f.code || null, allowDuplicate, storageMin: tempValue(f.storageMin), storageMax: tempValue(f.storageMax) };
-      if (product) await api.put(`/api/products/${product.id}`, body);
-      else await api.post("/api/products", body);
+      const saved = product ? await api.put<Product>(`/api/products/${product.id}`, body) : await api.post<Product>("/api/products", body);
+      if (image !== undefined && (image || product)) await saveProductImage(saved.id, image).catch((e) => toast(`Rasm saqlanmadi: ${(e as Error).message}`, "bad"));
       toast("Saqlandi");
       onSaved();
     } catch (e) {
@@ -407,9 +385,12 @@ function ProductEditor({ product, categories, readOnly, onClose, onSaved }: { pr
     >
       <fieldset disabled={readOnly} className="grid gap-6 lg:grid-cols-2">
         <div className="flex flex-col gap-3">
-          <Field label="Nomi *">
-            <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
-          </Field>
+          <div className="grid grid-cols-[112px_1fr] items-start gap-3">
+            <ImagePicker value={shownImage} onChange={setImage} disabled={readOnly} />
+            <Field label="Nomi *">
+              <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Dori nomi, dozasi va hajmi" />
+            </Field>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Ichki kod (artikul)">
               <Input value={f.code} onChange={(e) => set("code", e.target.value)} />
@@ -719,21 +700,26 @@ function CategoriesModal({ open, onClose, onChanged, items }: { open: boolean; o
   );
 }
 
+type ImportResult = { created: number; updated: number; errors: string[]; errorsTotal?: number; openingPurchase: string | null; stockSkipped?: number; columns?: Record<string, string>; ignored?: string[] };
+
 function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ created: number; updated: number; errors: string[]; openingPurchase: string | null } | null>(null);
+  const [drag, setDrag] = useState(false);
+  const [name, setName] = useState("");
+  const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const upload = async (f: File) => {
     setBusy(true);
     setError(null);
     setResult(null);
+    setName(f.name);
     const fd = new FormData();
     fd.append("file", f);
     try {
-      const r = await api.post<typeof result>("/api/products/import", fd);
+      const r = await api.post<ImportResult>("/api/products/import", fd);
       setResult(r);
       onDone();
     } catch (e) {
@@ -745,32 +731,72 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Excel'dan import">
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-[14px] text-muted">
-        <li>Shablonni yuklab oling va tovarlarni toʻldiring (har qator — bitta tovar).</li>
-        <li>«Qoldiq», «Tannarx» va «Muddat» ustunlari toʻldirilsa — boshlangʻich qoldiq kirimi avtomatik yaratiladi.</li>
-        <li>Mavjud tovar (kod yoki shtrix-kod boʻyicha) yangilanadi, yangisi qoʻshiladi.</li>
-      </ol>
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Button variant="soft" onClick={() => download("/api/products-template.xlsx", undefined, "tovarlar-shablon.xlsx").catch((e) => toast(e.message, "bad"))}>
-          <Download /> Shablon
-        </Button>
-        <Button busy={busy} onClick={() => file.current?.click()}>
-          <FileUp /> Faylni tanlash
-        </Button>
-        <input ref={file} type="file" accept=".xlsx" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+    <Modal open={open} onClose={onClose} wide title="Tovarlarni fayldan import qilish">
+      <p className="text-[14px] text-muted">
+        Istalgan fayldagi roʻyxatni yuklang: <b className="text-ink">Excel (.xlsx, .xls), CSV, TXT, Word (.docx), OpenDocument (.ods), HTML yoki JSON</b>. Shablon shart emas — tizim sarlavhalarni oʻzi taniydi
+        (oʻzbekcha, ruscha, inglizcha: «Nomi», «Наименование», «Name», «Narx», «Цена», «Qoldiq», «Кол-во», «Shtrix-kod» va h.k.). Sarlavha boʻlmasa — matnli birinchi ustun tovar nomi deb olinadi.
+      </p>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => file.current?.click()}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), file.current?.click())}
+        onDragOver={(e) => (e.preventDefault(), setDrag(true))}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          const f = e.dataTransfer.files[0];
+          if (f) upload(f);
+        }}
+        className={cn("mt-4 flex cursor-pointer flex-col items-center gap-2 rounded-3xl border-2 border-dashed border-line px-6 py-8 text-center transition-colors hover:border-ink/40", drag && "border-brass bg-brass/10", busy && "animate-pulse")}
+      >
+        <FileUp className="size-8 text-muted" />
+        <span className="text-[15px] font-medium">{busy ? `«${name}» oʻqilmoqda…` : "Faylni shu yerga tashlang yoki bosib tanlang"}</span>
+        <span className="text-[12.5px] text-muted">10 MB gacha · 20 000 qatorgacha</span>
       </div>
+      <input ref={file} type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.ods,.docx,.html,.htm,.json" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+      <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
+        <li>Mavjud tovar (shtrix-kod, kod yoki nom boʻyicha) yangilanadi — faqat toʻldirilgan kataklar, yangisi qoʻshiladi.</li>
+        <li>«Qoldiq» va «Kirim narxi» ustunlari boʻlsa — boshlangʻich qoldiq kirimi avtomatik yaratiladi.</li>
+        <li>
+          Barcha ustunlar bilan tayyor shablon kerak boʻlsa:{" "}
+          <button type="button" className="cursor-pointer text-brass underline" onClick={() => download("/api/products-template.xlsx", undefined, "tovarlar-shablon.xlsx").catch((e) => toast(e.message, "bad"))}>
+            shablonni yuklab olish
+          </button>
+        </li>
+      </ul>
       <div className="mt-4">
         <ErrorNote message={error} />
       </div>
       {result && (
-        <div className="neu-inset mt-4 rounded-2xl p-4 text-[14px]">
-          <p>
-            Yangi: <b>{result.created}</b> · yangilandi: <b>{result.updated}</b>
+        <div className="neu-inset mt-4 flex flex-col gap-3 rounded-2xl p-4 text-[14px]">
+          <p className="text-[15px]">
+            ✓ Yangi: <b>{result.created}</b> · yangilandi: <b>{result.updated}</b>
+            {!!result.errorsTotal && (
+              <>
+                {" "}
+                · xato: <b className="text-sale">{result.errorsTotal}</b>
+              </>
+            )}
           </p>
-          {result.openingPurchase && <p className="mt-1 text-muted">Boshlangʻich qoldiq kirimi: № {result.openingPurchase} — omborga qoʻshildi</p>}
+          {result.columns && Object.keys(result.columns).length > 0 && (
+            <div>
+              <p className="mb-1.5 text-[12px] text-muted">Tanilgan ustunlar</p>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(result.columns).map(([k, v]) => (
+                  <span key={k} className="rounded-full bg-raised px-2.5 py-1 text-[12px] shadow-soft-sm">
+                    {v === k ? k : `${v} → ${k}`}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {!!result.ignored?.length && <p className="text-[12px] text-muted">Eʼtiborsiz qoldirildi: {result.ignored.join(", ")}</p>}
+          {result.openingPurchase && <p className="text-muted">Boshlangʻich qoldiq kirimi: № {result.openingPurchase} — omborga qoʻshildi</p>}
+          {!!result.stockSkipped && <p className="text-[12px] text-muted">{result.stockSkipped} ta tovar omborda allaqachon bor — qoldigʻi oʻzgartirilmadi.</p>}
           {result.errors.length > 0 && (
-            <ul className="mt-2 max-h-40 overflow-y-auto text-[12px] text-sale">
+            <ul className="max-h-40 overflow-y-auto text-[12px] text-sale">
               {result.errors.map((e, i) => (
                 <li key={i}>{e}</li>
               ))}

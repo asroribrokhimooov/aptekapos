@@ -8,7 +8,7 @@ import { printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, formatTime } from "@/lib/utils";
-import { Badge, Button, Card, Empty, ErrorNote, Loading, Modal, PageHeader, Pager, Segmented, Table, Td, Th } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorNote, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Stat, Table, Td, Th } from "@/components/ui";
 import { ShiftSummary } from "@/components/sale-tools";
 import { PrintArea, ReceiptsBatch, SaleReceipt, ShiftReceipt, paymentSummary } from "@/components/receipt";
 
@@ -28,54 +28,92 @@ function Shifts() {
   const setOpenId = (id: number | null) => router.replace(id ? `/shifts?id=${id}` : "/shifts", { scroll: false });
   const list = useData(() => api.get<Paged<Shift>>("/api/shifts", { page, size: 30 }), [page]);
 
+  const items = list.data?.items ?? [];
+  const open = items.find((s) => s.status === "open");
+  const net = items.reduce((a, s) => a + (s.salesNet ?? 0), 0);
+  const short = items.filter((s) => (s.difference ?? 0) < 0);
+  const unposted = items.filter((s) => s.status === "closed" && s.difference && !s.differencePosted).length;
+
   return (
     <>
-      <PageHeader title="Smenalar" description="Har bir smena alohida saqlanadi: unda nima sotilgani, cheklar, kassadagi pul. Hisobot va cheklarni qayta chop etish mumkin" />
+      <PageHeader title="Smenalar" description="Har bir smena alohida saqlanadi: nima sotilgani, cheklar, kassadagi pul. Hisobot va cheklarni qayta chop etish mumkin" />
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Hozir" value={open ? `#${open.number} ochiq` : "Ochiq smena yoʻq"} hint={open ? `${open.cashier ?? ""} · ${formatDateTime(open.openedAt)}` : undefined} tone={open ? "ok" : undefined} />
+        <Stat label="Sahifadagi sof savdo" value={formatPrice(net)} hint={`${items.length} ta smena`} />
+        <Stat label="Kamomadli smenalar" value={String(short.length)} hint={short.length ? `jami ${formatNumber(short.reduce((a, s) => a + Math.abs(s.difference ?? 0), 0))} soʻm` : "kamomad yoʻq"} tone={short.length ? "bad" : undefined} />
+        <Stat label="Hisobga oʻtkazilmagan farq" value={String(unposted)} hint="smena ochib, tuzating yoki oʻtkazing" tone={unposted ? "warn" : undefined} />
+      </div>
       <Card>
         <ErrorNote message={list.error} />
         {list.loading && !list.data ? (
           <Loading />
-        ) : !list.data?.items.length ? (
+        ) : !items.length ? (
           <Empty>Hali smena ochilmagan</Empty>
         ) : (
           <>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>№</Th>
-                  <Th>Kassir</Th>
-                  <Th>Ochildi</Th>
-                  <Th>Yopildi</Th>
-                  <Th right>Sof savdo</Th>
-                  <Th right>Kutilgan naqd</Th>
-                  <Th right>Sanaldi</Th>
-                  <Th right>Farq</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.data.items.map((s) => (
-                  <tr key={s.id} onClick={() => setOpenId(s.id)} className="cursor-pointer hover:bg-sunken/60">
-                    <Td className="text-price font-medium">#{s.number}</Td>
-                    <Td>{s.cashier}</Td>
-                    <Td className="whitespace-nowrap text-muted">{formatDateTime(s.openedAt)}</Td>
-                    <Td className="whitespace-nowrap text-muted">{s.status === "open" ? <Badge tone="ok">ochiq</Badge> : formatDateTime(s.closedAt)}</Td>
-                    <Td right>{formatNumber(s.salesNet)}</Td>
-                    <Td right>{s.expectedCash !== null ? formatNumber(s.expectedCash) : "—"}</Td>
-                    <Td right>{s.countedCash !== null ? formatNumber(s.countedCash) : "—"}</Td>
-                    <Td right className={cn(s.difference && s.difference < 0 && "text-sale", s.difference && s.difference > 0 && "text-ok")}>
-                      {s.difference ? `${s.difference > 0 ? "+" : ""}${formatNumber(s.difference)}` : "—"}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-            <Pager page={page} size={30} total={list.data.total} onPage={setPage} />
+            <ul className="flex flex-col gap-2">
+              {items.map((s) => {
+                const d = s.difference ?? 0;
+                return (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => setOpenId(s.id)}
+                      className="neu-inset group flex w-full cursor-pointer flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-3 text-left transition-colors hover:bg-raised"
+                    >
+                      <span className={cn("grid size-11 shrink-0 place-items-center rounded-full text-[15px] font-semibold", s.status === "open" ? "bg-ok/15 text-ok" : "bg-sunken text-muted")}>
+                        {(s.cashier ?? "?").trim().charAt(0).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2 text-[15px] font-medium">
+                          <span className="text-price">#{s.number}</span> {s.cashier}
+                          {s.status === "open" && <Badge tone="ok">ochiq</Badge>}
+                        </span>
+                        <span className="block text-[12.5px] text-muted">
+                          {formatDateTime(s.openedAt)} — {s.closedAt ? formatDateTime(s.closedAt) : "hozirgacha"}
+                          {duration(s) && ` · ${duration(s)}`}
+                        </span>
+                      </span>
+                      <span className="text-right">
+                        <span className="text-price block text-[16px] font-semibold">{formatPrice(s.salesNet ?? 0)}</span>
+                        <span className="block text-[12px] text-muted">
+                          {s.countedCash !== null ? `sanaldi ${formatNumber(s.countedCash)}` : s.expectedCash !== null ? `kutilgan ${formatNumber(s.expectedCash)}` : "sof savdo"}
+                        </span>
+                      </span>
+                      <span className="w-28 text-right">
+                        {s.status === "open" ? (
+                          <span className="text-[12px] text-muted">—</span>
+                        ) : d ? (
+                          <Badge tone={d < 0 ? "bad" : "ok"}>
+                            {d > 0 ? "+" : "−"}
+                            {formatNumber(Math.abs(d))}
+                          </Badge>
+                        ) : (
+                          <Badge tone="ok">mos</Badge>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <Pager page={page} size={30} total={list.data?.total ?? 0} onPage={setPage} />
           </>
         )}
       </Card>
       {openId && <ShiftDetail key={openId} id={openId} onClose={() => setOpenId(null)} />}
     </>
   );
+}
+
+function duration(s: Shift) {
+  const end = s.closedAt ? new Date(s.closedAt).getTime() : null;
+  if (!end) return "";
+  const m = Math.round((end - new Date(s.openedAt).getTime()) / 60000);
+  if (m <= 0) return "";
+  const days = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  return days ? `${days} kun ${h} soat` : h ? `${h} soat ${m % 60} daq` : `${m} daq`;
 }
 
 type PrintJob = { kind: "summary" | "full" | "products" } | { kind: "sale"; sale: Sale } | { kind: "all" } | null;
@@ -106,7 +144,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
       footer={
         s && (
           <>
-            <span className="mr-auto self-center text-[12px] text-muted">Chop etish (fiskal emas):</span>
+            <span className="mr-auto self-center text-[12px] text-muted">Chop etish:</span>
             <Button variant="soft" onClick={() => print({ kind: "summary" })}>
               <Printer /> {s.status === "closed" ? "Z-hisobot" : "X-hisobot"}
             </Button>
@@ -133,6 +171,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
             {s.note && ` · ${s.note}`}
           </p>
           <ShiftSummary shift={s} />
+          {finance && s.status === "closed" && !s.differencePosted && <Recount shift={s} onDone={shift.reload} />}
           {finance && s.status === "closed" && !!s.difference && <DifferencePost shift={s} onDone={shift.reload} />}
           <Segmented
             className="mt-5 mb-3"
@@ -248,6 +287,55 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
         </>
       )}
     </Modal>
+  );
+}
+
+/** Yopishda sanalgan summa noto'g'ri (masalan, kiritilmay 0) yozilgan bo'lsa — farq buxgalteriyaga o'tmaguncha tuzatish. */
+function Recount({ shift, onDone }: { shift: Shift; onDone: () => void }) {
+  const [edit, setEdit] = useState(false);
+  const [value, setValue] = useState(shift.countedCash ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const expected = shift.expectedCash ?? 0;
+  const suspicious = shift.countedCash === 0 && expected > 0;
+  if (!edit)
+    return (
+      <div className={cn("mt-3 flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-[13px]", suspicious ? "bg-warn/10" : "bg-sunken")}>
+        <span className="flex-1">{suspicious ? "Sanalgan summa 0 deb yozilgan — ehtimol yopishda kiritilmagan. Toʻgʻri summani kiriting." : "Sanalgan summa notoʻgʻri kiritilgan boʻlsa — tuzatish mumkin."}</span>
+        <Button variant="soft" onClick={() => setEdit(true)}>
+          Sanalganni tuzatish
+        </Button>
+      </div>
+    );
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-3 rounded-2xl bg-sunken px-4 py-3 text-[13px]">
+      <label className="flex min-w-56 flex-1 flex-col gap-1">
+        <span className="text-muted">Kassada sanalgan naqd pul</span>
+        <MoneyInput autoFocus value={value} onValue={setValue} />
+      </label>
+      <Button variant="ghost" onClick={() => setValue(expected)}>
+        Hisobdagidek: {formatNumber(expected)}
+      </Button>
+      <Button
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await api.post(`/api/shifts/${shift.id}/recount`, { countedCash: value });
+            setEdit(false);
+            onDone();
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Saqlash
+      </Button>
+      <ErrorNote message={error} />
+    </div>
   );
 }
 

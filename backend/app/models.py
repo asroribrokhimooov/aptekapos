@@ -165,6 +165,18 @@ def _fill_search_text(_mapper, _connection, p: Product) -> None:
     p.search_text = fold("\n".join(x for x in (p.name, p.code, p.active_substance, p.manufacturer) if x))
 
 
+class ProductImage(Base):
+    """Tovar rasmi (brauzerda kichraytirilgan WebP/JPEG, data URL): thumb — ro'yxat uchun, full — tafsilot uchun.
+    Alohida jadvalda: tovarlar ro'yxati so'rovi og'irlashmasin."""
+
+    __tablename__ = "product_images"
+
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    thumb: Mapped[str] = mapped_column(Text)
+    full: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
 class ProductUnit(Base):
     """Sotuv birligi: asosiy birlik (factor=1) va qadoqlar (blister=10, quti=100)."""
 

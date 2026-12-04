@@ -27,65 +27,69 @@ const Row = ({ left, right, bold }: { left: React.ReactNode; right: React.ReactN
 );
 
 const Line = () => <div style={{ borderTop: "1px dashed #000", margin: "4px 0" }} />;
+/** Namunadagi chek uslubi: guruhlar orasida nuqtali ajratgich, keng oraliq. */
+const Dots = () => <div style={{ borderTop: "1px dotted #000", margin: "7px 0" }} />;
 
 export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Settings | null; copy?: boolean }) {
   const ph = settings?.pharmacy;
+  const paid = [
+    sale.receivedCash > 0 && (["Naqd", sale.receivedCash] as const),
+    sale.paidCard > 0 && (["Karta", sale.paidCard] as const),
+    sale.paidTransfer > 0 && (["O'tkazma", sale.paidTransfer] as const),
+    sale.paidCredit > 0 && (["Nasiya", sale.paidCredit] as const),
+  ].filter(Boolean) as (readonly [string, number])[];
   return (
-    <div>
-      {copy && <div style={{ textAlign: "center", fontWeight: 700 }}>NUSXA</div>}
-      <div style={{ textAlign: "center", fontWeight: 700, fontSize: "1.15em" }}>{ph?.name || "Veterinariya aptekasi"}</div>
-      {ph?.legalName && <div style={{ textAlign: "center" }}>{ph.legalName}</div>}
-      {ph?.address && <div style={{ textAlign: "center" }}>{ph.address}</div>}
-      {(ph?.phone || ph?.inn) && (
-        <div style={{ textAlign: "center" }}>
-          {ph?.phone} {ph?.inn ? `STIR: ${ph.inn}` : ""}
-        </div>
+    <div style={{ letterSpacing: "0.02em" }}>
+      {copy && <div style={{ textAlign: "center", fontSize: "0.9em" }}>— NUSXA —</div>}
+      <div style={{ textAlign: "center", fontWeight: 700, fontSize: "1.3em", letterSpacing: "0.06em", textTransform: "uppercase", marginTop: 2 }}>{ph?.name || "Veterinariya aptekasi"}</div>
+      <div style={{ textAlign: "center", fontSize: "0.92em", marginTop: 2 }}>
+        {[ph?.address, `#${sale.number}`].filter(Boolean).join(", ")}
+      </div>
+      {(ph?.legalName || ph?.inn || ph?.phone) && (
+        <div style={{ textAlign: "center", fontSize: "0.85em" }}>{[ph?.legalName, ph?.inn && `STIR ${ph.inn}`, ph?.phone].filter(Boolean).join(" · ")}</div>
       )}
-      <Line />
-      <Row left={`Chek № ${sale.number}`} right={formatDateTime(sale.createdAt)} />
-      {sale.cashier && <Row left="Kassir" right={sale.cashier} />}
-      {sale.customer && <Row left="Mijoz" right={sale.customer} />}
-      <Line />
+      <div style={{ height: 10 }} />
       {sale.lines.map((l) => (
-        <div key={l.id} style={{ marginBottom: 3 }}>
-          <div>{l.name}</div>
-          <Row left={`${l.qty} ${l.unitName} × ${formatNumber(l.price)}`} right={formatNumber(l.total)} />
-          {l.discount > 0 && <Row left="  chegirma" right={`-${formatNumber(l.discount)}`} />}
-          {l.vatRate > 0 && <Row left={`  QQS ${l.vatRate}%`} right={formatNumber(l.vat)} />}
-          {l.withdrawal && <div style={{ fontSize: "0.9em" }}>{`  Karantin: ${l.withdrawal}`}</div>}
+        <div key={l.id} style={{ marginBottom: 4 }}>
+          <Row left={l.name} right={formatNumber(l.total)} />
+          {(l.qty !== 1 || l.discount > 0) && (
+            <div style={{ fontSize: "0.85em", paddingLeft: 8 }}>
+              {l.qty} {l.unitName} × {formatNumber(l.price)}
+              {l.discount > 0 ? `, chegirma −${formatNumber(l.discount)}` : ""}
+            </div>
+          )}
+          {l.vatRate > 0 && <div style={{ fontSize: "0.85em", paddingLeft: 8 }}>{`QQS ${l.vatRate}%: ${formatNumber(l.vat)}`}</div>}
+          {l.withdrawal && <div style={{ fontSize: "0.85em", paddingLeft: 8 }}>{`Karantin: ${l.withdrawal}`}</div>}
           {/* Markirovka: GTIN + seriya raqami (01…21…) — aylanmadan chiqarilgan qadoqni aniqlash uchun */}
           {l.markingCodes?.map((c) => (
-            <div key={c} style={{ fontSize: "0.85em", wordBreak: "break-all" }}>{`  KM: ${c.slice(0, 31)}`}</div>
+            <div key={c} style={{ fontSize: "0.8em", paddingLeft: 8, wordBreak: "break-all" }}>{`KM ${c.slice(0, 31)}`}</div>
           ))}
         </div>
       ))}
-      {sale.prescription && <div style={{ marginTop: 3 }}>{`Retsept: ${[sale.prescription.number && `№ ${sale.prescription.number}`, sale.prescription.vet].filter(Boolean).join(", ")}`}</div>}
-      <Line />
-      {sale.discount > 0 && <Row left="Chegirma" right={`-${formatNumber(sale.discount)}`} />}
-      <Row left="JAMI" right={`${formatNumber(sale.total)} so'm`} bold />
+      {sale.prescription && <div style={{ fontSize: "0.9em" }}>{`Retsept: ${[sale.prescription.number && `№ ${sale.prescription.number}`, sale.prescription.vet].filter(Boolean).join(", ")}`}</div>}
+      <Dots />
+      {sale.discount > 0 && <Row left="Chegirma" right={`−${formatNumber(sale.discount)}`} />}
       {sale.vatTotal > 0 && <Row left="shu jumladan QQS" right={formatNumber(sale.vatTotal)} />}
-      {sale.receivedCash > 0 && <Row left="Naqd berildi" right={formatNumber(sale.receivedCash)} />}
-      {sale.paidCard > 0 && <Row left="Karta" right={formatNumber(sale.paidCard)} />}
-      {sale.paidTransfer > 0 && <Row left="O'tkazma" right={formatNumber(sale.paidTransfer)} />}
-      {sale.paidCredit > 0 && <Row left="Nasiya" right={formatNumber(sale.paidCredit)} />}
-      {sale.change > 0 && <Row left="Qaytim" right={formatNumber(sale.change)} bold />}
+      {paid.map(([k, v]) => (
+        <Row key={k} left={k} right={formatNumber(v)} />
+      ))}
+      {sale.change > 0 && <Row left="Qaytim" right={formatNumber(sale.change)} />}
       {sale.paidCredit > 0 && sale.customerDebt !== null && <Row left="Umumiy qarzingiz" right={formatNumber(sale.customerDebt)} />}
-      {sale.fiscal.number && (
-        <>
-          <Line />
-          <Row left="Fiskal chek" right={sale.fiscal.number} />
-        </>
-      )}
-      {!sale.fiscal.number && (
-        <>
-          <Line />
-          <div style={{ textAlign: "center" }}>Fiskal chek emas</div>
-        </>
-      )}
-      <Line />
-      {ph?.receiptHeader && <div style={{ textAlign: "center" }}>{ph.receiptHeader}</div>}
+      <div style={{ height: 8 }} />
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 14, fontWeight: 700, fontSize: "1.2em" }}>
+        <span>Jami</span>
+        <span>{formatNumber(sale.total)} so&apos;m</span>
+      </div>
+      <Dots />
+      <div style={{ textAlign: "center", fontSize: "0.85em" }}>
+        {formatDateTime(sale.createdAt)}
+        {sale.cashier ? ` · ${sale.cashier}` : ""}
+      </div>
+      {sale.customer && <div style={{ textAlign: "center", fontSize: "0.85em" }}>Mijoz: {sale.customer}</div>}
+      {sale.fiscal.number && <div style={{ textAlign: "center", fontSize: "0.85em" }}>Fiskal chek: {sale.fiscal.number}</div>}
+      {ph?.receiptHeader && <div style={{ textAlign: "center", marginTop: 6 }}>{ph.receiptHeader}</div>}
       {ph?.receiptFooter && <div style={{ textAlign: "center", marginTop: 2 }}>{ph.receiptFooter}</div>}
-      <div style={{ height: 12 }} />
+      <div style={{ height: 14 }} />
     </div>
   );
 }

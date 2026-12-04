@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useData } from "@/lib/use-data";
-import { cn, formatDate, formatNumber, formatPrice, isoDate, monthStart } from "@/lib/utils";
+import { cn, formatDate, formatNumber, formatPrice, formatShort, isoDate, monthStart } from "@/lib/utils";
 import { LineChart, ShareBars } from "@/components/charts";
 import { ProductAnalytics } from "@/components/analytics";
 import { SECTION_TABS, SectionReport, type SectionKey } from "@/components/insights";
@@ -100,7 +100,27 @@ function SalesReport({ range }: { range: Range }) {
         <State loading={loading && !data} error={error} empty={!data?.items.length}>
           {group === "day" && data && data.items.length > 1 && (
             <div className="mb-6">
-              <LineChart label="Sof sotuv" points={data.items.map((i) => ({ date: i.key, value: i.net, sub: `foyda ${formatPrice(i.profit)}` }))} />
+              <LineChart
+                label="Sof sotuv va yalpi foyda"
+                name="Sof sotuv"
+                points={data.items.map((i) => ({ date: i.key, value: i.net, sub: `${formatNumber(i.count)} chek · marja ${i.margin.toFixed(1)}%` }))}
+                second={{ label: "Yalpi foyda", points: data.items.map((i) => ({ date: i.key, value: i.profit })), color: "var(--series-3)" }}
+              />
+            </div>
+          )}
+          {(group === "hour" || group === "weekday") && data && data.items.length > 0 && (
+            <div className="mb-6 flex h-44 items-end gap-1.5" role="img" aria-label="Sof sotuv taqsimoti">
+              {data.items.map((i) => {
+                const top = Math.max(...data.items.map((x) => x.net), 1);
+                const isBest = i.net === top;
+                return (
+                  <div key={i.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${i.key}: ${formatPrice(i.net)}, ${i.count} chek`}>
+                    <span className="text-price text-[10.5px] text-muted">{i.net > 0 ? formatShort(i.net) : ""}</span>
+                    <span className="bar-grow w-full rounded-t-lg" style={{ height: `${Math.max(2, (i.net / top) * 100)}%`, background: isBest ? "var(--series-1)" : "color-mix(in oklab, var(--series-1) 45%, transparent)" }} />
+                    <span className="truncate text-[11px] text-muted">{i.key}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
           {(group === "payment" || group === "category" || group === "cashier") && data && (

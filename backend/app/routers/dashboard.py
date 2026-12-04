@@ -219,9 +219,81 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
         if k in by_day:
             by_day[k]["revenue"] -= total
             by_day[k]["profit"] -= total - cost
+    # Oldingi xuddi shuncha kunlik davr — grafikda taqqoslash chizig'i
+    prev_start = series_start - timedelta(days=days)
+    prev = [0] * days
+    for created, total in (
+        await session.execute(
+            select(Sale.created_at, Sale.total).where(Sale.created_at >= prev_start, Sale.created_at < series_start)
+        )
+    ).all():
+        i = (created.date() - prev_start.date()).days
+        if 0 <= i < days:
+            prev[i] += total
+    for created, total in (
+        await session.execute(
+            select(SaleReturn.created_at, SaleReturn.total).where(
+                SaleReturn.created_at >= prev_start, SaleReturn.created_at < series_start
+            )
+        )
+    ).all():
+        i = (created.date() - prev_start.date()).days
+        if 0 <= i < days:
+            prev[i] -= total
+    # Soatlar bo'yicha: bugun va davrdagi o'rtacha kun (bugunsiz)
+    hours = [{"hour": h, "today": 0, "count": 0, "avg": 0.0} for h in range(24)]
+    for created, total, _cost, _ in rows:
+        if created.date() == t:
+            hours[created.hour]["today"] += total
+            hours[created.hour]["count"] += 1
+        else:
+            hours[created.hour]["avg"] += total / max(1, days - 1)
+    for h in hours:
+        h["avg"] = round(h["avg"])
+    # O'tgan oyning xuddi shu kunigacha — oy natijasini taqqoslash
+    pm_last = t.replace(day=1) - timedelta(days=1)
+    pm_start = datetime.combine(pm_last.replace(day=1), datetime.min.time())
+    pm_end = _bounds(pm_last.replace(day=min(t.day, pm_last.day)))[1]
+    s_prev_month = await day_summary(session, pm_start, pm_end)
+    recent = [
+        {
+            "id": x.id,
+            "number": x.number,
+            "createdAt": iso(x.created_at),
+            "total": x.total,
+            "status": x.status,
+            "method": "mixed"
+            if sum(1 for v in (x.paid_cash, x.paid_card, x.paid_transfer, x.paid_credit) if v) > 1
+            else "cash"
+            if x.paid_cash
+            else "card"
+            if x.paid_card
+            else "transfer"
+            if x.paid_transfer
+            else "credit",
+            "customer": x.customer.name if getattr(x, "customer", None) else None,
+        }  # fmt: skip
+        for x in await session.scalars(select(Sale).order_by(Sale.id.desc()).limit(6))
+    ]
     shift = await ops.open_shift(session)
     finance = me.role in FINANCE
+    stock = None
+    if finance:
+        value, items = (
+            await session.execute(
+                select(
+                    func.coalesce(func.sum(Batch.qty_left * Batch.unit_cost), 0),
+                    func.count(func.distinct(Batch.product_id)),
+                ).where(Batch.qty_left > 0)
+            )
+        ).one()
+        stock = {"value": int(value or 0), "products": int(items or 0)}
     data = {
+        "prevSeries": prev,
+        "hours": hours,
+        "prevMonth": s_prev_month,
+        "recent": recent,
+        "stock": stock,
         "today": s_today,
         "yesterday": s_yday,
         "month": s_month,
@@ -238,7 +310,7 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
     }
     if not finance:
         # Foyda va pul qoldiqlari — faqat ega, menejer va buxgalterga
-        for key in ("today", "yesterday", "month"):
+        for key in ("today", "yesterday", "month", "prevMonth"):
             data[key].pop("grossProfit", None)
         for point in data["series"]:
             point.pop("profit", None)

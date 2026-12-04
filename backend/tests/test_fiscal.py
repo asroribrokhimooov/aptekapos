@@ -55,7 +55,13 @@ async def test_manual_fiscal_flow(client, owner):
     s1 = await _sale(client, owner, p, unit, 3, 3000)
     assert s1["fiscal"]["status"] == "pending"
     cur = (await client.get("/api/shifts/current", headers=owner)).json()
-    assert cur["report"]["fiscalPending"] == {"count": 1, "total": 3000, "returnsCount": 0, "returnsTotal": 0, "required": True}
+    assert cur["report"]["fiscalPending"] == {
+        "count": 1,
+        "total": 3000,
+        "returnsCount": 0,
+        "returnsTotal": 0,
+        "required": True,
+    }
     sale_qr = qr(145, "905173425389")
     dash = (await client.get("/api/dashboard", headers=owner)).json()["alerts"]
     assert dash["fiscalPending"] == 1

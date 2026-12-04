@@ -168,6 +168,33 @@ export async function fetchFile(path: string, params?: Params, fallbackName = "f
   return { blob: await res.blob(), name: match ? decodeURIComponent(match[1]) : fallbackName };
 }
 
+/** POST so'rov bilan tayyorlanadigan fayl (masalan, sahifadagi ro'yxatdan PDF) — yuklab olinadi. */
+export async function downloadPost(path: string, body: unknown, fallbackName = "hujjat.pdf") {
+  const token = auth.get();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+  } catch {
+    throw new Error("Server bilan aloqa yoʻq");
+  }
+  if (!res.ok) {
+    let message = "Faylni tayyorlab boʻlmadi";
+    try {
+      const b = await res.json();
+      if (typeof b.detail === "string") message = b.detail;
+    } catch {}
+    throw new Error(message);
+  }
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const match = /filename\*=UTF-8''([^;]+)/.exec(cd) ?? /filename="?([^";]+)"?/.exec(cd);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: match ? decodeURIComponent(match[1]) : fallbackName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 /** Fayl (Excel, zaxira) — token bilan yuklab olinadi. Windows ilovasida qayerga saqlashni foydalanuvchi tanlaydi. */
 export async function download(path: string, params?: Params, fallbackName = "fayl.xlsx") {
   const { blob, name } = await fetchFile(path, params, fallbackName);
@@ -209,6 +236,11 @@ export type Stock = { total: number; sellable: number; expired: number; /** kass
 
 export type Product = {
   id: number;
+  /** Kichik rasm (ro'yxat uchun, data URL) */
+  thumb?: string | null;
+  /** To'liq rasm (faqat bitta tovar so'rovida) */
+  image?: string | null;
+  createdAt?: string;
   /** Omborda harakati bor: asosiy birlik va koeffitsiyentlar qulflanadi (faqat bitta tovar so'rovida) */
   hasMoves?: boolean;
   name: string;
@@ -443,6 +475,21 @@ export type Settings = {
     onVoid: boolean;
     onShiftDiff: boolean;
     onLowStock: boolean;
+  };
+  devices: {
+    scannerSuffix: "enter" | "tab" | "none";
+    scannerPrefix: string;
+    terminalEnabled: boolean;
+    terminalBank: string;
+    terminalModel: string;
+    terminalId: string;
+    terminalConnection: "manual" | "usb" | "lan" | "wifi" | "bluetooth";
+    terminalAddress: string;
+    drawerEnabled: boolean;
+    drawerOnCash: boolean;
+    scaleEnabled: boolean;
+    scalePrefix: string;
+    displayEnabled: boolean;
   };
   fiscal: { mode: "off" | "manual" | "api"; requireScan: boolean; deviceModel: string; fmId: string; apiUrl: string; apiKey: string };
   accounting: { stockAccount: "2920" | "2810"; autoClose: boolean; doubtfulDays: number; shortageExpenseDays: number };

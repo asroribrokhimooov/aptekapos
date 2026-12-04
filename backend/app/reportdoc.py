@@ -74,10 +74,11 @@ class Report:
     blocks: list = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     generated: datetime = field(default_factory=datetime.now)
+    period_text: str = ""  # davr o'rniga boshqa yozuv (masalan, «Holat: 04.12.2026»)
 
     @property
     def period(self) -> str:
-        return period_label(self.d1, self.d2)
+        return self.period_text or period_label(self.d1, self.d2)
 
     @property
     def filename(self) -> str:
@@ -436,7 +437,7 @@ def to_pdf(r: Report) -> bytes:
     pdf.multi_cell(0, 5, short(clean(" · ".join(i for i in info if i))) or xlsx.BRAND, new_x="LMARGIN", new_y="NEXT")
     pdf.set_text_color(*INK)
     pdf.set_font("DejaVu", "B", 10)
-    pdf.cell(0, 6, f"Davr: {r.period}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 6, r.period if r.period_text else f"Davr: {r.period}", new_x="LMARGIN", new_y="NEXT")
     pdf.set_draw_color(*LINE)
     pdf.line(pdf.l_margin, pdf.get_y() + 1.5, pdf.w - pdf.r_margin, pdf.get_y() + 1.5)
     pdf.ln(3)

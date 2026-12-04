@@ -35,6 +35,8 @@ ACTION_LABELS = {
     "shift.open": "Smena ochdi",
     "shift.close": "Smena yopdi",
     "shift.difference": "Smena farqini hisobga o'tkazdi",
+    "shift.recount": "Smenada sanalgan naqdni tuzatdi",
+    "product.image": "Tovar rasmini oʻzgartirdi",
     "product.create": "Tovar qo'shdi",
     "product.update": "Tovarni o'zgartirdi",
     "product.import": "Tovarlarni import qildi",

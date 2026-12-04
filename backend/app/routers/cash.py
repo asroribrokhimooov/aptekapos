@@ -10,7 +10,18 @@ from sqlalchemy import case, func, select
 from app import ops, xlsx
 from app.audit import record
 from app.deps import Me, Session, UserDep
-from app.models import CashMovement, Customer, Employee, ExpenseCategory, Supplier, User
+from app.models import (
+    CashMovement,
+    Customer,
+    Employee,
+    ExpenseCategory,
+    Purchase,
+    Sale,
+    SaleReturn,
+    Shift,
+    Supplier,
+    User,
+)
 from app.schemas import Id, In, PayMethod, iso, period
 
 MAX_EXPORT = 200_000  # Excel faylga eng ko'pi bilan shuncha qator
@@ -209,6 +220,84 @@ async def operations(
         "opening": opening,
         "closing": None if opening is None else opening + income - expense,
         "items": [out(m) for m in page_rows],
+    }
+
+
+@router.get("/operations/{oid}")
+async def operation_get(oid: int, session: Session, me: Me):
+    """Bitta pul amalining to'liq tafsiloti: kim, qachon, qayerdan, kontragent, bog'liq hujjat, juft tomoni,
+    shu amaldan keyingi qoldiq."""
+    m = await session.get(CashMovement, oid)
+    if not m:
+        raise HTTPException(404, "Amal topilmadi")
+    if me.role == "cashier":
+        shift = await ops.open_shift(session)
+        if not shift or m.shift_id != shift.id:
+            raise HTTPException(404, "Amal topilmadi")
+    user = await session.get(User, m.user_id) if m.user_id else None
+    customer = await session.get(Customer, m.customer_id) if m.customer_id else None
+    supplier = await session.get(Supplier, m.supplier_id) if m.supplier_id else None
+    employee = await session.get(Employee, m.employee_id) if m.employee_id else None
+    shift = await session.get(Shift, m.shift_id) if m.shift_id else None
+    ref = None
+    if m.ref_type == "sale" and m.ref_id and (x := await session.get(Sale, m.ref_id)):
+        ref = {"type": "sale", "id": x.id, "label": f"Chek № {x.number}", "total": x.total}
+    elif m.ref_type == "purchase" and m.ref_id and (x := await session.get(Purchase, m.ref_id)):
+        ref = {"type": "purchase", "id": x.id, "label": f"Kirim {x.number}", "total": x.total}
+    elif m.ref_type == "return" and m.ref_id and (x := await session.get(SaleReturn, m.ref_id)):
+        ref = {"type": "return", "id": x.id, "label": f"Qaytarish {x.number}", "total": x.total}
+    elif m.ref_type == "shift" and m.ref_id and (x := await session.get(Shift, m.ref_id)):
+        ref = {"type": "shift", "id": x.id, "label": f"Smena #{x.number}", "total": None}
+    elif m.ref_type:
+        ref = {"type": m.ref_type, "id": m.ref_id, "label": m.ref_type, "total": None}
+    pair = []
+    if m.group_id:
+        pair = [
+            {
+                "id": x.id,
+                "account": x.account,
+                "method": x.method,
+                "methodLabel": METHOD_LABELS.get(x.method, x.method),
+                "amount": x.amount,
+                "note": x.note,
+            }  # fmt: skip
+            for x in await session.scalars(
+                select(CashMovement).where(CashMovement.group_id == m.group_id, CashMovement.id != m.id)
+            )
+        ]
+    after = await session.scalar(
+        select(func.coalesce(func.sum(CashMovement.amount), 0)).where(
+            CashMovement.account == m.account, CashMovement.id <= m.id
+        )
+    )
+    show_balance = me.role != "cashier"
+    return {
+        "id": m.id,
+        "createdAt": iso(m.created_at),
+        "account": m.account,
+        "accountLabel": {"cash": "Kassa (naqd)", "bank": "Bank hisobi", "transit": "Yoʻldagi pul (ekvayring)"}.get(
+            m.account, m.account
+        ),
+        "method": m.method,
+        "methodLabel": METHOD_LABELS.get(m.method, m.method),
+        "amount": m.amount,
+        "kind": m.kind,
+        "kindLabel": KIND_LABELS.get(m.kind, m.kind),
+        "category": m.category.name if m.category else None,
+        "taxLabel": TAX_LABELS.get(m.tax_type or ""),
+        "note": m.note,
+        "user": (user.full_name or user.username) if user else None,
+        "customer": {"id": customer.id, "name": customer.name, "phone": customer.phone, "debt": customer.debt}
+        if customer
+        else None,
+        "supplier": {"id": supplier.id, "name": supplier.name, "phone": supplier.phone, "debt": supplier.debt}
+        if supplier
+        else None,
+        "employee": {"id": employee.id, "name": employee.full_name} if employee else None,
+        "shift": {"id": shift.id, "number": shift.number} if shift else None,
+        "ref": ref,
+        "pair": pair,
+        "balanceAfter": int(after or 0) if show_balance else None,
     }
 
 

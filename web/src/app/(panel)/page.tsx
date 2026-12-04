@@ -6,7 +6,7 @@ import { AlertTriangle, CalendarClock, PackageMinus, ShoppingCart, UserRound } f
 import { api, type Shift } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
-import { formatDate, formatNumber, formatPrice, formatShort, formatTime } from "@/lib/utils";
+import { cn, formatDate, formatNumber, formatPrice, formatShort, formatTime } from "@/lib/utils";
 import { Delta, LineChart, ShareBars, pct } from "@/components/charts";
 import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, Segmented, Stat, buttonStyles } from "@/components/ui";
 import { IntegrityCard } from "@/components/integrity";
@@ -44,7 +44,19 @@ type Dashboard = {
   shift: Shift | null;
   balances: { cash: number; bank: number } | null;
   debts: { receivable: number };
+  prevSeries?: number[];
+  hours?: { hour: number; today: number; count: number; avg: number }[];
+  prevMonth?: Summary;
+  recent?: { id: number; number: string; createdAt: string; total: number; status: string; method: string; customer: string | null }[];
+  stock?: { value: number; products: number } | null;
 };
+
+const PAY = [
+  { key: "cash", label: "Naqd", color: "var(--series-3)" },
+  { key: "card", label: "Karta", color: "var(--series-1)" },
+  { key: "transfer", label: "Oʻtkazma", color: "var(--series-7)" },
+  { key: "credit", label: "Nasiya", color: "var(--series-4)" },
+] as const;
 
 export default function DashboardPage() {
   const { me, can } = useSession();
@@ -60,6 +72,11 @@ export default function DashboardPage() {
   const y = data.yesterday;
   const top = data.top;
   const topSum = top.reduce((a, r) => a + r.revenue, 0) || 1;
+  const paidToday = t.cash + t.card + t.transfer + t.credit;
+  const periodSum = data.series.reduce((a, p) => a + p[metric], 0);
+  const prevSum = (data.prevSeries ?? []).reduce((a, v) => a + v, 0);
+  const best = data.series.reduce<Dashboard["series"][number] | null>((b, p) => (!b || p[metric] > b[metric] ? p : b), null);
+  const monthName = new Intl.DateTimeFormat("uz-UZ", { month: "long" }).format(new Date());
 
   return (
     <>
@@ -81,25 +98,54 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Bugungi savdo" value={formatPrice(t.net)} hint={<Delta value={pct(t.net, y.net)} />} />
-        <Stat label="Cheklar" value={formatNumber(t.count)} hint={`Oʻrtacha ${formatPrice(t.avgCheck)}`} />
-        {finance && t.grossProfit !== undefined ? (
-          <Stat label="Yalpi foyda" value={formatPrice(t.grossProfit)} hint={t.net ? `${((t.grossProfit / t.net) * 100).toFixed(1)}% marja` : "—"} tone={t.grossProfit < 0 ? "bad" : undefined} />
-        ) : (
-          <Stat label="Qaytarishlar" value={formatPrice(t.returns)} hint={`${t.returnsCount} ta`} />
-        )}
-        <Stat label="Xarajatlar" value={formatPrice(t.expenses)} hint={t.debtPaid ? `Qarz toʻlandi ${formatPrice(t.debtPaid)}` : "bugun"} />
+      {/* Bugun: katta karta (savdo + to'lov turlari) va yon ko'rsatkichlar */}
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-raised p-5 shadow-soft">
+          <div className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full opacity-[0.12] blur-2xl" style={{ background: "var(--series-1)" }} aria-hidden />
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[13px] text-muted">Bugungi sof savdo</p>
+              <p className="text-price mt-1 text-[34px] leading-none font-semibold tracking-tight">{formatPrice(t.net)}</p>
+              <p className="mt-2 flex items-center gap-2 text-[13px] text-muted">
+                <Delta value={pct(t.net, y.net)} /> kechaga nisbatan ({formatShort(y.net)})
+              </p>
+            </div>
+            <div className="text-right text-[13px] text-muted">
+              <p>
+                <b className="text-price text-[18px] text-ink">{formatNumber(t.count)}</b> chek
+              </p>
+              <p>oʻrtacha {formatPrice(t.avgCheck)}</p>
+            </div>
+          </div>
+          <div className="mt-5 flex h-3 overflow-hidden rounded-full bg-sunken" aria-hidden>
+            {paidToday > 0 && PAY.map((m) => t[m.key] > 0 && <span key={m.key} className="bar-grow-x" style={{ width: `${(t[m.key] / paidToday) * 100}%`, background: m.color }} />)}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+            {PAY.map((m) => (
+              <div key={m.key} className="min-w-0">
+                <span className="flex items-center gap-1.5 text-[12px] text-muted">
+                  <span className="size-2 rounded-full" style={{ background: m.color }} />
+                  {m.label}
+                  {paidToday > 0 && t[m.key] > 0 && <span>{Math.round((t[m.key] / paidToday) * 100)}%</span>}
+                </span>
+                <span className={cn("text-price block truncate text-[15px] font-medium", m.key === "credit" && t.credit > 0 && "text-warn")}>{formatNumber(t[m.key])}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          {finance && t.grossProfit !== undefined ? (
+            <Stat label="Yalpi foyda" value={formatPrice(t.grossProfit)} hint={t.net ? `${((t.grossProfit / t.net) * 100).toFixed(1)}% marja` : "—"} tone={t.grossProfit < 0 ? "bad" : undefined} />
+          ) : (
+            <Stat label="Chegirmalar" value={formatPrice(t.discount)} />
+          )}
+          <Stat label="Qaytarishlar" value={formatPrice(t.returns)} hint={`${t.returnsCount} ta`} tone={t.returns ? "warn" : undefined} />
+          <Stat label="Xarajatlar" value={formatPrice(t.expenses)} hint="bugun" />
+          <Stat label="Qarz toʻlandi" value={formatPrice(t.debtPaid)} hint={`mijozlar qarzi ${formatShort(data.debts.receivable)}`} />
+        </div>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Naqd" value={formatPrice(t.cash)} />
-        <Stat label="Karta" value={formatPrice(t.card)} />
-        <Stat label="Oʻtkazma" value={formatPrice(t.transfer)} />
-        <Stat label="Nasiya" value={formatPrice(t.credit)} tone={t.credit ? "warn" : undefined} />
-      </div>
-
-      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
         <Card
           title="Savdo dinamikasi"
           actions={
@@ -129,22 +175,29 @@ export default function DashboardPage() {
         >
           <LineChart
             label="Kunlik"
+            name={metric === "revenue" ? "Sof savdo" : metric === "profit" ? "Yalpi foyda" : "Cheklar"}
+            color={metric === "profit" ? "var(--series-3)" : metric === "count" ? "var(--series-7)" : "var(--series-1)"}
             points={data.series.map((p) => ({ date: p.date, value: p[metric], sub: metric === "count" ? undefined : `${p.count} chek` }))}
+            second={
+              metric === "revenue" && data.prevSeries?.length === data.series.length
+                ? { label: `Oldingi ${days} kun`, points: data.series.map((p, i) => ({ date: p.date, value: data.prevSeries![i] })), color: "var(--series-other)", dashed: true }
+                : undefined
+            }
             format={metric === "count" ? (v) => `${formatNumber(v)} chek` : formatPrice}
           />
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat label="Shu oy savdo" value={formatShort(data.month.net)} />
-            {finance && data.month.grossProfit !== undefined && <MiniStat label="Shu oy foyda" value={formatShort(data.month.grossProfit)} />}
-            <MiniStat label="Shu oy xarajat" value={formatShort(data.month.expenses)} />
-            <MiniStat label="Mijozlar qarzi" value={formatShort(data.debts.receivable)} />
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <MiniStat label={`${days} kun jami`} value={metric === "count" ? formatNumber(periodSum) : formatShort(periodSum)} hint={metric === "revenue" && prevSum ? undefined : undefined} extra={metric === "revenue" ? <Delta value={pct(periodSum, prevSum)} /> : undefined} />
+            <MiniStat label="Kunlik oʻrtacha" value={metric === "count" ? formatNumber(Math.round(periodSum / data.series.length)) : formatShort(Math.round(periodSum / data.series.length))} />
+            <MiniStat label="Eng yaxshi kun" value={best ? (metric === "count" ? formatNumber(best[metric]) : formatShort(best[metric])) : "—"} hint={best ? formatDate(best.date) : undefined} />
+            <MiniStat label="Savdo boʻlgan kunlar" value={`${data.series.filter((p) => p.count > 0).length} / ${data.series.length}`} />
           </div>
         </Card>
 
         <div className="flex flex-col gap-6">
           {data.shift ? (
-            <Card title="Ochiq smena">
-              <p className="text-[14px] text-muted">
-                #{data.shift.number} · {data.shift.cashier} · {formatTime(data.shift.openedAt)} dan
+            <Card title="Ochiq smena" actions={<Link href={`/shifts?id=${data.shift.id}`} className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Batafsil</Link>}>
+              <p className="flex items-center gap-2 text-[14px] text-muted">
+                <span className="size-2 animate-pulse rounded-full bg-ok" /> #{data.shift.number} · {data.shift.cashier} · {formatTime(data.shift.openedAt)} dan
               </p>
               <div className="mt-3 grid grid-cols-2 gap-3">
                 <MiniStat label="Savdo" value={formatPrice(data.shift.report?.net)} />
@@ -156,22 +209,71 @@ export default function DashboardPage() {
               <p className="text-[14px] text-muted">Hozir ochiq smena yoʻq.</p>
             </Card>
           )}
+          <Card title={`Oy natijasi · ${monthName}`}>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-[12px] text-muted">Sof savdo</p>
+                <p className="text-price text-[24px] font-semibold">{formatShort(data.month.net)}</p>
+              </div>
+              {data.prevMonth && (
+                <div className="text-right text-[12px] text-muted">
+                  <Delta value={pct(data.month.net, data.prevMonth.net)} />
+                  <p>oʻtgan oyning shu kunigacha {formatShort(data.prevMonth.net)}</p>
+                </div>
+              )}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {finance && data.month.grossProfit !== undefined && <MiniStat label="Yalpi foyda" value={formatShort(data.month.grossProfit)} extra={data.prevMonth?.grossProfit !== undefined ? <Delta value={pct(data.month.grossProfit, data.prevMonth.grossProfit)} /> : undefined} />}
+              <MiniStat label="Xarajat" value={formatShort(data.month.expenses)} extra={data.prevMonth ? <Delta value={pct(data.month.expenses, data.prevMonth.expenses)} invert /> : undefined} />
+              <MiniStat label="Cheklar" value={formatNumber(data.month.count)} hint={`oʻrtacha ${formatShort(data.month.avgCheck)}`} />
+              {data.stock && <MiniStat label="Ombor (tannarx)" value={formatShort(data.stock.value)} hint={`${formatNumber(data.stock.products)} xil tovar`} />}
+            </div>
+          </Card>
           {data.balances && (
             <Card title="Pul qoldigʻi">
               <div className="grid grid-cols-2 gap-3">
-                <MiniStat label="Jami naqd (5010)" hint="kassa qutisi + seyf, buxgalteriya boʻyicha" value={formatPrice(data.balances.cash)} />
+                <MiniStat label="Jami naqd (5010)" hint="kassa qutisi + seyf" value={formatPrice(data.balances.cash)} />
                 <MiniStat label="Bank / karta (5110)" value={formatPrice(data.balances.bank)} />
               </div>
             </Card>
           )}
-          <Card title="Bugun eng koʻp sotilgan">
-            {top.length ? (
-              <ShareBars rows={top.map((r) => ({ key: r.name + r.unit, name: `${r.name} · ${r.qty} ${r.unit}`, revenue: r.revenue, share: (r.revenue / topSum) * 100 }))} />
-            ) : (
-              <p className="text-[14px] text-muted">Bugun hali sotuv yoʻq</p>
-            )}
-          </Card>
         </div>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3">
+        {data.hours && (
+          <Card title="Bugun soatlar boʻyicha" className="xl:col-span-1">
+            <HourBars hours={data.hours} />
+          </Card>
+        )}
+        <Card title="Bugun eng koʻp sotilgan">
+          {top.length ? (
+            <ShareBars rows={top.map((r) => ({ key: r.name + r.unit, name: `${r.name} · ${r.qty} ${r.unit}`, revenue: r.revenue, share: (r.revenue / topSum) * 100 }))} />
+          ) : (
+            <p className="text-[14px] text-muted">Bugun hali sotuv yoʻq</p>
+          )}
+        </Card>
+        <Card title="Oxirgi cheklar" actions={can("sales") ? <Link href="/sales" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Hammasi</Link> : undefined}>
+          {data.recent?.length ? (
+            <ul className="flex flex-col">
+              {data.recent.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 border-b border-line/50 py-2 text-[14px] last:border-0">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-[11px] font-semibold text-muted">{formatTime(r.createdAt)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">
+                      № {r.number}
+                      {r.customer && <span className="text-muted"> · {r.customer}</span>}
+                    </span>
+                    <span className="block text-[12px] text-muted">{METHOD[r.method] ?? r.method}</span>
+                  </span>
+                  <span className={cn("text-price shrink-0 font-medium", r.status !== "completed" && "text-muted line-through")}>{formatNumber(r.total)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[14px] text-muted">Hali sotuv yoʻq</p>
+          )}
+        </Card>
       </div>
 
       <h2 className="text-title mt-8 mb-3 text-[19px]">Eʼtibor bering</h2>
@@ -261,10 +363,57 @@ export default function DashboardPage() {
   );
 }
 
-function MiniStat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+const METHOD: Record<string, string> = { cash: "Naqd", card: "Karta", transfer: "Oʻtkazma", credit: "Nasiya", mixed: "Aralash toʻlov" };
+
+/** Soatlik ustunlar: bugungi savdo (to'liq ustun) va davrdagi o'rtacha kun (ingichka chiziq). */
+function HourBars({ hours }: { hours: { hour: number; today: number; count: number; avg: number }[] }) {
+  const active = hours.filter((h) => h.today || h.avg);
+  const from = Math.min(8, ...active.map((h) => h.hour));
+  const to = Math.max(20, ...active.map((h) => h.hour));
+  const shown = hours.filter((h) => h.hour >= from && h.hour <= to);
+  const max = Math.max(1, ...shown.map((h) => Math.max(h.today, h.avg)));
+  const now = new Date().getHours();
+  const peak = shown.reduce((b, h) => (h.today > b.today ? h : b), shown[0]);
+  return (
+    <div>
+      <div className="flex h-40 items-end gap-1" role="img" aria-label="Bugungi savdo soatlar boʻyicha">
+        {shown.map((h) => (
+          <div key={h.hour} className="group relative flex h-full flex-1 flex-col justify-end" title={`${h.hour}:00 — ${formatNumber(h.today)} soʻm, ${h.count} chek · oʻrtacha ${formatNumber(h.avg)}`}>
+            <span className="absolute inset-x-0 border-t-2 border-dashed border-muted/50" style={{ bottom: `${(h.avg / max) * 100}%` }} aria-hidden />
+            <span
+              className={cn("bar-grow w-full rounded-t-md transition-opacity group-hover:opacity-80", h.hour === now ? "opacity-100" : "opacity-85")}
+              style={{ height: `${Math.max(h.today ? 3 : 0, (h.today / max) * 100)}%`, background: h.hour === now ? "var(--series-1)" : "color-mix(in oklab, var(--series-1) 55%, transparent)" }}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 flex gap-1 text-[10.5px] text-muted">
+        {shown.map((h) => (
+          <span key={h.hour} className="flex-1 text-center tabular-nums">
+            {h.hour % 2 === 0 ? h.hour : ""}
+          </span>
+        ))}
+      </div>
+      <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
+        <span className="flex items-center gap-1.5">
+          <span className="size-2.5 rounded-sm" style={{ background: "var(--series-1)" }} /> bugun
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="w-4 border-t-2 border-dashed border-muted/60" /> oʻrtacha kun
+        </span>
+        {peak && peak.today > 0 && <span>eng faol: {peak.hour}:00 ({formatShort(peak.today)})</span>}
+      </p>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, hint, extra }: { label: string; value: React.ReactNode; hint?: string; extra?: React.ReactNode }) {
   return (
     <div className="neu-inset min-w-0 rounded-2xl px-4 py-3" title={hint}>
-      <p className="text-[12px] text-muted">{label}</p>
+      <p className="flex items-center justify-between gap-2 text-[12px] text-muted">
+        {label}
+        {extra}
+      </p>
       <p className="text-price mt-0.5 text-[15px] font-medium [overflow-wrap:anywhere] sm:text-[16px]">{value}</p>
       {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
     </div>

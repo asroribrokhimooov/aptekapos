@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { cn, formatPrice, formatShort } from "@/lib/utils";
 
@@ -34,22 +34,99 @@ export function pct(current: number, previous: number) {
 }
 
 type Point = { date: string; value: number; sub?: string };
+type Series = { points: Point[]; label: string; color?: string; dashed?: boolean };
 
-/** Bitta qatorli chiziq + maydon. Kursor bo'yicha vertikal chiziq va tooltip. */
-export function LineChart({ points, format = formatPrice, height = 220, label }: { points: Point[]; format?: (v: number) => string; height?: number; label: string }) {
+/** «Chiroyli» shkala qadami: 1, 2, 2.5, 5 × 10ⁿ */
+function niceTicks(min: number, max: number, count = 4) {
+  const span = Math.max(1, max - min);
+  const raw = span / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? 10 * mag;
+  const lo = Math.floor(min / step) * step;
+  const hi = Math.ceil(max / step) * step;
+  const out: number[] = [];
+  for (let v = hi; v >= lo - step / 2; v -= step) out.push(Math.round(v));
+  return { lo, hi: hi === lo ? lo + step : hi, ticks: out };
+}
+
+/** Monoton kubik egri chiziq (Fritsch–Carlson): silliq, lekin nuqtalardan oshib ketmaydi. */
+function smoothPath(pts: [number, number][]) {
+  const n = pts.length;
+  if (n === 0) return "";
+  if (n < 3) return pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(2)}`).join("");
+  const dx: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(pts[i + 1][0] - pts[i][0]);
+    m.push((pts[i + 1][1] - pts[i][1]) / (dx[i] || 1));
+  }
+  const t: number[] = [m[0]];
+  for (let i = 1; i < n - 1; i++) t.push(m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2);
+  t.push(m[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (m[i] === 0) {
+      t[i] = 0;
+      t[i + 1] = 0;
+      continue;
+    }
+    const a = t[i] / m[i];
+    const b = t[i + 1] / m[i];
+    const h = a * a + b * b;
+    if (h > 9) {
+      const k = 3 / Math.sqrt(h);
+      t[i] = k * a * m[i];
+      t[i + 1] = k * b * m[i];
+    }
+  }
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(2)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += `C${(pts[i][0] + h).toFixed(1)},${(pts[i][1] + t[i] * h).toFixed(2)} ${(pts[i + 1][0] - h).toFixed(1)},${(pts[i + 1][1] - t[i + 1] * h).toFixed(2)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(2)}`;
+  }
+  return d;
+}
+
+/**
+ * Chiziqli grafik: silliq egri chiziq, gradient maydon, ixtiyoriy ikkinchi qator (masalan foyda yoki o'tgan davr),
+ * o'rtacha qiymat chizig'i, eng yuqori nuqta belgisi. Kursor bo'yicha vertikal chiziq va tooltip.
+ */
+export function LineChart({
+  points,
+  format = formatPrice,
+  height = 240,
+  label,
+  name = "Qiymat",
+  color = "var(--series-1)",
+  second,
+  average = true,
+}: {
+  points: Point[];
+  format?: (v: number) => string;
+  height?: number;
+  label: string;
+  name?: string;
+  color?: string;
+  second?: Series;
+  average?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
+  const gid = useId().replace(/:/g, "");
   const [hover, setHover] = useState<number | null>(null);
   const W = 1000;
   const H = 100;
+  const all = [...points.map((p) => p.value), ...(second?.points.map((p) => p.value) ?? [])];
   // Qiymat manfiy bo'lishi mumkin (qaytarishlar sotuvdan ko'p bo'lgan kun, zarar) — shkala noldan pastga ham kengayadi
-  const max = Math.max(1, ...points.map((p) => p.value)) * 1.08;
-  const min = Math.min(0, ...points.map((p) => p.value)) * 1.08;
+  const { lo, hi, ticks } = niceTicks(Math.min(0, ...all), Math.max(1, ...all));
   const x = (i: number) => (points.length <= 1 ? W / 2 : (i / (points.length - 1)) * W);
-  const y = (v: number) => H - ((v - min) / (max - min)) * H;
-  const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(2)}`).join("");
-  const area = points.length ? `${line}L${x(points.length - 1).toFixed(1)},${y(0).toFixed(2)}L${x(0).toFixed(1)},${y(0).toFixed(2)}Z` : "";
-  const ticks = [max, (max + min) / 2, min];
+  const y = (v: number) => H - ((v - lo) / (hi - lo)) * H;
+  const main = points.map((p, i) => [x(i), y(p.value)] as [number, number]);
+  const line = smoothPath(main);
+  const area = points.length ? `${line}L${x(points.length - 1).toFixed(1)},${y(Math.max(lo, 0)).toFixed(2)}L${x(0).toFixed(1)},${y(Math.max(lo, 0)).toFixed(2)}Z` : "";
+  const line2 = second ? smoothPath(second.points.map((p, i) => [x(i), y(p.value)] as [number, number])) : "";
+  const avg = points.length ? points.reduce((a, p) => a + p.value, 0) / points.length : 0;
+  const peak = points.reduce((best, p, i) => (p.value > (points[best]?.value ?? -Infinity) ? i : best), 0);
   const labelEvery = Math.max(1, Math.ceil(points.length / 7));
+  const c2 = second?.color ?? "var(--series-2)";
 
   const onMove = (e: React.PointerEvent) => {
     const rect = ref.current?.getBoundingClientRect();
@@ -59,40 +136,94 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
   };
 
   const active = hover !== null ? points[hover] : null;
+  const pctX = (i: number) => `${(x(i) / W) * 100}%`;
+  const pctY = (v: number) => `${(y(v) / H) * 100}%`;
 
   return (
     <div role="img" aria-label={label}>
-      <div className="grid grid-cols-[48px_1fr] gap-2">
+      {(second || average) && points.length > 1 && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
+          <span className="flex items-center gap-1.5">
+            <span className="h-[3px] w-4 rounded-full" style={{ background: color }} /> {name}
+          </span>
+          {second && (
+            <span className="flex items-center gap-1.5">
+              <span className={cn("h-[3px] w-4 rounded-full", second.dashed && "opacity-70")} style={{ background: c2 }} /> {second.label}
+            </span>
+          )}
+          {average && (
+            <span className="flex items-center gap-1.5">
+              <span className="w-4 border-t border-dashed border-muted" /> oʻrtacha {format(Math.round(avg))}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="grid grid-cols-[52px_1fr] gap-2">
         <div className="text-price relative text-right text-[11.5px] text-muted" style={{ height }} aria-hidden>
-          {ticks.map((t, i) => (
-            <span key={i} className="absolute right-0 -translate-y-1/2" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }}>
-              {formatShort(Math.round(t))}
+          {ticks.map((t) => (
+            <span key={t} className="absolute right-0 -translate-y-1/2" style={{ top: pctY(t) }}>
+              {formatShort(t)}
             </span>
           ))}
         </div>
         <div ref={ref} className="relative touch-none" style={{ height }} onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
-          {ticks.map((_, i) => (
-            <span key={i} aria-hidden className="absolute inset-x-0 h-px bg-line" style={{ top: `${(i / (ticks.length - 1)) * 100}%` }} />
+          {ticks.map((t) => (
+            <span key={t} aria-hidden className={cn("absolute inset-x-0 h-px", t === 0 ? "bg-line" : "bg-line/50")} style={{ top: pctY(t) }} />
           ))}
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
-            <path d={area} className="fill-ink/[0.07]" />
-            <path d={line} className="fill-none stroke-ink" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+            <defs>
+              <linearGradient id={`g${gid}`} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={0.32} />
+                <stop offset="100%" stopColor={color} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <path d={area} fill={`url(#g${gid})`} className="chart-draw-area" />
+            {second && <path d={line2} fill="none" stroke={c2} strokeWidth={2} strokeDasharray={second.dashed ? "5 4" : undefined} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" className="chart-draw" />}
+            <path d={line} fill="none" stroke={color} strokeWidth={2.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" className="chart-draw" />
           </svg>
-          {active && hover !== null && (
+          {average && points.length > 1 && <span aria-hidden className="absolute inset-x-0 border-t border-dashed border-muted/60" style={{ top: pctY(avg) }} />}
+          {points.length > 1 && points[peak].value > 0 && hover === null && (
             <>
-              <span aria-hidden className="absolute inset-y-0 w-px bg-ink/40" style={{ left: `${(x(hover) / W) * 100}%` }} />
+              <span aria-hidden className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface" style={{ left: pctX(peak), top: pctY(points[peak].value), background: color }} />
               <span
                 aria-hidden
-                className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink ring-2 ring-surface"
-                style={{ left: `${(x(hover) / W) * 100}%`, top: `${(y(active.value) / H) * 100}%` }}
-              />
+                className="text-price absolute -translate-y-[calc(100%+8px)] rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shadow-soft-sm"
+                style={{ left: pctX(peak), top: pctY(points[peak].value), transform: `translate(${peak > points.length * 0.8 ? "-100%" : peak < points.length * 0.2 ? "0" : "-50%"}, calc(-100% - 8px))` }}
+              >
+                ▲ {formatShort(points[peak].value)}
+              </span>
+            </>
+          )}
+          {points.length > 0 && hover === null && (
+            <span aria-hidden className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-surface" style={{ left: pctX(points.length - 1), top: pctY(points[points.length - 1].value), background: color }} />
+          )}
+          {active && hover !== null && (
+            <>
+              <span aria-hidden className="absolute inset-y-0 w-px bg-ink/30" style={{ left: pctX(hover) }} />
+              <span aria-hidden className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-surface" style={{ left: pctX(hover), top: pctY(active.value), background: color }} />
+              {second?.points[hover] && <span aria-hidden className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface" style={{ left: pctX(hover), top: pctY(second.points[hover].value), background: c2 }} />}
               <div
-                className="neu pointer-events-none absolute top-1 z-10 rounded-2xl px-3 py-2 text-[12px] whitespace-nowrap"
-                style={{ left: `${(x(hover) / W) * 100}%`, transform: `translateX(${hover > points.length / 2 ? "calc(-100% - 10px)" : "10px"})` }}
+                className="pointer-events-none absolute top-1 z-10 min-w-36 rounded-2xl bg-raised px-3 py-2 text-[12px] whitespace-nowrap shadow-soft-lg"
+                style={{ left: pctX(hover), transform: `translateX(${hover > points.length / 2 ? "calc(-100% - 12px)" : "12px"})` }}
               >
                 <span className="block text-muted">{dayMonth.format(active.date)}</span>
-                <span className="text-price block font-medium">{format(active.value)}</span>
-                {active.sub && <span className="block text-muted">{active.sub}</span>}
+                <span className="mt-0.5 flex items-center justify-between gap-3">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full" style={{ background: color }} />
+                    {name}
+                  </span>
+                  <span className="text-price font-semibold">{format(active.value)}</span>
+                </span>
+                {second?.points[hover] && (
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2 rounded-full" style={{ background: c2 }} />
+                      {second.label}
+                    </span>
+                    <span className="text-price">{format(second.points[hover].value)}</span>
+                  </span>
+                )}
+                {active.sub && <span className="mt-0.5 block text-muted">{active.sub}</span>}
               </div>
             </>
           )}
@@ -101,7 +232,7 @@ export function LineChart({ points, format = formatPrice, height = 220, label }:
         <div className="relative h-4">
           {points.map((p, i) =>
             i % labelEvery === 0 || i === points.length - 1 ? (
-              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] text-muted" style={{ left: `${(x(i) / W) * 100}%` }}>
+              <span key={p.date} className="text-price absolute -translate-x-1/2 text-[11.5px] text-muted" style={{ left: pctX(i) }}>
                 {dayMonth.format(p.date)}
               </span>
             ) : null,

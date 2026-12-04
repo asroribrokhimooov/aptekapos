@@ -119,7 +119,7 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
       ) : (
         <Loading rows={2} />
       )}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-6">
           {groups.loading && !groups.data ? (
             <Loading />
@@ -773,7 +773,7 @@ export function Debts() {
   const [use, setUse] = useState<{ code: string; name: string; balance: number } | null>(null);
   const d = doubtful.data;
   return (
-    <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.4fr_1fr]">
+    <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <Card title="Shubhali qarzlar (4910 rezerv)">
         <ErrorNote message={doubtful.error} />
         {d && (

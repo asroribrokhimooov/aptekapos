@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
@@ -11,7 +12,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 from sqlalchemy import Text, cast, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app import ops, store, xlsx
+from app import ops, store, tabular, xlsx
 from app.audit import record
 from app.db import search_words
 from app.deps import COSTS, Me, Session, UserDep
@@ -21,6 +22,7 @@ from app.models import (
     Batch,
     Category,
     Product,
+    ProductImage,
     ProductUnit,
     PurchaseLine,
     SaleLine,
@@ -293,6 +295,39 @@ def unit_out(u: ProductUnit) -> dict:
     return {"id": u.id, "name": u.name, "factor": u.factor, "price": u.price, "isDefault": u.is_default}
 
 
+IMAGE_MIME = {"image/webp": b"RIFF", "image/jpeg": bytes([0xFF, 0xD8, 0xFF]), "image/png": bytes([0x89]) + b"PNG"}
+IMAGE_LIMITS = {"thumb": 80_000, "full": 600_000}  # bayt (base64 dan oldin)
+
+
+def _image(data_url: str, kind: str) -> str:
+    """data:image/...;base64,... — turi va hajmini tekshiradi (SVG/HTML qabul qilinmaydi)."""
+    import base64
+    import binascii
+
+    head, _, b64 = data_url.partition(",")
+    mime = head.removeprefix("data:").removesuffix(";base64")
+    if not head.startswith("data:") or not head.endswith(";base64") or mime not in IMAGE_MIME:
+        raise HTTPException(422, "Rasm WebP, JPEG yoki PNG boʻlsin")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "Rasm fayli buzilgan") from None
+    if not raw.startswith(IMAGE_MIME[mime]) or (mime == "image/webp" and raw[8:12] != b"WEBP"):
+        raise HTTPException(422, "Rasm fayli turi mos emas")
+    if len(raw) > IMAGE_LIMITS[kind]:
+        raise HTTPException(413, "Rasm juda katta")
+    return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+
+
+async def _thumbs(session, ids: list[int]) -> dict[int, str]:
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(ProductImage.product_id, ProductImage.thumb).where(ProductImage.product_id.in_(ids))
+    )
+    return dict(rows.all())
+
+
 def product_out(p: Product, stock: dict | None = None, last_cost: float | None = None, *, costs: bool = True) -> dict:
     """costs=False — tannarx va ombor qiymati ko'rsatilmaydi (kassir)."""
     s = dict(stock or {"total": 0, "sellable": 0, "expired": 0, "value": 0, "nearestExpiry": None})
@@ -365,6 +400,10 @@ async def full_out(session, p: Product, me: User) -> dict:
     lc = await _last_costs(session, [p.id])
     out = product_out(p, q.get(p.id), lc.get(p.id), costs=me.role in COSTS)
     out["hasMoves"] = await _has_stock_history(session, p.id)  # asosiy birlik va koeffitsiyentlar qulflanadi
+    img = await session.get(ProductImage, p.id)
+    out["thumb"] = img.thumb if img else None
+    out["image"] = img.full if img else None
+    out["createdAt"] = iso(p.created_at)
     return out
 
 
@@ -511,7 +550,13 @@ async def products(
     stock = await quantities(session, ids)
     show = me.role in COSTS
     costs = await _last_costs(session, ids) if show else {}
-    return {"total": total, "items": [product_out(p, stock.get(p.id), costs.get(p.id), costs=show) for p in rows]}
+    thumbs = await _thumbs(session, ids)
+    return {
+        "total": total,
+        "items": [
+            {**product_out(p, stock.get(p.id), costs.get(p.id), costs=show), "thumb": thumbs.get(p.id)} for p in rows
+        ],
+    }
 
 
 @router.get("/products/{pid}")
@@ -695,6 +740,36 @@ async def product_update(pid: int, data: ProductIn, session: Session, request: R
     return await full_out(session, await load_product(session, pid), me)
 
 
+class ImageIn(In):
+    thumb: str = Field(max_length=120_000)
+    full: str = Field(max_length=850_000)
+
+
+@router.put("/products/{pid}/image")
+async def product_image_set(pid: int, data: ImageIn, session: Session, me: Me, request: Request):
+    p = await load_product(session, pid)
+    thumb, full = _image(data.thumb, "thumb"), _image(data.full, "full")
+    img = await session.get(ProductImage, pid)
+    if img:
+        img.thumb, img.full = thumb, full
+    else:
+        session.add(ProductImage(product_id=pid, thumb=thumb, full=full))
+    record(session, request, "product.image", p.name, {"productId": pid})
+    await session.commit()
+    return await full_out(session, p, me)
+
+
+@router.delete("/products/{pid}/image")
+async def product_image_delete(pid: int, session: Session, me: Me, request: Request):
+    p = await load_product(session, pid)
+    img = await session.get(ProductImage, pid)
+    if img:
+        await session.delete(img)
+        record(session, request, "product.image", p.name, {"productId": pid, "removed": True})
+        await session.commit()
+    return await full_out(session, p, me)
+
+
 @router.delete("/products/{pid}")
 async def product_delete(pid: int, session: Session, request: Request):
     """Hech qayerda ishlatilmagan tovar o'chiriladi; aks holda arxivga olinadi (hujjatlar buzilmasin)."""
@@ -738,6 +813,173 @@ IMPORT_NOTES = {
 }
 
 MAX_IMPORT_FILE = 10 * 1024 * 1024
+
+# Ustunni tanish: shablon nomi (kichik harfda) → boshqa fayllarda uchraydigan sarlavhalar (o'zbek, rus, ingliz)
+COLUMN_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "nomi": ("nomi", "nom", "nomlanishi", "tovar nomi", "tovar", "tovarlar", "mahsulot", "mahsulot nomi", "preparat",
+             "dori", "dori nomi", "наименование", "название", "товар", "номенклатура", "препарат", "name",
+             "product", "product name", "item", "item name", "title", "description"),
+    "kod": ("kod", "artikul", "ichki kod", "код", "артикул", "code", "sku", "article", "item code"),
+    "shtrix-kod": ("shtrix-kod", "shtrix kod", "shtrixkod", "shtrix", "barcode", "bar code", "штрихкод",
+                   "штрих-код", "штрих код", "ean", "ean13", "gtin"),
+    "kategoriya": ("kategoriya", "guruh", "turkum", "категория", "группа", "category", "group"),
+    "ishlab chiqaruvchi": ("ishlab chiqaruvchi", "firma", "brend", "zavod", "производитель", "изготовитель",
+                           "бренд", "manufacturer", "brand", "vendor", "maker"),
+    "ta'sir qiluvchi modda": ("ta'sir qiluvchi modda", "ta'sir etuvchi modda", "modda", "tarkibi", "tarkib",
+                              "действующее вещество", "мнн", "состав", "substance", "active substance",
+                              "composition"),
+    "hayvonlar": ("hayvonlar", "hayvon", "животные", "вид животных", "animals", "species"),
+    "asosiy birlik": ("asosiy birlik", "birlik", "o'lchov birligi", "o'lchov", "ед. изм.", "ед.изм.", "ед изм",
+                      "единица", "единица измерения", "ед", "unit", "uom", "measure"),
+    "narx (asosiy birlik)": ("narx (asosiy birlik)", "narx", "narxi", "sotish narxi", "sotuv narxi", "chakana narx",
+                             "chakana narxi", "цена", "цена продажи", "розничная цена", "продажная цена",
+                             "цена розн", "price", "sale price", "retail price", "selling price"),
+    "qadoq nomi": ("qadoq nomi", "qadoq", "упаковка", "pack", "package"),
+    "qadoqdagi soni": ("qadoqdagi soni", "qadoqda", "в упаковке", "кол-во в упаковке", "pack size", "per pack"),
+    "narx (qadoq)": ("narx (qadoq)", "qadoq narxi", "цена упаковки", "pack price"),
+    "ikpu": ("ikpu", "mxik", "ikpu kodi", "mxik kodi", "ikpu (mxik)", "икпу", "мхик"),
+    "qadoq kodi": ("qadoq kodi", "код упаковки", "package code"),
+    "qqs %": ("qqs %", "qqs", "ндс", "ндс %", "vat", "vat %"),
+    "min qoldiq": ("min qoldiq", "minimal qoldiq", "мин остаток", "минимальный остаток", "min stock"),
+    "qoldiq": ("qoldiq", "miqdor", "miqdori", "soni", "количество", "остаток", "кол-во", "qty", "quantity",
+               "stock", "on hand"),
+    "kirim narxi (asosiy birlik)": ("kirim narxi (asosiy birlik)", "kirim narxi", "tan narx", "tan narxi", "tannarx",
+                                    "olish narxi", "xarid narxi", "закупочная цена", "цена закупки",
+                                    "себестоимость", "приходная цена", "cost", "purchase price", "cost price",
+                                    "buy price"),
+    "yaroqlilik muddati": ("yaroqlilik muddati", "muddati", "yaroqlilik", "amal qilish muddati", "срок годности",
+                           "годен до", "срок", "expiry", "expiry date", "exp", "exp date", "best before"),
+    "partiya": ("partiya", "seriya", "партия", "серия", "batch", "lot", "series"),
+}  # fmt: skip
+_SYNONYMS: dict[str, list[str]] = {}  # _norm_header dan o'tgan ko'rinishi (pastda to'ldiriladi)
+TOTAL_ROWS = {"jami", "итого", "всего", "total", "jami:", "итого:"}
+
+
+def _norm_header(v) -> str:
+    s = str(v or "").lower()
+    for ch in "ʻʼ`’‘":
+        s = s.replace(ch, "'")
+    s = s.replace("*", " ").replace("№", " ").replace("_", " ")
+    return " ".join(s.split()).strip(" :.")
+
+
+def _header_score(header: str, key: str) -> int:
+    if not header:
+        return 0
+    bare = " ".join(re.sub(r"\(.*?\)", " ", header).split())
+    best = 0
+    for syn in _SYNONYMS[key]:
+        if header == syn:
+            return 1000 + len(syn)
+        if bare == syn:
+            best = max(best, 500 + len(syn))
+        elif len(syn) >= 4 and re.search(rf"(^|[^\w']){re.escape(syn)}($|[^\w'])", header):
+            best = max(best, len(syn))
+    return best
+
+
+_SYNONYMS.update({k: [_norm_header(x) for x in v] for k, v in COLUMN_SYNONYMS.items()})
+
+
+def _map_columns(header: list) -> dict[int, str]:
+    pairs = sorted(
+        (
+            (sc, i, key)
+            for i, h in enumerate(header)
+            for key in COLUMN_SYNONYMS
+            if (sc := _header_score(_norm_header(h), key))
+        ),
+        reverse=True,
+    )
+    used_cols: set[int] = set()
+    out: dict[int, str] = {}
+    for _sc, i, key in pairs:
+        if i in used_cols or key in out.values():
+            continue
+        out[i] = key
+        used_cols.add(i)
+    return out
+
+
+def _is_num(v) -> bool:
+    if isinstance(v, int | float) and not isinstance(v, bool):
+        return True
+    t = "".join(str(v).split()).replace(",", ".").replace("'", "")
+    return bool(t) and bool(re.fullmatch(r"-?\d+(\.\d+)?", t))
+
+
+def _filled(v) -> bool:
+    return v is not None and str(v).strip() != ""
+
+
+def read_import(data: bytes, filename: str) -> tuple[list[dict], dict[str, str], list[str]]:
+    """Istalgan jadval faylidan tovar qatorlari. Sarlavha qatorini va ustunlarni o'zi topadi.
+    Qaytaradi: qatorlar ({"#": qator raqami, "nomi": ..., ...}), tanilgan ustunlar, e'tiborsiz qolgan ustunlar."""
+    best = None  # (ball, varaq, sarlavha qatori indeksi, ustunlar)
+    for sheet in tabular.read(data, filename):
+        if not any(any(_filled(v) for v in r) for r in sheet):
+            continue
+        for idx, row in enumerate(sheet[:30]):
+            cols = _map_columns(row)
+            score = len(cols) * 10 + (50 if "nomi" in cols.values() else 0)
+            if cols and (best is None or score > best[0]):
+                best = (score, sheet, idx, cols)
+        if best is None or "nomi" not in best[3].values():
+            # Sarlavhasiz ro'yxat: matnli birinchi ustun — nom, yagona sonli ustun — narx
+            body = [r for r in sheet if any(_filled(v) for v in r)][:200]
+            width = max((len(r) for r in body), default=0)
+            text_cols = [
+                c
+                for c in range(width)
+                if sum(1 for r in body if c < len(r) and _filled(r[c]) and not _is_num(r[c])) >= len(body) * 0.6
+            ]
+            num_cols = [
+                c for c in range(width) if sum(1 for r in body if c < len(r) and _is_num(r[c])) >= len(body) * 0.6
+            ]
+            if text_cols and (best is None or best[0] < 50):
+                cols = {text_cols[0]: "nomi"}
+                if len(num_cols) == 1:
+                    cols[num_cols[0]] = "narx (asosiy birlik)"
+                best = (
+                    (1, sheet, -1, cols)
+                    if best is None
+                    else (
+                        best[0],
+                        sheet,
+                        -1,
+                        {**cols, **{k: v for k, v in best[3].items() if v != "nomi" and k not in cols}},
+                    )
+                )
+    if best is None:
+        return [], {}, []
+    _score, sheet, hidx, cols = best
+    header = sheet[hidx] if hidx >= 0 else []
+    if "nomi" not in cols.values():
+        body = [r for r in sheet[hidx + 1 :] if any(_filled(v) for v in r)][:200]
+        free = [c for c in range(max((len(r) for r in body), default=0)) if c not in cols]
+        for c in free:
+            if sum(1 for r in body if c < len(r) and _filled(r[c]) and not _is_num(r[c])) >= max(1, len(body) // 2):
+                cols[c] = "nomi"
+                break
+    label = {k.lower(): k for k in IMPORT_COLUMNS}
+    mapping = {
+        label[k]: (str(header[i]).strip() if i < len(header) and _filled(header[i]) else f"{i + 1}-ustun")
+        for i, k in sorted(cols.items())
+    }
+    ignored = [str(h).strip() for i, h in enumerate(header) if i not in cols and _filled(h)]
+    head_names = {_norm_header(h) for h in header if _filled(h)}
+    out = []
+    for n, row in enumerate(sheet[hidx + 1 :], start=hidx + 2):
+        if not row or not any(_filled(v) for v in row):
+            continue
+        rec = {"#": n, **{key: row[i] for i, key in cols.items() if i < len(row)}}
+        name = _norm_header(rec.get("nomi"))
+        if name in TOTAL_ROWS or (name and name in head_names):
+            continue  # «Jami» qatori yoki har sahifada takrorlangan sarlavha
+        out.append(rec)
+        if len(out) > xlsx.MAX_IMPORT_ROWS:
+            raise xlsx.BadFile(f"Bitta faylda {xlsx.MAX_IMPORT_ROWS} tadan koʻp qator boʻlmasin")
+    return out, mapping, ignored
 
 
 class RowError(ValueError):
@@ -868,9 +1110,11 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
         raise HTTPException(413, "Fayl 10 MB dan katta")
     await session.commit()  # katta fayl o'qilayotganda baza qulfi ushlab turilmaydi
     try:
-        rows = await asyncio.to_thread(xlsx.read_rows, data)
+        rows, mapping, ignored = await asyncio.to_thread(read_import, data, file.filename or "")
     except xlsx.BadFile as e:
         raise HTTPException(422, str(e)) from e
+    if not rows:
+        raise HTTPException(422, "Faylda tovarlar roʻyxati topilmadi: tovar nomlari yozilgan ustun boʻlsin")
     cfg = await store.get(session, "tax")
     default_vat = int(cfg["vatRate"]) if cfg["regime"] in ("vat", "vat_simple") else 0
     cats = {c.name.lower(): c for c in await session.scalars(select(Category))}
@@ -1007,6 +1251,8 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
         "errorsTotal": len(errors),
         "openingPurchase": purchase_number,
         "stockSkipped": skipped_stock,
+        "columns": mapping,
+        "ignored": ignored[:30],
     }
 
 

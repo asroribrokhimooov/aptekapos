@@ -5,7 +5,8 @@ import { Ban, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import { api, type Category, type Product, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
-import { daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
+import { cn, daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
+import { DocActions } from "@/components/doc-print";
 import { Badge, Button, Card, Confirm, DateInput, DateRange, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, type Range, Segmented, Table, Td, Th, useToast } from "@/components/ui";
 import { ProductSearch } from "@/components/pickers";
 import { QuickProduct } from "@/components/product-tools";
@@ -54,11 +55,48 @@ export default function PurchasesPage() {
         title="Kirimlar"
         description="Yetkazib beruvchidan tovar qabul qilish: partiya, muddat, tannarx"
         actions={
-          can("stock-write") && (
-            <Button onClick={() => setOpen("new")}>
-              <Plus /> Yangi kirim
-            </Button>
-          )
+          <>
+            <DocActions
+              disabled={!list.data?.total}
+              build={async () => {
+                const all: Purchase[] = [];
+                for (let pg = 1; pg <= 50; pg++) {
+                  const r = await api.get<{ total: number; items: Purchase[] }>("/api/purchases", { from: range.from, to: range.to, status, supplierId, page: pg, size: 200, lines: true });
+                  all.push(...r.items);
+                  if (all.length >= r.total || !r.items.length) break;
+                }
+                const posted = all.filter((x) => x.status === "posted");
+                return {
+                  title: "Kirimlar tarixi",
+                  filename: "kirimlar",
+                  subtitle: `Davr: ${formatDate(range.from)} — ${formatDate(range.to)}`,
+                  stats: [
+                    { label: "Kirimlar soni", value: all.length, kind: "int" },
+                    { label: "Omborga oʻtkazilgan summa", value: posted.reduce((a, x) => a + x.total, 0) },
+                    { label: "shu jumladan QQS", value: posted.reduce((a, x) => a + x.vatTotal, 0) },
+                  ],
+                  tables: [
+                    {
+                      title: "Kirimlar",
+                      columns: [{ name: "Raqam" }, { name: "Sana", kind: "date" }, { name: "Yetkazib beruvchi" }, { name: "Hujjat" }, { name: "Holat" }, { name: "Qator", kind: "int" }, { name: "Summa", kind: "money" }],
+                      rows: all.map((x) => [x.number, x.postedAt ?? x.createdAt, x.kind === "opening" ? "Boshlangʻich qoldiq" : (x.supplier ?? ""), [x.docNumber, x.docDate && formatDate(x.docDate)].filter(Boolean).join(" · "), statusLabel[x.status], x.linesCount, x.total]),
+                      totals: ["Jami", null, null, null, null, all.reduce((a, x) => a + x.linesCount, 0), posted.reduce((a, x) => a + x.total, 0)],
+                    },
+                    {
+                      title: "Kirim qilingan tovarlar",
+                      columns: [{ name: "Kirim" }, { name: "Tovar" }, { name: "Miqdor", kind: "num" }, { name: "Birlik" }, { name: "Narx", kind: "money" }, { name: "Muddati", kind: "date" }, { name: "Summa", kind: "money" }],
+                      rows: posted.flatMap((x) => (x.lines ?? []).map((l) => [x.number, l.product, l.qty, l.unitName, l.cost, l.expiry, l.total])),
+                    },
+                  ],
+                };
+              }}
+            />
+            {can("stock-write") && (
+              <Button onClick={() => setOpen("new")}>
+                <Plus /> Yangi kirim
+              </Button>
+            )}
+          </>
         }
       />
       <Card>
@@ -265,6 +303,33 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
             <Button variant="danger" className="mr-auto" onClick={() => setCancel(true)}>
               <Ban /> Bekor qilish
             </Button>
+          )}
+          {p && p.status !== "draft" && (
+            <span className={cn("flex gap-2", !canWrite && "mr-auto")}>
+              <DocActions
+                build={() => ({
+                  title: `Kirim ${p.number}`,
+                  filename: `kirim-${p.number}`,
+                  subtitle: `${formatDateTime(p.postedAt ?? p.createdAt)} · ${statusLabel[p.status]}`,
+                  statsTitle: "Hujjat",
+                  stats: [
+                    { label: "Yetkazib beruvchi", value: p.kind === "opening" ? "Boshlangʻich qoldiq" : (p.supplier ?? "—"), kind: "text" },
+                    { label: "Hujjat raqami / sanasi", value: [p.docNumber, p.docDate && formatDate(p.docDate)].filter(Boolean).join(" · ") || "—", kind: "text" },
+                    { label: "Summa", value: p.total },
+                    { label: "shu jumladan QQS", value: p.vatTotal },
+                    ...(p.note ? [{ label: "Izoh", value: p.note, kind: "text" as const }] : []),
+                  ],
+                  tables: [
+                    {
+                      title: "Tovarlar",
+                      columns: [{ name: "Tovar" }, { name: "Partiya" }, { name: "Muddati", kind: "date" }, { name: "Miqdor", kind: "num" }, { name: "Birlik" }, { name: "Narx", kind: "money" }, { name: "Summa", kind: "money" }],
+                      rows: (p.lines ?? []).map((l) => [l.product, l.batchNo, l.expiry, l.qty, l.unitName, l.cost, l.total]),
+                      totals: ["Jami", null, null, null, null, null, p.total],
+                    },
+                  ],
+                })}
+              />
+            </span>
           )}
           {editable && draft && (
             <>

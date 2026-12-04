@@ -1,7 +1,7 @@
 {
   "name": "aptekapos-desktop",
   "productName": "Ubox POS",
-  "version": "1.1.9",
+  "version": "2.0.0",
   "description": "Ubox POS — apteka kassasi va boshqaruvi (Windows ilovasi)",
   "author": "Ubox POS",
   "private": true,

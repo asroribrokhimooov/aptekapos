@@ -1,7 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CircleCheck, DatabaseBackup, Download, MonitorDown, Save, Upload } from "lucide-react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  Banknote,
+  Bell,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  CreditCard,
+  DatabaseBackup,
+  Download,
+  Landmark,
+  MonitorDown,
+  Package,
+  Printer,
+  ReceiptText,
+  Save,
+  ScanBarcode,
+  Scale,
+  Search,
+  Send,
+  ShoppingCart,
+  Upload,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { api, auth, download, REGIME_LABELS, weakFlag, type Settings, type TaxRegime, type User } from "@/lib/api";
 import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
@@ -12,33 +37,170 @@ import { PrintArea } from "@/components/receipt";
 import { PharmaVatWarning } from "@/components/tax-notes";
 import { TelegramIcon } from "@/components/telegram-icon";
 import { telegramConfig, telegramSignIn } from "@/lib/telegram";
-import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
+import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, Loading, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <SettingsShell />
+    </Suspense>
+  );
+}
+
+type NavItem = { key: string; label: string; hint: string; icon: LucideIcon; color: string; owner?: boolean };
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "Shaxsiy", items: [{ key: "profile", label: "Profil va xavfsizlik", hint: "Ism, login, parol, PIN, sessiyalar", icon: UserRound, color: "#8e8e93" }] },
+  {
+    group: "Apteka",
+    items: [
+      { key: "pharmacy", label: "Rekvizitlar", hint: "Nomi, STIR, manzil, chek matni", icon: Building2, color: "#0a84ff", owner: true },
+      { key: "tax", label: "Soliq rejimi", hint: "Aylanma, QQS, stavkalar", icon: Landmark, color: "#30a14e", owner: true },
+      { key: "acquiring", label: "Karta va Click/Payme", hint: "Ekvayring komissiyasi", icon: CreditCard, color: "#ff9f0a", owner: true },
+      { key: "stock", label: "Ombor va nasiya", hint: "Ustama, yaxlitlash, qarz limiti", icon: Package, color: "#a2845e", owner: true },
+    ],
+  },
+  {
+    group: "Kassa",
+    items: [
+      { key: "pos", label: "Kassa", hint: "Chegirma, qaytarish, chek", icon: ShoppingCart, color: "#00a5a0", owner: true },
+      { key: "devices", label: "Qurilmalar", hint: "Printer, skaner, terminal, pul qutisi", icon: Printer, color: "#5e5ce6", owner: true },
+      { key: "fiscal", label: "Fiskal apparat", hint: "ERA (PAX A930), ixtiyoriy", icon: ReceiptText, color: "#ff375f", owner: true },
+    ],
+  },
+  {
+    group: "Aloqa",
+    items: [
+      { key: "notify", label: "Telegram bot va hisobotlar", hint: "Kunlik, haftalik, ogohlantirishlar", icon: Bell, color: "#ff453a", owner: true },
+      { key: "telegram", label: "Telegram orqali kirish", hint: "OpenID Client ID", icon: Send, color: "#2aabee", owner: true },
+    ],
+  },
+  { group: "Tizim", items: [{ key: "backup", label: "Zaxira va tiklash", hint: "Yuklab olish, qayta tiklash", icon: DatabaseBackup, color: "#636366", owner: true }] },
+];
+
+function SettingsShell() {
   const { me, settings, can, reload } = useSession();
   const owner = can("settings-write");
+  const router = useRouter();
+  const params = useSearchParams();
+  const [q, setQ] = useState("");
+  const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!i.owner || owner) && (i.key !== "telegram" || settings?.telegram)) })).filter((g) => g.items.length);
+  const all = groups.flatMap((g) => g.items);
+  const param = params.get("s");
+  const active = all.find((i) => i.key === param) ?? null;
+  const shown = active ?? all[0];
+  const go = (key: string | null) => router.replace(key ? `/settings?s=${key}` : "/settings", { scroll: false });
+  const needle = q.trim().toLowerCase();
+
+  const panel = (key: string) => {
+    if (key === "profile") return <Profile />;
+    if (!owner || !settings) return null;
+    switch (key) {
+      case "pharmacy":
+        return <Pharmacy value={settings.pharmacy} onSaved={reload} />;
+      case "tax":
+        return <Tax value={settings.tax} onSaved={reload} />;
+      case "acquiring":
+        return <Acquiring value={settings.acquiring} onSaved={reload} />;
+      case "stock":
+        return <StockCustomers stock={settings.stock} customers={settings.customers} onSaved={reload} />;
+      case "pos":
+        return <Pos value={settings.pos} onSaved={reload} />;
+      case "devices":
+        return <Devices value={settings.devices} onSaved={reload} onFiscal={() => go("fiscal")} />;
+      case "fiscal":
+        return <Fiscal value={settings.fiscal} onSaved={reload} />;
+      case "notify":
+        return <Notify value={settings.notify} onSaved={reload} />;
+      case "telegram":
+        return settings.telegram ? <TelegramLogin value={settings.telegram} onSaved={reload} /> : null;
+      case "backup":
+        return <Backup />;
+    }
+    return null;
+  };
+
   return (
     <>
-      <PageHeader title="Sozlamalar" description={owner ? "Apteka rekvizitlari, soliq rejimi, kassa, ombor, bildirishnomalar va fiskal apparat" : "Profilingiz, parol va PIN kod"} />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <Profile />
-        {owner && settings && (
-          <>
-            <Pharmacy value={settings.pharmacy} onSaved={reload} />
-            <Tax value={settings.tax} onSaved={reload} />
-            <Acquiring value={settings.acquiring} onSaved={reload} />
-            <Pos value={settings.pos} onSaved={reload} />
-            <StockCustomers stock={settings.stock} customers={settings.customers} onSaved={reload} />
-            <Notify value={settings.notify} onSaved={reload} />
-            <Fiscal value={settings.fiscal} onSaved={reload} />
-            {settings.telegram && <TelegramLogin value={settings.telegram} onSaved={reload} />}
-            <Backup />
-          </>
-        )}
+      <PageHeader title="Sozlamalar" description={owner ? "Apteka, kassa, qurilmalar, soliq va bildirishnomalar — hammasi bir joyda" : "Profilingiz, parol va PIN kod"} />
+      <div className="grid items-start gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+        {/* Chap ustun: iOS uslubidagi guruhlangan ro'yxat. Telefonda — bo'lim tanlanmaguncha faqat ro'yxat */}
+        <nav className={cn("flex flex-col gap-5 lg:sticky lg:top-4", active && "hidden lg:flex")} aria-label="Sozlamalar boʻlimlari">
+          <div className="flex items-center gap-3 rounded-3xl bg-raised p-4 shadow-soft-sm">
+            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brass text-[18px] font-semibold text-surface">{(me?.fullName || me?.username || "?").trim().charAt(0).toUpperCase()}</span>
+            <span className="min-w-0">
+              <span className="block truncate font-medium">{me?.fullName || me?.username}</span>
+              <span className="block truncate text-[12.5px] text-muted">
+                {me ? roleLabel[me.role] : ""}
+                {settings?.pharmacy.name ? ` · ${settings.pharmacy.name}` : ""}
+              </span>
+            </span>
+          </div>
+          {all.length > 4 && (
+            <div className="relative">
+              <Search className="absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sozlamani qidirish" aria-label="Sozlamani qidirish" className="h-10 rounded-xl pl-10 text-[14px]" />
+            </div>
+          )}
+          {groups.map((g) => {
+            const items = g.items.filter((i) => !needle || `${i.label} ${i.hint}`.toLowerCase().includes(needle));
+            if (!items.length) return null;
+            return (
+              <section key={g.group}>
+                <h2 className="mb-1.5 px-4 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">{g.group}</h2>
+                <ul className="overflow-hidden rounded-2xl bg-raised shadow-soft-sm">
+                  {items.map((i, idx) => {
+                    const on = shown?.key === i.key;
+                    return (
+                      <li key={i.key}>
+                        <button
+                          type="button"
+                          onClick={() => go(i.key)}
+                          aria-current={on ? "page" : undefined}
+                          className={cn("flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors", on ? "bg-brass/12" : "hover:bg-sunken")}
+                        >
+                          <span className="grid size-8 shrink-0 place-items-center rounded-[9px] text-white shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)]" style={{ background: i.color }}>
+                            <i.icon className="size-[18px]" strokeWidth={2.1} />
+                          </span>
+                          <span className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch py-0.5", idx > 0 && "")}>
+                            <span className="min-w-0 flex-1">
+                              <span className={cn("block truncate text-[14.5px]", on && "font-medium")}>{i.label}</span>
+                              <span className="block truncate text-[12px] text-muted">{i.hint}</span>
+                            </span>
+                            <ChevronRight className="size-4 shrink-0 text-muted/70" />
+                          </span>
+                        </button>
+                        {idx < items.length - 1 && <div className="ml-[60px] border-b border-line/60" />}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+          {!owner && me && <p className="px-4 text-[13px] text-muted">Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
+        </nav>
+        <div className={cn("min-w-0", !active && "hidden lg:block")}>
+          {active && (
+            <button type="button" onClick={() => go(null)} className="mb-3 flex cursor-pointer items-center gap-1 text-[15px] text-brass lg:hidden">
+              <ChevronLeft className="size-5" /> Sozlamalar
+            </button>
+          )}
+          {shown && (
+            <div className="mb-4 flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-[11px] text-white" style={{ background: shown.color }}>
+                <shown.icon className="size-5" strokeWidth={2.1} />
+              </span>
+              <span>
+                <h2 className="font-display text-[22px] leading-tight font-semibold">{shown.label}</h2>
+                <p className="text-[13px] text-muted">{shown.hint}</p>
+              </span>
+            </div>
+          )}
+          <div className="settings-pane flex flex-col gap-6">{shown && panel(shown.key)}</div>
+        </div>
       </div>
-      {!owner && me && <p className="mt-6 text-[13px] text-muted">Rolingiz: {roleLabel[me.role]}. Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
     </>
   );
 }
@@ -552,18 +714,6 @@ function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }
         </Field>
         <Toggle checked={f.autoPrint} onChange={(v) => set("autoPrint", v)} label="Sotuvdan keyin chekni avtomatik chop etish" hint="Windows ilovasida — soʻrovsiz, tanlangan chek printeriga. Chek kompyuterga fayl boʻlib saqlanmaydi" />
         <Toggle checked={f.autoClose} onChange={(v) => set("autoClose", v)} label="Chek oynasi oʻzi yopilsin (3 soniyada)" hint="Kassa darhol yangi sotuvga tayyor. Nasiya sotuvda oyna ochiq qoladi" />
-        {desktop() ? (
-          <ReceiptPrinter />
-        ) : (
-          <div className="rounded-2xl bg-raised p-4 text-[13px] shadow-soft-sm">
-            <p className="font-medium">Chek printerini ulash (brauzer)</p>
-            <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
-              <li>Printerni (58 yoki 80 mm termoprinter) kompyuterga ulang va drayverini oʻrnating.</li>
-              <li>Windows sozlamalarida uni <b className="text-ink">asosiy (default) printer</b> qilib belgilang.</li>
-              <li>Kassani <b className="text-ink">«Kassa.bat»</b> fayli orqali oching yoki Windows ilovasini oʻrnating: shunda chek soʻrovsiz, darhol printerdan chiqadi.</li>
-            </ol>
-          </div>
-        )}
         <Toggle checked={f.allowPriceEdit} onChange={(v) => set("allowPriceEdit", v)} label="Kassirga narxni oʻzgartirishga ruxsat" hint="Oʻchiq boʻlsa, faqat ega/menejer oʻzgartiradi; har oʻzgarish jurnalga yoziladi" />
         <Toggle checked={f.markingRequired} onChange={(v) => set("markingRequired", v)} label="Markirovka kodini skanerlash majburiy" hint="Markirovkalangan tovarni kodsiz sotib boʻlmaydi" />
       </div>
@@ -712,6 +862,196 @@ function Fiscal({ value, onSaved }: { value: Settings["fiscal"]; onSaved: () => 
       </div>
       {footer}
     </Card>
+  );
+}
+
+const TERMINAL_MODELS = ["PAX A930", "PAX S300", "Verifone VX520", "Ingenico iCT250", "Ingenico Move/5000", "Sunmi P2", "Boshqa"];
+const CONNECTIONS = [
+  { value: "manual", label: "Alohida (summa qoʻlda)" },
+  { value: "usb", label: "USB / COM" },
+  { value: "lan", label: "LAN (IP)" },
+  { value: "wifi", label: "Wi-Fi" },
+  { value: "bluetooth", label: "Bluetooth" },
+] as const;
+
+/** Qurilmalar: chek printeri, shtrix-kod skaneri, bank terminali, pul qutisi, tarozi, mijoz displeyi. */
+function Devices({ value, onSaved, onFiscal }: { value: Settings["devices"]; onSaved: () => void; onFiscal: () => void }) {
+  const { settings } = useSession();
+  const { f, set, footer } = useGroup("devices", value, onSaved);
+  const desk = !!desktop();
+  const fiscal = settings?.fiscal;
+  const tiles = [
+    { icon: Printer, label: "Chek printeri", on: true, state: desk ? "Windows ilovasi orqali" : "Brauzer (asosiy printer)" },
+    { icon: ScanBarcode, label: "Skaner", on: true, state: "Klaviatura rejimi" },
+    { icon: CreditCard, label: "Bank terminali", on: f.terminalEnabled, state: f.terminalEnabled ? [f.terminalBank, f.terminalModel].filter(Boolean).join(" · ") || "Ulangan" : "Ulanmagan" },
+    { icon: Banknote, label: "Pul qutisi", on: f.drawerEnabled, state: f.drawerEnabled ? "Printer orqali" : "Ulanmagan" },
+    { icon: Scale, label: "Tarozi", on: f.scaleEnabled, state: f.scaleEnabled ? `Prefiks ${f.scalePrefix}` : "Ulanmagan" },
+    { icon: ReceiptText, label: "Fiskal apparat", on: fiscal?.mode !== "off", state: fiscal?.mode === "api" ? "ERA·API" : fiscal?.mode === "manual" ? (fiscal.deviceModel || "Qoʻlda") : "Oʻchiq", onClick: onFiscal },
+  ];
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+        {tiles.map((t) => {
+          const body = (
+            <>
+              <span className="flex items-center justify-between">
+                <span className={cn("grid size-9 place-items-center rounded-xl", t.on ? "bg-ok/15 text-ok" : "bg-sunken text-muted")}>
+                  <t.icon className="size-5" />
+                </span>
+                <span className={cn("size-2.5 rounded-full", t.on ? "bg-ok" : "bg-line")} aria-hidden />
+              </span>
+              <span className="mt-3 block text-[14px] font-medium">{t.label}</span>
+              <span className="block truncate text-[12px] text-muted">{t.state}</span>
+            </>
+          );
+          return t.onClick ? (
+            <button key={t.label} type="button" onClick={t.onClick} className="cursor-pointer rounded-2xl bg-raised p-4 text-left shadow-soft-sm transition-colors hover:bg-sunken">
+              {body}
+            </button>
+          ) : (
+            <div key={t.label} className="rounded-2xl bg-raised p-4 shadow-soft-sm">
+              {body}
+            </div>
+          );
+        })}
+      </div>
+
+      <Card title="Chek printeri">
+        {desk ? (
+          <ReceiptPrinter />
+        ) : (
+          <div className="text-[13px]">
+            <p className="text-muted">Brauzerda chek kompyuterning asosiy (default) printeridan chiqadi.</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
+              <li>Printerni (58 yoki 80 mm termoprinter) USB orqali ulang va drayverini oʻrnating.</li>
+              <li>Windows sozlamalarida uni <b className="text-ink">asosiy (default) printer</b> qilib belgilang.</li>
+              <li>Kassani <b className="text-ink">«Kassa.bat»</b> orqali oching yoki Windows ilovasini oʻrnating — chek soʻrovsiz chiqadi va printerni shu yerda tanlash mumkin boʻladi.</li>
+            </ol>
+          </div>
+        )}
+        <p className="mt-3 text-[12.5px] text-muted">Chek kengligi (58/80 mm) — «Kassa» boʻlimida.</p>
+      </Card>
+
+      <Card title="Shtrix-kod skaneri">
+        <p className="text-[13px] text-muted">USB yoki Bluetooth skaner klaviatura kabi ishlaydi — alohida drayver kerak emas. Pastdagi maydonga bosing va istalgan tovarni skanerlang: tizim kodni va skaner ishlayotganini koʻrsatadi.</p>
+        <ScannerTest suffix={f.scannerSuffix} />
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Field label="Kod oxirida skaner yuboradigan tugma">
+            <Segmented
+              label="Suffiks"
+              value={f.scannerSuffix}
+              onChange={(v) => set("scannerSuffix", v)}
+              options={[
+                { value: "enter", label: "Enter" },
+                { value: "tab", label: "Tab" },
+                { value: "none", label: "Hech narsa" },
+              ]}
+            />
+          </Field>
+          <Field label="Prefiks (boʻlsa)" hint="Skaner kod oldidan qoʻshadigan belgilar — kassada olib tashlanadi">
+            <Input value={f.scannerPrefix} onChange={(e) => set("scannerPrefix", e.target.value.slice(0, 10))} placeholder="masalan ]C1" />
+          </Field>
+        </div>
+      </Card>
+
+      <Card title="Bank (karta) terminali">
+        <Toggle checked={f.terminalEnabled} onChange={(v) => set("terminalEnabled", v)} label="Kassada bank terminali bor" hint="Karta bilan toʻlovda kassirga qaysi terminalga summa kiritishi koʻrsatiladi" />
+        {f.terminalEnabled && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <Field label="Bank">
+              <Input value={f.terminalBank} onChange={(e) => set("terminalBank", e.target.value)} placeholder="Kapitalbank, Hamkorbank, Uzcard…" />
+            </Field>
+            <Field label="Terminal modeli">
+              <Select value={f.terminalModel} onChange={(e) => set("terminalModel", e.target.value)}>
+                <option value="">Tanlang</option>
+                {TERMINAL_MODELS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Terminal ID (TID)">
+              <Input value={f.terminalId} onChange={(e) => set("terminalId", e.target.value.slice(0, 40))} placeholder="Chekdagi TID" />
+            </Field>
+            <Field label="Ulanish">
+              <Select value={f.terminalConnection} onChange={(e) => set("terminalConnection", e.target.value as Settings["devices"]["terminalConnection"])}>
+                {CONNECTIONS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {f.terminalConnection !== "manual" && (
+              <Field label={f.terminalConnection === "usb" ? "Port" : "Manzil (IP:port)"} className="sm:col-span-2" hint="Toʻgʻridan-toʻgʻri ulanish (summani avtomatik yuborish) bank API si ulanganda ishlaydi — hozircha summa terminalga qoʻlda kiritiladi">
+                <Input value={f.terminalAddress} onChange={(e) => set("terminalAddress", e.target.value.slice(0, 80))} placeholder={f.terminalConnection === "usb" ? "COM3" : "192.168.1.50:8080"} />
+              </Field>
+            )}
+          </div>
+        )}
+      </Card>
+
+      <Card title="Pul qutisi">
+        <Toggle checked={f.drawerEnabled} onChange={(v) => set("drawerEnabled", v)} label="Pul qutisi chek printeriga ulangan" hint="RJ-11 kabel bilan printerga ulanadi. Printer drayveri sozlamasida «Cash drawer: open on print» ni yoqing — chek chiqqanda quti ochiladi" />
+        {f.drawerEnabled && <Toggle className="mt-3" checked={f.drawerOnCash} onChange={(v) => set("drawerOnCash", v)} label="Faqat naqd toʻlovda ochilsin" hint="Karta va oʻtkazmada chek chiqsa ham quti ochilmasligi uchun drayverda alohida chek shabloni kerak boʻlishi mumkin" />}
+      </Card>
+
+      <Card title="Tarozi va mijoz displeyi">
+        <Toggle checked={f.scaleEnabled} onChange={(v) => set("scaleEnabled", v)} label="Yorliq chiqaradigan tarozi (vaznli tovar)" hint="Tarozi yorligʻidagi shtrix-kod: prefiks + tovar kodi + vazn (gramm). Masalan 21 00123 01250 → kod 00123, 1,250 kg" />
+        {f.scaleEnabled && (
+          <Field label="Tarozi shtrix-kodi prefiksi" className="mt-3 max-w-60" hint="Odatda 20–29">
+            <Input inputMode="numeric" value={f.scalePrefix} onChange={(e) => set("scalePrefix", e.target.value.replace(/\D/g, "").slice(0, 2))} />
+          </Field>
+        )}
+        <Toggle className="mt-4" checked={f.displayEnabled} onChange={(v) => set("displayEnabled", v)} label="Mijoz displeyi (ikkinchi monitor)" hint="Kassaga ikkinchi monitor ulangan boʻlsa — mijozga savat va jami summa koʻrsatiladi" />
+      </Card>
+      {footer}
+    </>
+  );
+}
+
+/** Skanerni sinash: kod qanchalik tez kiritilganiga qarab skaner yoki qo'lda yozilganini aniqlaydi. */
+function ScannerTest({ suffix }: { suffix: Settings["devices"]["scannerSuffix"] }) {
+  const [code, setCode] = useState("");
+  const [result, setResult] = useState<{ code: string; ms: number; scanner: boolean } | null>(null);
+  const times = useRef<number[]>([]);
+  const finish = (value: string) => {
+    const t = times.current;
+    const per = t.length > 1 ? (t[t.length - 1] - t[0]) / (t.length - 1) : 999;
+    if (value.trim()) setResult({ code: value.trim(), ms: Math.round(per), scanner: per < 35 && value.trim().length >= 6 });
+    setCode("");
+    times.current = [];
+  };
+  return (
+    <div className="mt-3">
+      <Input
+        value={code}
+        onChange={(e) => {
+          times.current.push(performance.now());
+          setCode(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Tab") {
+            e.preventDefault();
+            finish(code);
+          }
+        }}
+        onBlur={() => suffix === "none" && code && finish(code)}
+        placeholder="Shu yerga bosing va tovarni skanerlang"
+        aria-label="Skaner sinovi"
+        className="font-mono"
+      />
+      {result && (
+        <div className={cn("mt-2 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-2.5 text-[13px]", result.scanner ? "bg-ok/10" : "bg-warn/10")}>
+          {result.scanner ? <CircleCheck className="size-4 text-ok" /> : <ScanBarcode className="size-4 text-warn" />}
+          <b className="font-mono">{result.code}</b>
+          <span className="text-muted">
+            · {result.code.length} belgi · {result.scanner ? `skaner ishlayapti (${result.ms} ms/belgi)` : "qoʻlda yozilganga oʻxshaydi — skanerni ulab qayta urining"}
+          </span>
+        </div>
+      )}
+    </div>
   );
 }
 
