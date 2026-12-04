@@ -237,6 +237,13 @@
   .animate-pop {
     animation: ui-pop 280ms var(--ease-spring) both;
   }
+  /* iOS navigatsiyasi: keyingi sahifa o'ngdan kiradi, orqaga — chapdan */
+  .animate-push {
+    animation: ui-push 340ms var(--ease-out-soft) both;
+  }
+  .animate-pop-back {
+    animation: ui-pop-back 300ms var(--ease-out-soft) both;
+  }
   .stagger > * {
     animation: ui-rise 420ms var(--ease-out-soft) both;
   }
@@ -343,6 +350,26 @@
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-push {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ui-pop-back {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
   }
   to {
     opacity: 1;

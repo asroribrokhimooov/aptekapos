@@ -20,28 +20,28 @@ const NAV: NavGroup<Tab>[] = [
   {
     group: "Kundalik ish",
     items: [
-      { value: "overview", label: "Ish stoli", hint: "Holat, vazifalar, asosiy hisoblar", icon: LayoutDashboard, color: "#0a84ff" },
-      { value: "debts", label: "Qarzdorlik va materiallar", hint: "Debitorlar yoshi, kreditorlar", icon: Users, color: "#ff9f0a" },
-      { value: "shortages", label: "Kamomadlar", hint: "Javobgar shaxslar, undirish", icon: PackageX, color: "#ff453a" },
-      { value: "assets", label: "Asosiy vositalar", hint: "Jihozlar va amortizatsiya", icon: Building, color: "#8e8e93" },
+      { value: "overview", label: "Ish stoli", hint: "Holat, vazifalar, asosiy hisoblar", icon: LayoutDashboard },
+      { value: "debts", label: "Qarzdorlik va materiallar", hint: "Qarz yoshi, shubhali qarzlar, materiallar", icon: Users },
+      { value: "shortages", label: "Kamomadlar", hint: "Javobgar shaxslar, undirish", icon: PackageX },
+      { value: "assets", label: "Asosiy vositalar", hint: "Jihozlar va amortizatsiya", icon: Building },
     ],
   },
   {
     group: "Oy oxiri",
     items: [
-      { value: "close", label: "Oy yopish", hint: "Amortizatsiya, soliqlar, natija", icon: Lock, color: "#5e5ce6" },
-      { value: "check", label: "Tekshiruv", hint: "Balans va qoldiqlar mosligi", icon: ShieldCheck, color: "#30a14e" },
-      { value: "calendar", label: "Hisobot kalendari", hint: "Topshirish muddatlari", icon: CalendarClock, color: "#ff375f" },
+      { value: "close", label: "Oy yopish", hint: "Amortizatsiya, soliqlar, natija", icon: Lock },
+      { value: "check", label: "Tekshiruv", hint: "Balans va qoldiqlar mosligi", icon: ShieldCheck },
+      { value: "calendar", label: "Hisobot kalendari", hint: "Topshirish muddatlari", icon: CalendarClock },
     ],
   },
   {
     group: "Hisobotlar",
     items: [
-      { value: "forms", label: "Rasmiy shakllar", hint: "1, 2, 4, 5-shakllar (140-son)", icon: FileText, color: "#0a84ff" },
-      { value: "pnl", label: "Moliyaviy natijalar", hint: "Daromad, xarajat, foyda", icon: TrendingUp, color: "#30a14e" },
-      { value: "balance", label: "Balans (hisoblar)", hint: "Aktiv va passiv sanaga", icon: Scale, color: "#bf5af2" },
-      { value: "trial", label: "Aylanma-saldo", hint: "Hisoblar boʻyicha oborot", icon: FileSpreadsheet, color: "#64d2ff" },
-      { value: "journal", label: "Jurnal", hint: "Barcha provodkalar", icon: BookOpen, color: "#ac8e68" },
+      { value: "forms", label: "Rasmiy shakllar", hint: "1, 2, 4, 5-shakllar (140-son)", icon: FileText },
+      { value: "pnl", label: "Moliyaviy natijalar", hint: "Daromad, xarajat, foyda", icon: TrendingUp },
+      { value: "balance", label: "Balans (hisoblar)", hint: "Aktiv va passiv sanaga", icon: Scale },
+      { value: "trial", label: "Aylanma-saldo", hint: "Hisoblar boʻyicha oborot", icon: FileSpreadsheet },
+      { value: "journal", label: "Jurnal", hint: "Barcha provodkalar", icon: BookOpen },
     ],
   },
 ];
@@ -57,7 +57,7 @@ export default function AccountingPage() {
         title="Buxgalteriya"
         description="Har bir operatsiya ikki tomonlama provodka bilan avtomatik yoziladi (BHMS 21). Oy oxiri ishlari va hisobotlar buxgaltersiz tayyor"
       />
-      <div className="lg:grid lg:grid-cols-[264px_minmax(0,1fr)] lg:items-start lg:gap-6">
+      <div className="lg:grid lg:grid-cols-[212px_minmax(0,1fr)] lg:items-start lg:gap-8">
         <SectionNav label="Buxgalteriya boʻlimlari" groups={NAV} value={tab} onChange={setTab} />
         <div className="min-w-0">
           <SectionTitle item={item}>{WITH_RANGE.includes(tab) && <DateRange value={range} onChange={setRange} />}</SectionTitle>

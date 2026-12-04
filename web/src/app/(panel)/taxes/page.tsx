@@ -4,11 +4,11 @@ import { useState } from "react";
 import { Building, Calculator, ChevronDown, Coins, FileDown, HeartHandshake, Landmark, type LucideIcon, MapPinned, Percent, Plus, Receipt, TrendingUp, UserRound, Wallet } from "lucide-react";
 import Link from "next/link";
 import { api, REGIME_LABELS, type TaxRegime } from "@/lib/api";
-import { PharmaVatWarning } from "@/components/tax-notes";
+import { Note, PharmaVatWarning } from "@/components/tax-notes";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, currentPeriod, formatNumber, formatPrice } from "@/lib/utils";
-import { Badge, Button, Card, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, monthLabel, MonthInput, PageHeader, Segmented, Table, Td, Th, useToast } from "@/components/ui";
+import { Button, Card, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, MoneyInput, monthLabel, MonthInput, PageHeader, Segmented, Table, Td, Th, useToast } from "@/components/ui";
 
 type TaxItem = { type: string; label: string; base: number; baseLabel?: string; rate: number; amount: number; note: string; accrued: number | null; accruedAt: string | null; paid: number; auto?: boolean; manual?: boolean; outputVat?: number; inputVat?: number };
 type Threshold = { income: number; limit: number; pct: number; level: "ok" | "near" | "over"; regime: TaxRegime; bhm: number; bhmValue: number };
@@ -31,43 +31,42 @@ type Year = { year: number; months: { period: string; revenue: number; total: nu
 
 const monthName = monthLabel;
 
-/** Har soliq turi uchun belgi va rang (iOS uslubidagi rangli kvadrat). */
-const TAX_LOOK: Record<string, { icon: LucideIcon; color: string }> = {
-  turnover: { icon: Percent, color: "#0a84ff" },
-  vat: { icon: Receipt, color: "#5e5ce6" },
-  profit: { icon: TrendingUp, color: "#30a14e" },
-  pit: { icon: UserRound, color: "#ff9f0a" },
-  social: { icon: HeartHandshake, color: "#ff375f" },
-  sole_social: { icon: HeartHandshake, color: "#ff375f" },
-  property: { icon: Building, color: "#8e8e93" },
-  land: { icon: MapPinned, color: "#ac8e68" },
-  dividend: { icon: Coins, color: "#bf5af2" },
+/** Har soliq turi uchun belgi (rangsiz — sahifa sokin ko'rinsin). */
+const TAX_ICON: Record<string, LucideIcon> = {
+  turnover: Percent,
+  vat: Receipt,
+  profit: TrendingUp,
+  pit: UserRound,
+  social: HeartHandshake,
+  sole_social: HeartHandshake,
+  property: Building,
+  land: MapPinned,
+  dividend: Coins,
 };
-const lookOf = (type: string) => TAX_LOOK[type] ?? { icon: Landmark, color: "#64d2ff" };
 
 /** Aylanma solig'i chegarasi: yil boshidan daromad. 80% dan oshsa ogohlantiradi, 100% — QQSga o'tish vaqti. */
 function ThresholdCard({ t }: { t: Threshold }) {
   if (t.regime !== "turnover") return null;
   const pct = Math.min(100, t.pct);
   return (
-    <div className={cn("neu mb-4 rounded-[22px] p-5", t.level === "over" && "ring-2 ring-sale/40", t.level === "near" && "ring-2 ring-warn/40")}>
+    <section className="neu animate-rise mb-4 rounded-[24px] p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-[14px] font-medium">Aylanma soligʻi chegarasi (yil boshidan)</p>
+        <p className="text-[14px] font-medium">Aylanma soligʻi chegarasi</p>
         <p className="text-price text-[13px] text-muted">
-          {formatNumber(t.income)} / {formatNumber(t.limit)} soʻm · <b className={cn(t.level === "over" ? "text-sale" : t.level === "near" ? "text-warn" : "text-ink")}>{t.pct}%</b>
+          {formatNumber(t.income)} / {formatNumber(t.limit)} soʻm · <span className="font-medium text-ink">{t.pct}%</span>
         </p>
       </div>
-      <div className="neu-inset mt-3 h-2.5 overflow-hidden rounded-full" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Chegaraga nisbatan">
-        <div className={cn("h-full rounded-full", t.level === "over" ? "bg-sale" : t.level === "near" ? "bg-warn" : "bg-ok")} style={{ width: `${pct}%` }} />
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Chegaraga nisbatan">
+        <div className={cn("h-full rounded-full transition-[width] duration-500", t.level === "over" ? "bg-sale/80" : t.level === "near" ? "bg-warn/80" : "bg-ink/35")} style={{ width: `${Math.max(pct, 1)}%` }} />
       </div>
-      <p className="mt-2 text-[12px] text-muted">
+      <p className="mt-2 text-[12.5px] text-muted">
         {t.level === "over"
-          ? "Chegara oshdi: keyingi oydan QQS toʻlovchiga oʻtish kerak — buxgalter bilan rejimni Sozlamalar → Soliq rejimida almashtiring."
+          ? "Chegara oshdi: keyingi oydan QQS toʻlovchiga oʻtish kerak — rejimni Sozlamalar → Soliq rejimida almashtiring."
           : t.level === "near"
             ? "Chegaraga yaqinlashdingiz: QQSga oʻtishga tayyorlaning (kirim hisob-fakturalaridagi QQSni yigʻing)."
-            : `Chegara: ${formatNumber(t.bhm)} BHM × ${formatNumber(t.bhmValue)} soʻm. Qiymatlar Sozlamalar → Soliq rejimida.`}
+            : `Yil boshidan daromad. Chegara: ${formatNumber(t.bhm)} BHM × ${formatNumber(t.bhmValue)} soʻm.`}
       </p>
-    </div>
+    </section>
   );
 }
 
@@ -148,16 +147,16 @@ export default function TaxesPage() {
                   <p className="text-[13px] text-muted">{monthName(s.period)} · hisoblangan soliqlar</p>
                   <p className="text-price font-display mt-1 text-[clamp(28px,6vw,38px)] leading-none font-semibold">{formatPrice(s.total)}</p>
                   <PaidBar paid={s.paidTotal} total={s.total} />
-                  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line/60 pt-4 sm:grid-cols-4">
                     <Mini label="Oy tushumi" value={formatPrice(s.revenue)} hint="qaytarishlarsiz" />
                     <Mini label="Boshqa daromad" value={formatPrice(s.otherIncome)} />
-                    <Mini label="Byudjetga qarz" value={formatPrice(s.budgetDebt)} hint="641x, oy oxiriga" tone={s.budgetDebt > 0 ? "warn" : "ok"} />
-                    <Mini label="Fondlarga qarz" value={formatPrice(s.socialDebt)} hint="6520, 6521" tone={s.socialDebt > 0 ? "warn" : "ok"} />
+                    <Mini label="Byudjetga qarz" value={formatPrice(s.budgetDebt)} hint="641x, oy oxiriga" />
+                    <Mini label="Fondlarga qarz" value={formatPrice(s.socialDebt)} hint="6520, 6521" />
                   </div>
                 </section>
                 <section className="neu animate-rise rounded-[24px] p-5 md:p-6">
                   <div className="mb-3 flex items-center gap-3">
-                    <span className="grid size-9 place-items-center rounded-[10px] bg-[#30a14e] text-white">
+                    <span className="grid size-9 place-items-center rounded-full bg-sunken text-muted">
                       <FileDown className="size-[18px]" />
                     </span>
                     <span>
@@ -165,7 +164,7 @@ export default function TaxesPage() {
                       <p className="text-[12px] text-muted">soliq.uz tuzilmasida, Excel</p>
                     </span>
                   </div>
-                  <ul className="divide-y divide-line/60 overflow-hidden rounded-2xl bg-sunken/60">
+                  <ul className="divide-y divide-line/60">
                     {settings?.tax.regime === "turnover" ? (
                       <ReportRow title="Aylanma soligʻi" hint="Oylik hisob-kitob">
                         <ExportButton path="/api/accounting/statutory/aylanma" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
@@ -182,19 +181,15 @@ export default function TaxesPage() {
                 </section>
               </div>
 
-              {s.regime === "turnover" && s.entity === "llc" && (
-                <div className="mb-4">
-                  <PharmaVatWarning />
-                </div>
-              )}
+              {s.regime === "turnover" && s.entity === "llc" && <PharmaVatWarning className="mb-4" />}
               {s.esf && s.esf.count > 0 && (
-                <p className="mb-4 rounded-xl bg-warn/10 px-4 py-3 text-[13px]">
-                  <b className="text-warn">ESF tasdiqlanmagan:</b> shu oyda {s.esf.count} ta kirim, QQS {formatPrice(s.esf.vat)}. Kirim QQSni faqat tasdiqlangan elektron hisob-faktura boʻyicha hisobga olish mumkin —{" "}
-                  <Link href="/purchases" className="underline">
+                <Note title="ESF tasdiqlanmagan" className="mb-4">
+                  Shu oyda {s.esf.count} ta kirim, QQS {formatPrice(s.esf.vat)}. Kirim QQS faqat tasdiqlangan elektron hisob-faktura boʻyicha hisobga olinadi —{" "}
+                  <Link href="/purchases" className="text-ink underline underline-offset-2">
                     Kirimlar
                   </Link>{" "}
                   boʻlimida ESF raqami va holatini kiriting.
-                </p>
+                </Note>
               )}
               <ThresholdCard t={s.threshold} />
 
@@ -222,7 +217,7 @@ export default function TaxesPage() {
                         <span className="min-w-0 truncate">
                           <span className="text-price text-muted">{d.account}</span> {d.name.replace(/^Byudjetga qarz: /, "")}
                         </span>
-                        <b className={cn("text-price shrink-0", d.amount > 0 ? "text-warn" : "text-ok")}>{formatNumber(d.amount)}</b>
+                        <span className="text-price shrink-0 font-medium">{formatNumber(d.amount)}</span>
                       </li>
                     ))}
                   </ul>
@@ -290,22 +285,22 @@ function PaidBar({ paid, total }: { paid: number; total: number }) {
     <div className="mt-4">
       <div className="mb-1.5 flex justify-between text-[12.5px] text-muted">
         <span>
-          Toʻlangan: <b className="text-price text-ok">{formatPrice(paid)}</b>
+          Toʻlangan: <span className="text-price font-medium text-ink">{formatPrice(paid)}</span>
         </span>
         <span className="text-price">{pct}%</span>
       </div>
-      <div className="neu-inset h-2.5 overflow-hidden rounded-full" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Toʻlangan ulushi">
-        <div className="h-full rounded-full bg-ok transition-[width] duration-500" style={{ width: `${pct}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Toʻlangan ulushi">
+        <div className="h-full rounded-full bg-ok/70 transition-[width] duration-500" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
-function Mini({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: "ok" | "warn" }) {
+function Mini({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="min-w-0 rounded-2xl bg-sunken/60 px-3 py-2.5">
+    <div className="min-w-0">
       <p className="truncate text-[12px] text-muted">{label}</p>
-      <p className={cn("text-price mt-0.5 truncate text-[15px] font-medium", tone === "warn" && "text-warn", tone === "ok" && "text-ok")}>{value}</p>
+      <p className="text-price mt-0.5 truncate text-[15px] font-medium">{value}</p>
       {hint && <p className="truncate text-[11.5px] text-muted">{hint}</p>}
     </div>
   );
@@ -325,8 +320,7 @@ function ReportRow({ title, hint, children }: { title: string; hint: string; chi
 
 /** Bitta soliq: summa, asos va stavka, holat (yozilmagan / yozilgan / to'langan) va amallar. */
 function TaxCard({ i, busy, onAccrue, onPay }: { i: TaxItem; busy: boolean; onAccrue: () => void; onPay: () => void }) {
-  const look = lookOf(i.type);
-  const Icon = look.icon;
+  const Icon = TAX_ICON[i.type] ?? Landmark;
   const stale = i.accrued !== null && !i.auto && i.accrued !== i.amount;
   const due = i.accrued ?? i.amount;
   const left = Math.max(0, due - i.paid);
@@ -334,33 +328,33 @@ function TaxCard({ i, busy, onAccrue, onPay }: { i: TaxItem; busy: boolean; onAc
   return (
     <section className="neu lift flex min-w-0 flex-col rounded-[22px] p-4">
       <div className="flex items-start gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-[11px] text-white" style={{ background: look.color }}>
-          <Icon className="size-5" strokeWidth={2.1} />
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted">
+          <Icon className="size-[18px]" strokeWidth={1.9} />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] leading-tight font-medium">{i.label}</span>
           <span className="mt-0.5 block text-[12px] text-muted">{i.note}</span>
         </span>
-        {i.accrued === null ? <Badge tone="warn">yozilmagan</Badge> : i.paid > 0 && left === 0 ? <Badge tone="ok">toʻlangan</Badge> : stale ? <Badge tone="accent">qayta hisoblang</Badge> : <Badge>yozilgan</Badge>}
+        <Status kind={i.accrued === null ? "none" : i.paid > 0 && left === 0 ? "paid" : stale ? "stale" : "accrued"} />
       </div>
-      <p className="text-price font-display mt-4 text-[24px] leading-none font-semibold">{formatNumber(i.amount)}</p>
+      <p className="text-price mt-4 text-[22px] leading-none font-semibold">{formatNumber(i.amount)}</p>
       <p className="mt-1.5 text-[12.5px] text-muted">
         Asos: <span className="text-price text-ink">{formatNumber(i.base)}</span>
         {i.baseLabel && <> ({i.baseLabel})</>}
         {i.rate ? <> · stavka {i.rate}%</> : null}
       </p>
       {i.accrued !== null && (
-        <p className={cn("mt-0.5 text-[12.5px] text-muted", stale && "text-warn")}>
+        <p className="mt-0.5 text-[12.5px] text-muted">
           Yozilgan: <span className="text-price">{formatNumber(i.accrued)}</span>
         </p>
       )}
       <div className="mt-3">
-        <div className="neu-inset h-1.5 overflow-hidden rounded-full" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${i.label}: toʻlangan ulushi`}>
-          <div className="h-full rounded-full bg-ok" style={{ width: `${pct}%` }} />
+        <div className="h-1 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${i.label}: toʻlangan ulushi`}>
+          <div className="h-full rounded-full bg-ok/70" style={{ width: `${pct}%` }} />
         </div>
         <p className="mt-1 flex justify-between text-[12px] text-muted">
           <span>
-            Toʻlangan: <span className={cn("text-price", i.paid > 0 && "text-ok")}>{i.paid ? formatNumber(i.paid) : "—"}</span>
+            Toʻlangan: <span className="text-price text-ink">{i.paid ? formatNumber(i.paid) : "—"}</span>
           </span>
           {left > 0 && <span className="text-price">qoldi {formatNumber(left)}</span>}
         </p>
@@ -376,6 +370,22 @@ function TaxCard({ i, busy, onAccrue, onPay }: { i: TaxItem; busy: boolean; onAc
         </Button>
       </div>
     </section>
+  );
+}
+
+/** Holat: kichik nuqta va so'z — rangli «badge»larsiz. */
+function Status({ kind }: { kind: "none" | "accrued" | "stale" | "paid" }) {
+  const map = {
+    none: { label: "yozilmagan", dot: "bg-muted/50" },
+    accrued: { label: "yozilgan", dot: "bg-brass" },
+    stale: { label: "qayta hisoblang", dot: "bg-warn" },
+    paid: { label: "toʻlangan", dot: "bg-ok" },
+  }[kind];
+  return (
+    <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted">
+      <span className={cn("size-1.5 rounded-full", map.dot)} aria-hidden />
+      {map.label}
+    </span>
   );
 }
 

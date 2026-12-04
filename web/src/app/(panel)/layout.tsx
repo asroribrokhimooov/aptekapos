@@ -425,10 +425,17 @@ function ScrollNav({ children }: { children: React.ReactNode }) {
     for (const child of Array.from(el.children)) ro.observe(child);
     return () => ro.disconnect();
   }, [update, children]);
+  const pathname = usePathname();
   useEffect(() => {
-    // Faol bo'lim ko'rinmay qolsa — unga aylantiriladi
-    ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
-  });
+    // Faqat sahifa almashganda: faol bo'lim ko'rinmay qolsa — unga aylantiriladi.
+    // Har renderda emas, aks holda foydalanuvchi aylantirgan menyu orqaga sakraydi.
+    const el = ref.current;
+    const active = el?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!el || !active) return;
+    const box = el.getBoundingClientRect();
+    const r = active.getBoundingClientRect();
+    if (r.top < box.top || r.bottom > box.bottom) el.scrollTop += r.top - box.top - (box.height - r.height) / 2;
+  }, [pathname]);
   return (
     <nav
       ref={ref}

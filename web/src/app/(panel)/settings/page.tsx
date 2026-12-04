@@ -37,7 +37,7 @@ import { PrintArea } from "@/components/receipt";
 import { PharmaVatWarning } from "@/components/tax-notes";
 import { TelegramIcon } from "@/components/telegram-icon";
 import { telegramConfig, telegramSignIn } from "@/lib/telegram";
-import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, Loading, MoneyInput, PageHeader, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
+import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, Loading, MoneyInput, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
 
@@ -49,14 +49,14 @@ export default function SettingsPage() {
   );
 }
 
-type NavItem = { key: string; label: string; hint: string; icon: LucideIcon; color: string; owner?: boolean };
+type NavItem = { key: string; label: string; hint: string; icon: LucideIcon; color: string; owner?: boolean; detail?: (s: Settings | null | undefined) => string };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Shaxsiy", items: [{ key: "profile", label: "Profil va xavfsizlik", hint: "Ism, login, parol, PIN, sessiyalar", icon: UserRound, color: "#8e8e93" }] },
   {
     group: "Apteka",
     items: [
       { key: "pharmacy", label: "Rekvizitlar", hint: "Nomi, STIR, manzil, chek matni", icon: Building2, color: "#0a84ff", owner: true },
-      { key: "tax", label: "Soliq rejimi", hint: "Aylanma, QQS, stavkalar", icon: Landmark, color: "#30a14e", owner: true },
+      { key: "tax", label: "Soliq rejimi", hint: "Aylanma, QQS, stavkalar", icon: Landmark, color: "#30a14e", owner: true, detail: (s) => (s ? (s.tax.regime === "turnover" ? "Aylanma" : s.tax.regime === "vat" ? "QQS" : "Soddalashtirilgan QQS") : "") },
       { key: "acquiring", label: "Karta va Click/Payme", hint: "Ekvayring komissiyasi", icon: CreditCard, color: "#ff9f0a", owner: true },
       { key: "stock", label: "Ombor va nasiya", hint: "Ustama, yaxlitlash, qarz limiti", icon: Package, color: "#a2845e", owner: true },
     ],
@@ -66,7 +66,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { key: "pos", label: "Kassa", hint: "Chegirma, qaytarish, chek", icon: ShoppingCart, color: "#00a5a0", owner: true },
       { key: "devices", label: "Qurilmalar", hint: "Printer, skaner, terminal, pul qutisi", icon: Printer, color: "#5e5ce6", owner: true },
-      { key: "fiscal", label: "Fiskal apparat", hint: "ERA (PAX A930), ixtiyoriy", icon: ReceiptText, color: "#ff375f", owner: true },
+      { key: "fiscal", label: "Fiskal apparat", hint: "ERA (PAX A930), ixtiyoriy", icon: ReceiptText, color: "#ff375f", owner: true, detail: (s) => (s ? (s.fiscal.mode === "off" ? "Oʻchiq" : s.fiscal.mode === "api" ? "ERA·API" : "Qoʻlda") : "") },
     ],
   },
   {
@@ -89,8 +89,8 @@ function SettingsShell() {
   const all = groups.flatMap((g) => g.items);
   const param = params.get("s");
   const active = all.find((i) => i.key === param) ?? null;
-  const shown = active ?? all[0];
-  const go = (key: string | null) => router.replace(key ? `/settings?s=${key}` : "/settings", { scroll: false });
+  // Bo'limga kirish tarixga yoziladi — brauzerning «orqaga» tugmasi ham ro'yxatga qaytaradi
+  const go = (key: string | null) => router.push(key ? `/settings?s=${key}` : "/settings");
   const needle = q.trim().toLowerCase();
 
   const panel = (key: string) => {
@@ -121,87 +121,76 @@ function SettingsShell() {
     return null;
   };
 
-  return (
-    <>
-      <PageHeader title="Sozlamalar" description={owner ? "Apteka, kassa, qurilmalar, soliq va bildirishnomalar — hammasi bir joyda" : "Profilingiz, parol va PIN kod"} />
-      <div className="grid items-start gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-        {/* Chap ustun: iOS uslubidagi guruhlangan ro'yxat. Telefonda — bo'lim tanlanmaguncha faqat ro'yxat */}
-        <nav className={cn("flex flex-col gap-5 lg:sticky lg:top-4", active && "hidden lg:flex")} aria-label="Sozlamalar boʻlimlari">
-          <div className="flex items-center gap-3 rounded-3xl bg-raised p-4 shadow-soft-sm">
-            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-brass text-[18px] font-semibold text-surface">{(me?.fullName || me?.username || "?").trim().charAt(0).toUpperCase()}</span>
-            <span className="min-w-0">
-              <span className="block truncate font-medium">{me?.fullName || me?.username}</span>
-              <span className="block truncate text-[12.5px] text-muted">
-                {me ? roleLabel[me.role] : ""}
-                {settings?.pharmacy.name ? ` · ${settings.pharmacy.name}` : ""}
-              </span>
-            </span>
-          </div>
-          {all.length > 4 && (
-            <div className="relative">
-              <Search className="absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sozlamani qidirish" aria-label="Sozlamani qidirish" className="h-10 rounded-xl pl-10 text-[14px]" />
-            </div>
-          )}
-          {groups.map((g) => {
-            const items = g.items.filter((i) => !needle || `${i.label} ${i.hint}`.toLowerCase().includes(needle));
-            if (!items.length) return null;
-            return (
-              <section key={g.group}>
-                <h2 className="mb-1.5 px-4 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">{g.group}</h2>
-                <ul className="overflow-hidden rounded-2xl bg-raised shadow-soft-sm">
-                  {items.map((i, idx) => {
-                    const on = shown?.key === i.key;
-                    return (
-                      <li key={i.key}>
-                        <button
-                          type="button"
-                          onClick={() => go(i.key)}
-                          aria-current={on ? "page" : undefined}
-                          className={cn("flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors", on ? "bg-brass/12" : "hover:bg-sunken")}
-                        >
-                          <span className="grid size-8 shrink-0 place-items-center rounded-[9px] text-white shadow-[inset_0_-1px_0_rgba(0,0,0,0.12)]" style={{ background: i.color }}>
-                            <i.icon className="size-[18px]" strokeWidth={2.1} />
-                          </span>
-                          <span className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch py-0.5", idx > 0 && "")}>
-                            <span className="min-w-0 flex-1">
-                              <span className={cn("block truncate text-[14.5px]", on && "font-medium")}>{i.label}</span>
-                              <span className="block truncate text-[12px] text-muted">{i.hint}</span>
-                            </span>
-                            <ChevronRight className="size-4 shrink-0 text-muted/70" />
-                          </span>
-                        </button>
-                        {idx < items.length - 1 && <div className="ml-[60px] border-b border-line/60" />}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
-          {!owner && me && <p className="px-4 text-[13px] text-muted">Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
-        </nav>
-        <div className={cn("min-w-0", !active && "hidden lg:block")}>
-          {active && (
-            <button type="button" onClick={() => go(null)} className="mb-3 flex cursor-pointer items-center gap-1 text-[15px] text-brass lg:hidden">
-              <ChevronLeft className="size-5" /> Sozlamalar
-            </button>
-          )}
-          {shown && (
-            <div className="mb-4 flex items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-[11px] text-white" style={{ background: shown.color }}>
-                <shown.icon className="size-5" strokeWidth={2.1} />
-              </span>
-              <span>
-                <h2 className="font-display text-[22px] leading-tight font-semibold">{shown.label}</h2>
-                <p className="text-[13px] text-muted">{shown.hint}</p>
-              </span>
-            </div>
-          )}
-          <div className="settings-pane flex flex-col gap-6">{shown && panel(shown.key)}</div>
-        </div>
+  const initial = (me?.fullName || me?.username || "?").trim().charAt(0).toUpperCase();
+
+  // Bo'lim sahifasi (iOS: «‹ Sozlamalar» orqaga, katta sarlavha, ostida guruhlar)
+  if (active) {
+    return (
+      <div key={active.key} className="animate-push mx-auto w-full max-w-[720px]">
+        <button type="button" onClick={() => go(null)} className="-ml-1.5 mb-2 flex h-10 cursor-pointer items-center gap-0.5 rounded-full pr-3 pl-1 text-[16px] text-brass transition-opacity hover:opacity-70">
+          <ChevronLeft className="size-[22px]" strokeWidth={2.2} /> Sozlamalar
+        </button>
+        <h1 className="text-display mb-1 text-[30px] leading-tight">{active.label}</h1>
+        <p className="mb-6 text-[14px] text-muted">{active.hint}</p>
+        <div className="settings-pane flex flex-col gap-6">{panel(active.key)}</div>
       </div>
-    </>
+    );
+  }
+
+  // Bosh ro'yxat (iOS Settings)
+  return (
+    <div className="animate-pop-back mx-auto w-full max-w-[720px]">
+      <h1 className="text-display mb-4 text-[32px] leading-tight">Sozlamalar</h1>
+      {all.length > 4 && (
+        <div className="relative mb-6">
+          <Search className="absolute top-1/2 left-3 size-[17px] -translate-y-1/2 text-muted" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Qidirish" aria-label="Sozlamani qidirish" className="h-10 rounded-xl border-0 bg-sunken pl-9 text-[15px] shadow-none" />
+        </div>
+      )}
+
+      {!needle && (
+        <button type="button" onClick={() => go("profile")} className="mb-8 flex w-full cursor-pointer items-center gap-3.5 rounded-2xl bg-raised px-4 py-3.5 text-left shadow-soft-sm transition-colors hover:bg-sunken">
+          <span className="grid size-14 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#8e8e93] text-[22px] font-medium text-white">{initial}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[18px] font-medium">{me?.fullName || me?.username}</span>
+            <span className="block truncate text-[13px] text-muted">
+              {me ? roleLabel[me.role] : ""}
+              {settings?.pharmacy.name ? ` · ${settings.pharmacy.name}` : ""} · login, parol, PIN
+            </span>
+          </span>
+          <ChevronRight className="size-[18px] shrink-0 text-muted/60" />
+        </button>
+      )}
+
+      <div className="flex flex-col gap-8">
+        {groups.map((g) => {
+          const items = g.items.filter((i) => (needle ? `${i.label} ${i.hint}`.toLowerCase().includes(needle) : i.key !== "profile"));
+          if (!items.length) return null;
+          return (
+            <section key={g.group} aria-label={g.group}>
+              <ul className="overflow-hidden rounded-2xl bg-raised shadow-soft-sm">
+                {items.map((i, idx) => (
+                  <li key={i.key}>
+                    <button type="button" onClick={() => go(i.key)} className="group flex min-h-12 w-full cursor-pointer items-center gap-3.5 pl-4 text-left transition-colors hover:bg-sunken active:bg-sunken">
+                      <span className="grid size-[30px] shrink-0 place-items-center rounded-[8px] text-white" style={{ background: i.color }}>
+                        <i.icon className="size-[18px]" strokeWidth={2} />
+                      </span>
+                      <span className={cn("flex min-h-12 min-w-0 flex-1 items-center gap-2 self-stretch pr-4", idx > 0 && "border-t border-line/60")}>
+                        <span className="min-w-0 flex-1 truncate text-[15.5px]">{i.label}</span>
+                        {i.detail?.(settings) && <span className="max-w-[45%] shrink-0 truncate text-[14.5px] text-muted">{i.detail(settings)}</span>}
+                        <ChevronRight className="size-[18px] shrink-0 text-muted/50" />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+        {needle && !groups.some((g) => g.items.some((i) => `${i.label} ${i.hint}`.toLowerCase().includes(needle))) && <p className="py-8 text-center text-[15px] text-muted">Hech narsa topilmadi</p>}
+      </div>
+      {!owner && me && <p className="mt-6 px-4 text-[13px] text-muted">Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
+    </div>
   );
 }
 
@@ -595,7 +584,7 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
                 key={p.label}
                 type="button"
                 onClick={() => set("turnoverRate", p.rate)}
-                className={cn("min-h-10 rounded-full px-3.5 py-1.5 text-left text-[12.5px] shadow-soft-sm", f.turnoverRate === p.rate ? "bg-brass text-[#0d2321]" : "bg-raised")}
+                className={cn("min-h-10 rounded-full px-3.5 py-1.5 text-left text-[12.5px] shadow-soft-sm", f.turnoverRate === p.rate ? "bg-ink text-inverse" : "bg-raised hover:bg-sunken")}
               >
                 <b>{p.rate}%</b> — {p.label}
               </button>

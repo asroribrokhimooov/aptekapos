@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, ArrowRight, Boxes, CalendarCheck2, CheckCircle2, FileSpreadsheet, FileText, HandCoins, Landmark, Plus, ShieldAlert, Users, Wallet, type LucideIcon } from "lucide-react";
+import { CalendarCheck2, CheckCircle2, ChevronRight, FileSpreadsheet, FileText, Plus } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { useData } from "@/lib/use-data";
 import { useSession } from "@/lib/session";
@@ -29,7 +29,6 @@ type Shortage = { id: number; createdAt: string; source: string; sourceLabel: st
 type Asset = { id: number; name: string; inventoryNo: string; account: string; accountName: string; expenseAccount: string; cost: number; salvage: number; lifeMonths: number; acquiredAt: string; accumulated: number; residual: number; monthly: number; status: "active" | "disposed"; disposedAt: string | null; note: string };
 type Employee = { id: number; fullName: string };
 
-const GROUP_ICONS: Record<string, LucideIcon> = { goods: Boxes, staff: Users, partners: HandCoins, taxes: Landmark, losses: ShieldAlert };
 const MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 export const periodLabel = (p: string) => {
   const [y, m] = p.split("-").map(Number);
@@ -65,26 +64,26 @@ export function ReportPack({ range }: { range: Range }) {
     { key: "custom", label: "Tanlangan davr", hint: `${formatDate(range.from)} — ${formatDate(range.to)}`, range },
   ];
   return (
-    <Card title="Tayyor hisobotlar to‘plami">
-      <p className="-mt-2 mb-4 text-[13px] text-muted">Balans (1-shakl), moliyaviy natijalar (2-shakl), aylanma-saldo, hisob guruhlari, kamomadlar, asosiy vositalar — bitta faylda. Telegram botda ham: «📒 Buxgalteriya».</p>
-      <div className="flex flex-col gap-2">
+    <Card title="Tayyor hisobotlar">
+      <p className="-mt-2 mb-3 text-[13px] text-muted">Balans, moliyaviy natijalar, aylanma-saldo, kamomadlar va asosiy vositalar — bitta faylda. Telegram botda ham bor.</p>
+      <ul className="divide-y divide-line/60">
         {rows.map((r) => (
-          <div key={r.key} className="neu-inset flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-[14px] font-medium">{r.label}</p>
-              <p className="text-[12px] text-muted">{r.hint}</p>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="soft" className="h-9 px-4" busy={busy === r.key + "pdf"} onClick={() => get(r.key, r.range, "pdf")}>
+          <li key={r.key} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-0">
+            <span className="min-w-0">
+              <span className="block text-[14px] font-medium">{r.label}</span>
+              <span className="block text-[12.5px] text-muted">{r.hint}</span>
+            </span>
+            <span className="flex gap-1.5">
+              <Button variant="ghost" className="h-9 px-3" busy={busy === r.key + "pdf"} onClick={() => get(r.key, r.range, "pdf")}>
                 {busy !== r.key + "pdf" && <FileText />} PDF
               </Button>
-              <Button variant="soft" className="h-9 px-4" busy={busy === r.key + "xlsx"} onClick={() => get(r.key, r.range, "xlsx")}>
+              <Button variant="ghost" className="h-9 px-3" busy={busy === r.key + "xlsx"} onClick={() => get(r.key, r.range, "xlsx")}>
                 {busy !== r.key + "xlsx" && <FileSpreadsheet />} Excel
               </Button>
-            </div>
-          </div>
+            </span>
+          </li>
         ))}
-      </div>
+      </ul>
     </Card>
   );
 }
@@ -94,111 +93,112 @@ export function ReportPack({ range }: { range: Range }) {
 export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range; onTab: (t: string) => void; onAccount: (code: string) => void }) {
   const ov = useData(() => api.get<Overview>("/api/accounting/overview"), []);
   const groups = useData(() => api.get<{ groups: Group[] }>("/api/accounting/groups", range), [range.from, range.to]);
+  const [groupKey, setGroupKey] = useState<string | null>(null);
   const o = ov.data;
+  const list = groups.data?.groups ?? [];
+  const g = list.find((x) => x.key === groupKey) ?? list[0];
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       <ErrorNote message={ov.error || groups.error} />
       {o ? (
-        <div className="stagger grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <TaskTile
-            icon={CalendarCheck2}
+        <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-4">
+          <Metric
             label="Oy yopilishi"
             value={o.previousClosed ? "Yopilgan" : "Kutilmoqda"}
-            hint={o.previousClosed ? `${periodLabel(o.previousPeriod)} · ${o.lastClose?.auto ? "avtomatik" : "qoʻlda"}` : `${periodLabel(o.previousPeriod)} — ${o.settings.autoClose ? "tez orada avtomatik" : "qoʻlda yoping"}`}
-            tone={o.previousClosed ? "ok" : "warn"}
+            hint={o.previousClosed ? `${periodLabel(o.previousPeriod)} · ${o.lastClose?.auto ? "avtomatik" : "qoʻlda"}` : `${periodLabel(o.previousPeriod)} · ${o.settings.autoClose ? "avtomatik yopiladi" : "qoʻlda yoping"}`}
+            dot={o.previousClosed ? "ok" : "warn"}
             onClick={() => onTab("close")}
           />
-          <TaskTile icon={ShieldAlert} label="Hal qilinmagan kamomad" value={formatPrice(o.shortages.amount)} hint={o.shortages.count ? `${o.shortages.count} ta — aybdorni belgilang` : "Kamomad yoʻq"} tone={o.shortages.count ? "bad" : "ok"} onClick={() => onTab("shortages")} />
-          <TaskTile icon={AlertTriangle} label="Shubhali qarzlar" value={formatPrice(o.doubtful.amount)} hint={`${o.doubtful.count} ta mijoz · ${o.settings.doubtfulDays}+ kun`} tone={o.doubtful.count ? "warn" : "ok"} onClick={() => onTab("debts")} />
-          <TaskTile icon={Landmark} label="Asosiy vositalar" value={formatPrice(o.assets.residual)} hint={`${o.assets.count} ta · qoldiq qiymat`} onClick={() => onTab("assets")} />
-          <TaskTile icon={Wallet} label="Xodimlarga avans (4210)" value={formatPrice(o.advances)} hint="Oylikdan avtomatik ushlanadi" />
-          <TaskTile icon={Users} label="Xodimlar qarzi (4710)" value={formatPrice(o.employeeDebts)} hint="Qarz va kamomad" />
-          <TaskTile icon={HandCoins} label="Yetkazib beruvchiga boʻnak (4310)" value={formatPrice(o.supplierPrepaid)} hint="Keyingi kirimda yopiladi" />
-          <TaskTile icon={Boxes} label="Tovar hisobi" value={o.goodsAccount} hint={o.goodsAccount === "2920" ? "Chakana savdodagi tovarlar" : "Ombordagi tovarlar"} />
-        </div>
+          <Metric label="Kamomad" value={formatPrice(o.shortages.amount)} hint={o.shortages.count ? `${o.shortages.count} ta hal qilinmagan` : "yoʻq"} dot={o.shortages.count ? "bad" : undefined} onClick={() => onTab("shortages")} />
+          <Metric label="Shubhali qarzlar" value={formatPrice(o.doubtful.amount)} hint={`${o.doubtful.count} ta mijoz · ${o.settings.doubtfulDays}+ kun`} dot={o.doubtful.count ? "warn" : undefined} onClick={() => onTab("debts")} />
+          <Metric label="Asosiy vositalar" value={formatPrice(o.assets.residual)} hint={`${o.assets.count} ta · qoldiq qiymat`} onClick={() => onTab("assets")} />
+          <Metric label="Xodimlarga avans" value={formatPrice(o.advances)} hint="4210 · oylikdan ushlanadi" />
+          <Metric label="Xodimlar qarzi" value={formatPrice(o.employeeDebts)} hint="4710 · qarz va kamomad" />
+          <Metric label="Yetkazib beruvchiga boʻnak" value={formatPrice(o.supplierPrepaid)} hint="4310 · keyingi kirimda yopiladi" />
+          <Metric label="Tovar hisobi" value={o.goodsAccount} hint={o.goodsAccount === "2920" ? "Chakana savdodagi tovarlar" : "Ombordagi tovarlar"} />
+        </section>
       ) : (
         <Loading rows={2} />
       )}
-      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-6">
-          {groups.loading && !groups.data ? (
-            <Loading />
-          ) : (
-            groups.data?.groups.map((g) => {
-              const Icon = GROUP_ICONS[g.key] ?? Boxes;
-              return (
-                <Card
-                  key={g.key}
-                  title={
-                    <span className="flex items-center gap-2.5">
-                      <span className="neu-inset grid size-8 place-items-center rounded-full text-brass">
-                        <Icon className="size-4" />
-                      </span>
-                      {g.title}
-                    </span>
-                  }
-                >
-                  <Table>
-                    <thead>
-                      <tr>
-                        <Th>Hisob</Th>
-                        <Th right>Boshida</Th>
-                        <Th right>Debet</Th>
-                        <Th right>Kredit</Th>
-                        <Th right>Qoldiq</Th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {g.accounts.map((a) => (
-                        <tr key={a.code} onClick={() => onAccount(a.code)} className="cursor-pointer">
-                          <Td className="min-w-64">
-                            <span className="text-price mr-2 text-muted">{a.code}</span>
-                            {a.name}
-                          </Td>
-                          <Td right className="text-muted">
-                            {a.opening ? formatNumber(a.type === "L" || a.type === "C" ? -a.opening : a.opening) : "—"}
-                          </Td>
-                          <Td right>{a.debit ? formatNumber(a.debit) : ""}</Td>
-                          <Td right>{a.credit ? formatNumber(a.credit) : ""}</Td>
-                          <Td right className={cn("font-medium", sideAmount(a) < 0 && "text-sale")}>
-                            {formatNumber(sideAmount(a))}
-                          </Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                </Card>
-              );
-            })
-          )}
-        </div>
-        <div className="flex flex-col gap-6">
-          <ReportPack range={range} />
-          <QuickOps onDone={ov.reload} />
-        </div>
+
+      <Card
+        title="Asosiy hisoblar"
+        actions={
+          list.length > 1 && g ? (
+            <Segmented label="Hisob guruhi" value={g.key} onChange={setGroupKey} options={list.map((x) => ({ value: x.key, label: GROUP_SHORT[x.key] ?? x.title }))} />
+          ) : undefined
+        }
+      >
+        {groups.loading && !groups.data ? (
+          <Loading />
+        ) : !g ? (
+          <Empty>Maʼlumot yoʻq</Empty>
+        ) : (
+          <div key={g.key} className="animate-fade">
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Hisob</Th>
+                  <Th right>Boshida</Th>
+                  <Th right>Debet</Th>
+                  <Th right>Kredit</Th>
+                  <Th right>Qoldiq</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {g.accounts.map((a) => (
+                  <tr key={a.code} onClick={() => onAccount(a.code)} className="cursor-pointer">
+                    <Td className="min-w-56">
+                      <span className="text-price mr-2 text-muted">{a.code}</span>
+                      {a.name}
+                    </Td>
+                    <Td right className="text-muted">
+                      {a.opening ? formatNumber(a.type === "L" || a.type === "C" ? -a.opening : a.opening) : "—"}
+                    </Td>
+                    <Td right>{a.debit ? formatNumber(a.debit) : ""}</Td>
+                    <Td right>{a.credit ? formatNumber(a.credit) : ""}</Td>
+                    <Td right className={cn("font-medium", sideAmount(a) < 0 && "text-sale")}>
+                      {formatNumber(sideAmount(a))}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <p className="mt-3 text-[12px] text-muted">Hisob ustiga bosing — kartochkasi (barcha provodkalar) ochiladi.</p>
+          </div>
+        )}
+      </Card>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
+        <ReportPack range={range} />
+        <QuickOps onDone={ov.reload} />
       </div>
     </div>
   );
 }
 
-function TaskTile({ icon: Icon, label, value, hint, tone, onClick }: { icon: LucideIcon; label: string; value: string; hint?: string; tone?: "ok" | "bad" | "warn"; onClick?: () => void }) {
+const GROUP_SHORT: Record<string, string> = { goods: "Tovar", staff: "Xodimlar", partners: "Hamkorlar", taxes: "Soliqlar", losses: "Xarajatlar" };
+
+/** Ko'rsatkich katakchasi: sokin fon, rang faqat kichik nuqtada (holat). */
+function Metric({ label, value, hint, dot, onClick }: { label: string; value: string; hint?: string; dot?: "ok" | "bad" | "warn"; onClick?: () => void }) {
   const body = (
     <>
-      <span className={cn("neu-inset grid size-9 place-items-center rounded-full", tone === "bad" ? "text-sale" : tone === "ok" ? "text-ok" : tone === "warn" ? "text-warn" : "text-brass")}>
-        <Icon className="size-4" />
+      <span className="flex items-center gap-1.5 text-[12.5px] text-muted">
+        {dot && <span className={cn("size-1.5 rounded-full", dot === "ok" ? "bg-ok" : dot === "bad" ? "bg-sale" : "bg-warn")} aria-hidden />}
+        {label}
       </span>
-      <p className="mt-3 text-[12.5px] text-muted">{label}</p>
-      <p className={cn("text-price text-title mt-0.5 truncate text-[19px]", tone === "bad" && "text-sale")}>{value}</p>
-      {hint && <p className="mt-0.5 truncate text-[12px] text-muted">{hint}</p>}
-      {onClick && <ArrowRight className="absolute top-4 right-4 size-4 text-muted opacity-0 transition-opacity group-hover:opacity-100" />}
+      <span className="text-price mt-1 block truncate text-[18px] font-medium">{value}</span>
+      {hint && <span className="mt-0.5 block truncate text-[12px] text-muted">{hint}</span>}
+      {onClick && <ChevronRight className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted/60 transition-transform group-hover:translate-x-0.5" aria-hidden />}
     </>
   );
+  const cls = "relative min-w-0 bg-raised px-4 py-3.5 pr-8 text-left";
   return onClick ? (
-    <button type="button" onClick={onClick} className="neu lift group relative cursor-pointer rounded-[20px] p-4 text-left">
+    <button type="button" onClick={onClick} className={cn(cls, "group cursor-pointer transition-colors hover:bg-sunken")}>
       {body}
     </button>
   ) : (
-    <div className="neu lift relative rounded-[20px] p-4">{body}</div>
+    <div className={cls}>{body}</div>
   );
 }
 
@@ -248,18 +248,20 @@ function QuickOps({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <Card title="Tezkor buxgalteriya operatsiyalari">
-      <div className="flex flex-col gap-1.5">
+    <Card title="Tezkor operatsiyalar">
+      <ul className="-mx-2 divide-y divide-line/60">
         {OPS.map((o) => (
-          <button key={o.kind} type="button" onClick={() => open(o)} className="neu-press group flex cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left">
-            <span className="min-w-0">
-              <span className="block text-[14px] font-medium">{o.label}</span>
-              <span className="block truncate text-[12px] text-muted">{o.hint}</span>
-            </span>
-            <Plus className="size-4 shrink-0 text-muted transition-transform group-hover:rotate-90" />
-          </button>
+          <li key={o.kind}>
+            <button type="button" onClick={() => open(o)} className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-sunken">
+              <span className="min-w-0">
+                <span className="block text-[14px]">{o.label}</span>
+                <span className="block truncate text-[12px] text-muted">{o.hint}</span>
+              </span>
+              <Plus className="size-4 shrink-0 text-muted transition-transform group-hover:rotate-90" />
+            </button>
+          </li>
         ))}
-      </div>
+      </ul>
       <Modal
         open={!!op}
         onClose={() => setOp(null)}
@@ -707,144 +709,143 @@ function DisposeModal({ a, onClose, onDone }: { a: Asset; onClose: () => void; o
 
 type AgingData = { buckets: string[]; totals: number[]; total: number; items: { id: number; name: string; phone: string; debt: number; buckets: number[]; oldest: number }[] };
 
-/** Debitorlik qarzining yoshi (har nasiya cheki bo'yicha, FIFO): rezerv faqat eskirgan qismga hosil qilinadi. */
-function Aging() {
-  const data = useData(() => api.get<AgingData>("/api/accounting/aging"), []);
-  const a = data.data;
-  const tones = ["", "", "text-warn", "text-sale"];
-  return (
-    <Card title="Debitorlar yoshi (aging)" className="xl:col-span-2" actions={<ExportButton path="/api/accounting/aging" />}>
-      <ErrorNote message={data.error} />
-      {a && (
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-          {a.buckets.map((b, i) => (
-            <Stat key={b} label={`${b} kun`} value={formatPrice(a.totals[i])} tone={i >= 2 && a.totals[i] ? (i === 3 ? "bad" : "warn") : undefined} />
-          ))}
-        </div>
-      )}
-      {data.loading && !a ? (
-        <Loading />
-      ) : !a?.items.length ? (
-        <Empty>Mijozlarda qarz yoʻq</Empty>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>Mijoz</Th>
-              <Th right>Qarz</Th>
-              {a.buckets.map((b) => (
-                <Th key={b} right>
-                  {b}
-                </Th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {a.items.map((c) => (
-              <tr key={c.id}>
-                <Td>
-                  <span className="block font-medium">{c.name}</span>
-                  <span className="block text-[12px] text-muted">eng eskisi {c.oldest} kun</span>
-                </Td>
-                <Td right className="font-medium">
-                  {formatNumber(c.debt)}
-                </Td>
-                {c.buckets.map((v, i) => (
-                  <Td key={i} right className={cn(v ? tones[i] : "text-muted")}>
-                    {v ? formatNumber(v) : "—"}
-                  </Td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-    </Card>
-  );
-}
+const AGING_TONES = ["var(--series-3)", "var(--series-4)", "var(--series-2)", "var(--series-8)"];
 
+/** Qarzdorlik: umumiy holat, qarz yoshi (FIFO), shubhali qarzlar va materiallar — bitta ustunda, tartib bilan. */
 export function Debts() {
   const { me } = useSession();
   const toast = useToast();
+  const aging = useData(() => api.get<AgingData>("/api/accounting/aging"), []);
   const doubtful = useData(() => api.get<{ days: number; total: number; reserve: number; items: { id: number; name: string; phone: string; debt: number; overdue: number; debtSince: string | null; days: number | null }[] }>("/api/accounting/doubtful"), []);
   const mats = useData(() => api.get<{ items: { code: string; name: string; balance: number }[] }>("/api/accounting/materials"), []);
   const [writeOff, setWriteOff] = useState<{ id: number; name: string; debt: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [use, setUse] = useState<{ code: string; name: string; balance: number } | null>(null);
+  const a = aging.data;
   const d = doubtful.data;
+  const matTotal = (mats.data?.items ?? []).reduce((t, m) => t + m.balance, 0);
   return (
-    <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-      <Card title="Shubhali qarzlar (4910 rezerv)">
-        <ErrorNote message={doubtful.error} />
-        {d && (
-          <div className="mb-4 grid grid-cols-2 gap-3">
-            <Stat label={`${d.days}+ kun toʻlanmagan nasiya`} value={formatPrice(d.total)} tone={d.total ? "warn" : undefined} />
-            <Stat label="Hosil qilingan rezerv" value={formatPrice(d.reserve)} hint="Oy yopilishida avtomatik tenglashtiriladi" />
-          </div>
+    <div className="flex flex-col gap-5">
+      <ErrorNote message={aging.error || doubtful.error || mats.error} />
+      <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-4">
+        <Metric label="Mijozlar qarzi" value={a ? formatPrice(a.total) : "…"} hint={a ? `${a.items.length} ta mijoz` : undefined} />
+        <Metric label={`Shubhali (${d?.days ?? 90}+ kun)`} value={d ? formatPrice(d.total) : "…"} hint={d?.items.length ? `${d.items.length} ta mijoz` : "yoʻq"} dot={d?.total ? "warn" : undefined} />
+        <Metric label="Rezerv (4910)" value={d ? formatPrice(d.reserve) : "…"} hint="oy yopilishida tenglashadi" />
+        <Metric label="Materiallar qoldigʻi" value={mats.data ? formatPrice(matTotal) : "…"} hint="1010, 1080" />
+      </section>
+
+      <Card title="Qarz yoshi" actions={<ExportButton path="/api/accounting/aging" />}>
+        {aging.loading && !a ? (
+          <Loading />
+        ) : !a?.items.length ? (
+          <p className="text-[14px] text-muted">Mijozlarda qarz yoʻq.</p>
+        ) : (
+          <>
+            {/* Taqsimot chizig'i: har yosh oralig'i ulushi */}
+            <div className="flex h-2.5 overflow-hidden rounded-full bg-sunken" role="img" aria-label="Qarz yoshi taqsimoti">
+              {a.totals.map((t, i) => (t > 0 ? <span key={i} style={{ width: `${(t / Math.max(1, a.total)) * 100}%`, background: AGING_TONES[i] }} /> : null))}
+            </div>
+            <ul className="mt-3 mb-5 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
+              {a.buckets.map((b, i) => (
+                <li key={b} className="min-w-0">
+                  <span className="flex items-center gap-1.5 text-[12.5px] text-muted">
+                    <span className="size-2 rounded-full" style={{ background: AGING_TONES[i] }} aria-hidden />
+                    {b} kun
+                  </span>
+                  <span className="text-price block truncate text-[15px] font-medium">{formatPrice(a.totals[i])}</span>
+                </li>
+              ))}
+            </ul>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Mijoz</Th>
+                  <Th right>Qarz</Th>
+                  {a.buckets.map((b) => (
+                    <Th key={b} right>
+                      {b}
+                    </Th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {a.items.map((c) => (
+                  <tr key={c.id}>
+                    <Td>
+                      <span className="block">{c.name}</span>
+                      <span className="block text-[12px] text-muted">eng eskisi {c.oldest} kun</span>
+                    </Td>
+                    <Td right className="font-medium">
+                      {formatNumber(c.debt)}
+                    </Td>
+                    {c.buckets.map((v, i) => (
+                      <Td key={i} right className={cn(!v && "text-muted/60")}>
+                        {v ? formatNumber(v) : "—"}
+                      </Td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </>
         )}
+      </Card>
+
+      <Card title="Shubhali qarzlar">
+        <p className="-mt-2 mb-3 text-[13px] text-muted">
+          {d?.days ?? 90} kundan ortiq toʻlanmagan nasiya. Rezerv (4910) oy yopilishida avtomatik tenglashtiriladi; umidsiz qarz rezervdan, yetmasa xarajatdan (9430) yopiladi.
+        </p>
         {doubtful.loading && !d ? (
           <Loading />
         ) : !d?.items.length ? (
-          <Empty>Muddati oʻtgan shubhali qarz yoʻq</Empty>
+          <p className="flex items-center gap-2 text-[14px] text-muted">
+            <CheckCircle2 className="size-4 text-ok" /> Muddati oʻtgan qarz yoʻq
+          </p>
         ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Mijoz</Th>
-                <Th right>Qarz</Th>
-                <Th right>Kun</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {d.items.map((c) => (
-                <tr key={c.id}>
-                  <Td>
-                    <span className="block font-medium">{c.name}</span>
-                    <span className="block text-[12px] text-muted">
-                      {c.phone} · {formatDate(c.debtSince)} dan
-                    </span>
-                  </Td>
-                  <Td right className="font-medium">
-                    {formatNumber(c.overdue)}
-                    {c.overdue !== c.debt && <span className="block text-[12px] font-normal text-muted">jami {formatNumber(c.debt)}</span>}
-                  </Td>
-                  <Td right className="text-sale">
-                    {c.days}
-                  </Td>
-                  <Td right>
-                    {me?.role === "owner" && (
-                      <Button variant="ghost" className="h-9 px-3" onClick={() => setWriteOff(c)}>
-                        Umidsiz
-                      </Button>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <ul className="divide-y divide-line/60">
+            {d.items.map((c) => (
+              <li key={c.id} className="flex flex-wrap items-center gap-3 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{c.name}</span>
+                  <span className="block text-[12px] text-muted">
+                    {c.phone} · {formatDate(c.debtSince)} dan · {c.days} kun
+                  </span>
+                </span>
+                <span className="text-right">
+                  <span className="text-price block font-medium">{formatNumber(c.overdue)}</span>
+                  {c.overdue !== c.debt && <span className="text-price block text-[12px] text-muted">jami {formatNumber(c.debt)}</span>}
+                </span>
+                {me?.role === "owner" && (
+                  <Button variant="ghost" className="h-9 px-3" onClick={() => setWriteOff(c)}>
+                    Umidsiz deb yopish
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
+
       <Card title="Materiallar va inventar">
-        <p className="-mt-2 mb-4 text-[13px] text-muted">Paket, kassa lentasi, xoʻjalik mollari va arzon jihozlar. Xarid — «Tezkor operatsiyalar»dan, ishlatilganda — «Sarflash».</p>
-        <ErrorNote message={mats.error} />
-        <div className="flex flex-col gap-2">
-          {mats.data?.items.map((m) => (
-            <div key={m.code} className="neu-inset flex items-center justify-between gap-3 rounded-2xl px-4 py-3">
-              <div>
-                <p className="text-[14px] font-medium">
-                  <span className="text-price text-muted">{m.code}</span> {m.name}
-                </p>
-                <p className="text-price text-[13px] text-muted">{formatPrice(m.balance)}</p>
-              </div>
-              <Button variant="soft" className="h-9 px-4" disabled={m.balance <= 0} onClick={() => setUse(m)}>
-                Sarflash
-              </Button>
-            </div>
-          ))}
-        </div>
+        <p className="-mt-2 mb-3 text-[13px] text-muted">Paket, kassa lentasi, xoʻjalik mollari, arzon jihozlar. Xarid — Ish stolidagi «Tezkor operatsiyalar»dan, ishlatilganda — «Sarflash».</p>
+        {mats.loading && !mats.data ? (
+          <Loading />
+        ) : (
+          <ul className="divide-y divide-line/60">
+            {mats.data?.items.map((m) => (
+              <li key={m.code} className="flex items-center gap-3 py-3">
+                <span className="text-price w-12 shrink-0 text-[13px] text-muted">{m.code}</span>
+                <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                <span className="text-price shrink-0 font-medium">{formatPrice(m.balance)}</span>
+                <Button variant="ghost" className="h-9 px-3" disabled={m.balance <= 0} onClick={() => setUse(m)}>
+                  Sarflash
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
-      <Aging />
+
       <Confirm
         open={!!writeOff}
         title="Umidsiz qarzni hisobdan chiqarish"
@@ -861,6 +862,7 @@ export function Debts() {
             toast("Umidsiz qarz hisobdan chiqarildi");
             setWriteOff(null);
             doubtful.reload();
+            aging.reload();
           } catch (e) {
             toast((e as Error).message, "bad");
           } finally {
