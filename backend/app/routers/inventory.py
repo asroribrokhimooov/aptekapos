@@ -370,6 +370,10 @@ class CountLinesIn(In):
     lines: list[CountLineIn] = Field(max_length=100_000)
 
 
+class CountAddIn(In):
+    product_id: Id
+
+
 def count_out(c: StockCount, full: bool = True) -> dict:
     counted = [line for line in c.lines if line.counted is not None]
     out = {
@@ -385,6 +389,8 @@ def count_out(c: StockCount, full: bool = True) -> dict:
                 "expected": line.expected, "counted": line.counted,
                 "diff": None if line.counted is None else line.counted - line.expected,
                 "diffCost": None if line.counted is None else round((line.counted - line.expected) * line.batch.unit_cost),
+                "unitCost": round(line.batch.unit_cost, 2),
+                "code": line.product.code or "",
                 "barcodes": [b.code for b in line.product.barcodes],
             }
             for line in c.lines
@@ -455,6 +461,34 @@ async def count_save(cid: int, data: CountLinesIn, session: Session):
             line.expected = left[line.batch_id]
     await session.commit()
     return count_out(c)
+
+
+@router.post("/counts/{cid}/lines", status_code=201)
+async def count_add_line(cid: int, data: CountAddIn, session: Session, request: Request):
+    """Ro'yxatda yo'q tovarni qo'shish: tizimda qoldig'i 0, lekin javonda topildi (ortiqcha).
+    Tovarning eng so'nggi partiyasi olinadi (tannarx shundan) — kirim qilinmagan tovarni sanab bo'lmaydi."""
+    c = await session.get(StockCount, cid)
+    if not c or c.status != "open":
+        raise HTTPException(409, "Inventarizatsiya ochiq emas")
+    product = await session.get(Product, data.product_id)
+    if not product:
+        raise HTTPException(404, "Tovar topilmadi")
+    have = {line.batch_id for line in c.lines if line.product_id == product.id}
+    stmt = select(Batch).where(Batch.product_id == product.id)
+    if have:
+        stmt = stmt.where(Batch.id.not_in(have))
+    batch = await session.scalar(stmt.order_by(Batch.received_at.desc(), Batch.id.desc()).limit(1))
+    if not batch:
+        if have:
+            raise HTTPException(409, f"«{product.name}» roʻyxatda bor")
+        raise HTTPException(
+            409, f"«{product.name}» hali omborga kirim qilinmagan — tannarxi nomaʼlum. Avval «Kirimlar» orqali qoʻshing"
+        )
+    c.lines.append(StockCountLine(batch_id=batch.id, product_id=product.id, expected=batch.qty_left))
+    await session.flush()
+    record(session, request, "count.add", c.number, {"productId": product.id, "batchId": batch.id})
+    await session.commit()
+    return count_out(await session.get(StockCount, c.id, populate_existing=True))
 
 
 @router.post("/counts/{cid}/close")

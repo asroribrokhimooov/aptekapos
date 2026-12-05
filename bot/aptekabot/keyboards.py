@@ -10,6 +10,10 @@ c:<bo'lim>:<yyyymm>:<boshlanish|0>   kalendar
 d:<bo'lim>:<boshlanish|0>:<yyyymmdd> kalendarda kun tanlandi
 pk                        buxgalteriya to'plami: davr tanlash
 p:<davr>                  buxgalteriya to'plami: PDF + Excel birdaniga
+now                       hozirgi holat (bugungi savdo, pul, ochiq smena)
+al / al:<exp|low|debt>    ogohlantirishlar va ularning to'liq ro'yxati
+q                         tovar qidirish (nom yozib yuboriladi)
+tk                        hisob tekshiruvi (kassa, bank, ombor ↔ buxgalteriya)
 """
 
 import calendar
@@ -61,8 +65,39 @@ def _sections(make) -> list[list[InlineKeyboardButton]]:
     return [[_b(title, make(key))], *_pairs([_b(t, make(k)) for k, t in items[1:]])]
 
 
+QUICK = [
+    [("⚡ Hozirgi holat", "now"), ("🔔 Ogohlantirishlar", "al")],
+    [("🔍 Tovar qidirish", "q"), ("✅ Hisob tekshiruvi", "tk")],
+]
+
+
 def menu() -> InlineKeyboardMarkup:
-    return _kb([*_sections(lambda k: f"s:{k}"), [_b("📥 Buxgalteriya to'plami (PDF + Excel)", "pk")]])
+    quick = [[_b(t, d) for t, d in row] for row in QUICK]
+    return _kb([*quick, *_sections(lambda k: f"s:{k}"), [_b("📥 Buxgalteriya to'plami (PDF + Excel)", "pk")]])
+
+
+def now_kb() -> InlineKeyboardMarkup:
+    return _kb(
+        [
+            [_b("🔄 Yangilash", "now"), _b("📋 Bugungi hisobot", "r:all:bugun")],
+            [_b("🔔 Ogohlantirishlar", "al"), _b("⬅️ Bosh menyu", "menu")],
+        ]
+    )
+
+
+def alerts_kb(current: str = "") -> InlineKeyboardMarkup:
+    items = [("⏳ Muddati yaqin", "al:exp"), ("📉 Kam qolgan", "al:low"), ("💳 Nasiya", "al:debt")]
+    rows = [[_b(("• " if d == current else "") + t, d) for t, d in items]]
+    rows.append([_b("🔄 Yangilash", f"al:{current}" if current else "al"), _b("⬅️ Bosh menyu", "menu")])
+    return _kb(rows)
+
+
+def search_kb() -> InlineKeyboardMarkup:
+    return _kb([[_b("📦 Ombor qoldiqlari", "s:ombor"), _b("⬅️ Bosh menyu", "menu")]])
+
+
+def back_kb() -> InlineKeyboardMarkup:
+    return _kb([[_b("🔄 Yangilash", "tk"), _b("⬅️ Bosh menyu", "menu")]])
 
 
 def pack_menu(t: date) -> InlineKeyboardMarkup:

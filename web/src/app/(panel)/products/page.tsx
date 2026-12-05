@@ -5,10 +5,11 @@ import { Download, FileUp, Plus, Search, Tags, Trash2 } from "lucide-react";
 import { api, ApiError, download, type Category, type Paged, type Product } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData, useDebounced } from "@/lib/use-data";
-import { cn, formatDate, formatNumber, formatPrice, qtyWithPacks } from "@/lib/utils";
-import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Textarea, Toggle, useToast } from "@/components/ui";
+import { cn, formatPrice, qtyWithPacks } from "@/lib/utils";
+import { Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Textarea, Toggle, useToast } from "@/components/ui";
 import { ProductCard, QuickProduct, UNIT_CHOICES } from "@/components/product-tools";
-import { ImagePicker, ProductThumb, saveProductImage, type ProductImageData } from "@/components/product-image";
+import { ProductGrid, ProductList, ProductViewControl, useProductView } from "@/components/product-views";
+import { ImagePicker, saveProductImage, type ProductImageData } from "@/components/product-image";
 
 /** Ixtiyoriy butun son: bo'sh — null; harorat uchun minus ham mumkin. */
 const optInt = (raw: string): number | null => {
@@ -36,9 +37,12 @@ export default function ProductsPage() {
   const [viewing, setViewing] = useState<Product | null>(null);
   const [cats, setCats] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [view, setView] = useProductView();
+  // Katta kartalarda kichik rasm xira ko'rinadi — setkada to'liq rasm so'raladi
+  const images = view.mode === "grid" && view.size >= 2 ? "full" : "thumb";
 
   const categories = useData(() => api.get<Category[]>("/api/categories"), []);
-  const list = useData(() => api.get<Paged<Product>>("/api/products", { q: dq, categoryId, filter, status, page, size: 50 }), [dq, categoryId, filter, status, page]);
+  const list = useData(() => api.get<Paged<Product>>("/api/products", { q: dq, categoryId, filter, status, page, size: 50, images }), [dq, categoryId, filter, status, page, images]);
 
   const open = async (p: Product) => {
     try {
@@ -102,8 +106,8 @@ export default function ProductsPage() {
             <option value="all">Hammasi</option>
           </select>
         </div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Segmented
-          className="mb-4"
           label="Filtr"
           value={filter}
           onChange={(v) => (setFilter(v), setPage(1))}
@@ -115,6 +119,8 @@ export default function ProductsPage() {
             { value: "expired", label: "Muddati oʻtgan bor" },
           ]}
         />
+          <ProductViewControl view={view} onChange={setView} />
+        </div>
         <ErrorNote message={list.error} />
         {list.loading && !list.data ? (
           <Loading />
@@ -122,54 +128,12 @@ export default function ProductsPage() {
           <Empty>{q ? "Hech narsa topilmadi" : "Tovar yoʻq. «Yangi tovar» tugmasi yoki Excel import orqali qoʻshing"}</Empty>
         ) : (
           <>
-            {/* Har bir qator: rasm, nom, qoldiq, sotish narxi. Bosilsa — to'liq tafsilot */}
-            <div className="hidden grid-cols-[48px_minmax(0,1fr)_minmax(160px,auto)_150px] gap-4 px-4 pb-2 text-[12px] font-medium tracking-[0.04em] text-muted uppercase md:grid">
-              <span />
-              <span>Tovar</span>
-              <span className="text-right">Qoldiq</span>
-              <span className="text-right">Sotish narxi</span>
-            </div>
-            <ul className="flex flex-col gap-1.5">
-              {list.data.items.map((p) => {
-                const def = p.units.find((u) => u.isDefault) ?? p.units[0];
-                const out = p.stock.sellable === 0;
-                return (
-                  <li key={p.id}>
-                    <button
-                      type="button"
-                      onClick={() => open(p)}
-                      className="neu-inset grid w-full cursor-pointer grid-cols-[48px_1fr_auto] items-center gap-x-4 gap-y-1 rounded-2xl px-4 py-2.5 text-left transition-colors hover:bg-raised md:grid-cols-[48px_minmax(0,1fr)_minmax(160px,auto)_150px]"
-                    >
-                      <ProductThumb src={p.thumb} name={p.name} className={cn(!p.isActive && "opacity-50")} />
-                      <span className="min-w-0">
-                        <span className="flex flex-wrap items-center gap-1.5 text-[14.5px] font-medium">
-                          <span className="truncate">{p.name}</span>
-                          {p.prescription && <Badge tone="warn">Retsept</Badge>}
-                          {p.marked && <Badge>Markirovka</Badge>}
-                          {!p.isActive && <Badge>arxiv</Badge>}
-                        </span>
-                        <span className="block truncate text-[12px] text-muted">{[p.category, p.activeSubstance, p.manufacturer, p.code].filter(Boolean).join(" · ") || "—"}</span>
-                      </span>
-                      <span className="row-start-2 col-start-2 text-[13px] md:row-start-auto md:col-start-auto md:text-right">
-                        <span className={cn("font-medium", out ? "text-sale" : p.lowStock ? "text-warn" : "")}>{out ? "Tugagan" : qtyWithPacks(p.stock.sellable, p.baseUnit, p.units)}</span>
-                        {p.stock.expired > 0 ? (
-                          <span className="ml-2 text-[12px] text-sale md:ml-0 md:block">{p.stock.expired} muddati oʻtgan</span>
-                        ) : (
-                          p.stock.nearestExpiry && <span className="ml-2 text-[12px] text-muted md:ml-0 md:block">muddat {formatDate(p.stock.nearestExpiry)}</span>
-                        )}
-                      </span>
-                      <span className="row-span-2 text-right md:row-span-1">
-                        <span className="text-price block text-[15.5px] font-semibold">{formatNumber(def?.price)}</span>
-                        <span className="block text-[12px] text-muted">
-                          soʻm / {def?.name}
-                          {can("reports") && p.lastCost && def?.price ? ` · +${Math.round(((def.price - p.lastCost * def.factor) / (p.lastCost * def.factor)) * 100)}%` : ""}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            {/* Har bir tovar: rasm, nom, qoldiq, sotish narxi. Bosilsa — to'liq tafsilot */}
+            {view.mode === "grid" ? (
+              <ProductGrid items={list.data.items} size={view.size} showMargin={can("reports")} onOpen={open} />
+            ) : (
+              <ProductList items={list.data.items} size={view.size} showMargin={can("reports")} onOpen={open} />
+            )}
             <Pager page={page} size={50} total={list.data.total} onPage={setPage} />
           </>
         )}

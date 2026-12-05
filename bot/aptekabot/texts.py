@@ -33,7 +33,10 @@ PACK = (
 )
 
 MENU = (
-    "<b>📊 Hisobotlar</b>\n\nBo'limni tanlang — keyin davrni. Har bir hisobot matn, PDF va Excel ko'rinishida chiqadi."
+    "<b>📊 Hisobotlar</b>\n\n"
+    "⚡ Tezkor: hozirgi holat, ogohlantirishlar, hisob tekshiruvi.\n"
+    "📋 Bo'limni tanlang — keyin davrni. Har bir hisobot matn, PDF va Excel ko'rinishida chiqadi.\n"
+    "🔍 Tovar qoldig'i va narxini bilish uchun shunchaki nomini yozing."
 )
 
 NO_ACCESS = (
@@ -50,7 +53,7 @@ def welcome(name: str) -> str:
     return (
         f"Assalomu alaykum, {escape(name)}!\n\n"
         "Men aptekangizning hisobot yordamchisiman. Har kuni kunlik hisobotni (matn, PDF, Excel) o'zim yuboraman, "
-        "qolgan istalgan hisobotni tugmalar orqali olasiz."
+        "qolgan istalgan hisobotni tugmalar orqali olasiz. Tovar nomini yozsangiz — qoldig'i, narxi va muddatini aytaman."
     )
 
 
@@ -140,4 +143,137 @@ def low_text(alerts: dict) -> str:
         return "📉 Hamma dori yetarli."
     lines = ["<b>📉 Tugayotgan dorilar</b>", ""]
     lines += [f"• {escape(i['product'])} — {i['have']} {escape(i['baseUnit'])} (min {i['min']})" for i in items[:30]]
+    return cut("\n".join(lines))
+
+
+# ---------------------------------------------------------------- tezkor bo'limlar
+
+
+SEARCH = (
+    "<b>🔍 Tovar qidirish</b>\n\n"
+    "Tovar nomini, ta'sir qiluvchi moddasini, kodini yoki shtrix-kodini yozib yuboring.\n"
+    "Masalan: <code>ivermek</code>\n\n"
+    "<i>Istalgan vaqtda shunchaki nom yozsangiz ham qidiraman.</i>"
+)
+
+
+def _qty(n: int, unit: str) -> str:
+    return f"{int(n or 0):,}".replace(",", " ") + f" {escape(unit)}"
+
+
+def now_text(s: dict) -> str:
+    """Hozirgi holat: bugungi savdo, oy boshidan, pul qoldiqlari, ochiq smena."""
+    d, m, b = s["day"], s["month"], s.get("balances") or {}
+    lines = [
+        f"<b>⚡ Hozirgi holat — {human_date(s['date'])}</b>",
+        "",
+        "<b>Bugun</b>",
+        f"• Savdo: <b>{money(d['net'])}</b> · {d['count']} chek",
+        f"• Foyda: {money(d['grossProfit'])}",
+        f"• Naqd {money(d['cash'])} · karta {money(d['card'])} · o'tkazma {money(d['transfer'])}",
+    ]
+    if d.get("credit"):
+        lines.append(f"• Nasiyaga: {money(d['credit'])}")
+    if d.get("returnsCount"):
+        lines.append(f"• Qaytarishlar: {d['returnsCount']} ta, {money(d['returns'])}")
+    if d.get("expenses"):
+        lines.append(f"• Xarajatlar: {money(d['expenses'])}")
+    lines += [
+        "",
+        "<b>Oy boshidan</b>",
+        f"• Savdo: <b>{money(m['net'])}</b> · {m['count']} chek · foyda {money(m['grossProfit'])}",
+    ]
+    lines += [
+        "",
+        "<b>Pul</b>",
+        f"• Kassada: {money(b.get('cash'))}",
+        f"• Bankda: {money(b.get('bank'))}",
+    ]
+    if b.get("transit"):
+        lines.append(f"• Yo'lda (karta/Click): {money(b['transit'])}")
+    shift = s.get("shift")
+    lines.append("")
+    if shift:
+        r = shift.get("report") or {}
+        lines.append(f"<b>🟢 Smena №{shift['number']} ochiq</b> — {escape(shift.get('cashier') or '—')}")
+        lines.append(f"• Ochilgan: {str(shift.get('openedAt') or '')[11:16]} · chek: {r.get('salesCount', 0)} ta")
+        lines.append(f"• Qutida bo'lishi kerak: {money(r.get('expectedCash'))}")
+    else:
+        lines.append("🔒 Hozir ochiq smena yo'q")
+    top = s.get("top") or []
+    if top:
+        lines += ["", "<b>🔥 Bugun eng ko'p sotilgan</b>"]
+        lines += [
+            f"{i}. {escape(t['name'])} — {t['qty']} {escape(t['unit'])}, {money(t['revenue'])}"
+            for i, t in enumerate(top, 1)
+        ]
+    return cut("\n".join(lines))
+
+
+def alerts_text(alerts: dict) -> str:
+    exp = alerts.get("expiring") or []
+    expired = [b for b in exp if b["daysLeft"] < 0]
+    low = alerts.get("lowStock") or []
+    over = alerts.get("overdueDebts") or []
+    fiscal = (alerts.get("fiscalPending") or 0) + (alerts.get("fiscalReturnsPending") or 0)
+    lines = ["<b>🔔 Ogohlantirishlar</b>", ""]
+    lines.append(f"{'🔴' if expired else '🟢'} Muddati o'tgan partiyalar: <b>{len(expired)}</b>")
+    lines.append(f"{'🟡' if len(exp) > len(expired) else '🟢'} Muddati yaqin: <b>{len(exp) - len(expired)}</b>")
+    lines.append(f"{'🟡' if low else '🟢'} Kam qolgan tovarlar: <b>{len(low)}</b>")
+    lines.append(f"{'🔴' if over else '🟢'} Muddati o'tgan nasiya: <b>{len(over)}</b>")
+    if fiscal:
+        lines.append(f"🧾 ERA'da urilmagan cheklar: <b>{fiscal}</b>")
+    lines += ["", "Batafsil ro'yxatni quyidagi tugmalardan oching."]
+    return "\n".join(lines)
+
+
+def expiring_text(alerts: dict) -> str:
+    exp = alerts.get("expiring") or []
+    if not exp:
+        return "⏳ Muddati yaqin yoki o'tgan partiya yo'q."
+    lines = [f"<b>⏳ Muddati yaqin va o'tgan: {len(exp)} partiya</b>", ""]
+    for b in exp[:40]:
+        when = (
+            f"❗ {-b['daysLeft']} kun oldin o'tgan"
+            if b["daysLeft"] < 0
+            else ("bugun tugaydi" if b["daysLeft"] == 0 else f"{b['daysLeft']} kun qoldi")
+        )
+        lines.append(
+            f"• {escape(b['product'])} — {_qty(b['qty'], b['baseUnit'])}, {when} ({b['expiry'][8:10]}.{b['expiry'][5:7]}.{b['expiry'][:4]})"
+        )
+    return cut("\n".join(lines))
+
+
+def debts_text(debts: dict) -> str:
+    items = debts.get("items") or []
+    if not items:
+        return "💳 Mijozlarda nasiya qarzi yo'q."
+    lines = [f"<b>💳 Mijozlar qarzi: {money(debts.get('total'))}</b>", ""]
+    for c in items:
+        days = f", {c['days']} kun" if c.get("days") is not None else ""
+        phone = f" · {escape(c['phone'])}" if c.get("phone") else ""
+        lines.append(f"• {escape(c['name'])} — <b>{money(c['debt'])}</b>{days}{phone}")
+    return cut("\n".join(lines))
+
+
+def stock_text(q: str, items: list[dict]) -> str:
+    if not items:
+        return f"🔍 «{escape(q)}» bo'yicha tovar topilmadi.\n\nBoshqacha yozib ko'ring yoki bo'limni tanlang:"
+    lines = [f"<b>🔍 «{escape(q)}»: {len(items)} ta tovar</b>", ""]
+    for p in items:
+        units = p.get("units") or []
+        unit = next((u for u in units if u.get("isDefault")), units[0] if units else None)
+        have = p.get("sellable", 0)
+        mark = "🔴" if not have else ("🟡" if p.get("minStock") and have < p["minStock"] else "🟢")
+        head = f"{mark} <b>{escape(p['name'])}</b>" + (" · Rx" if p.get("prescription") else "")
+        lines.append(head)
+        info = [f"qoldiq {_qty(have, p['baseUnit'])}" if have else "tugagan"]
+        if unit:
+            info.append(f"{money(unit['price'])} / {escape(unit['name'])}")
+        if p.get("nearestExpiry"):
+            e = p["nearestExpiry"]
+            info.append(f"muddat {e[8:10]}.{e[5:7]}.{e[:4]}")
+        if p.get("expired"):
+            info.append(f"❗ muddati o'tgan {_qty(p['expired'], p['baseUnit'])}")
+        lines.append("   " + " · ".join(info))
     return cut("\n".join(lines))

@@ -65,6 +65,13 @@ class Api:
     async def integrity(self) -> dict:
         return await self._json("/service/integrity")
 
+    async def stock(self, q: str) -> list[dict]:
+        """Tovar qidirish: nom, modda, kod yoki shtrix-kod."""
+        return (await self._json("/service/stock", q=q)) or []
+
+    async def debts(self) -> dict:
+        return (await self._json("/service/debts")) or {"total": 0, "items": []}
+
     async def report(self, section: str, d1: date, d2: date) -> dict:
         """Hisobot matni: {"title", "icon", "period", "text"}."""
         res = await self._report(section, d1, d2, "text")

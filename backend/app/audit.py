@@ -51,6 +51,7 @@ ACTION_LABELS = {
     "purchase.delete": "Kirim hujjatini o'chirdi",
     "count.create": "Inventarizatsiya boshladi",
     "count.cancel": "Inventarizatsiyani bekor qildi",
+    "count.add": "Inventarizatsiyaga tovar qo'shdi",
     "customer.create": "Mijoz qo'shdi",
     "customer.update": "Mijozni o'zgartirdi",
     "supplier.create": "Yetkazib beruvchi qo'shdi",

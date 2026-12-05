@@ -1,6 +1,7 @@
 """Hisobot yordamchisi: hamma narsa inline tugmalar orqali.
 
 Bo'lim → davr → matnli hisobot; ostida PDF va Excel tugmalari xuddi shu hisobotni fayl qilib beradi.
+Tezkor tugmalar: hozirgi holat, ogohlantirishlar, hisob tekshiruvi; yozilgan matn — tovar qidirish.
 Faqat ruxsat berilgan Telegram akkauntlar (ega / menejer / buxgalter) ishlata oladi.
 """
 
@@ -164,6 +165,23 @@ async def typed_dates(message: Message, state: FSMContext):
         return
     await state.clear()
     await new_report(message, section, d1, d2)
+
+
+@router.message(F.text, ~F.text.startswith("/"))
+async def search_text(message: Message, state: FSMContext):
+    """Yozilgan matn — tovar qidirish (nom, modda, kod yoki shtrix-kod). Juda qisqa bo'lsa — menyu."""
+    await state.clear()
+    q = " ".join(message.text.split())[:100]
+    if len(q) < 2:
+        await send_menu(message)
+        return
+    await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    try:
+        items = await get_api().stock(q)
+    except ApiError as e:
+        await message.answer(f"⚠️ {texts.escape(e)}", reply_markup=kb.menu())
+        return
+    await message.answer(texts.stock_text(q, items), reply_markup=kb.search_kb() if items else kb.menu())
 
 
 @router.message()
@@ -346,6 +364,69 @@ async def file_cb(call: CallbackQuery):
         await call.bot.send_document(
             chat, BufferedInputFile(data, filename(section, *span, fmt)), caption=caption(section, *span)
         )
+
+
+@router.callback_query(F.data == "now")
+async def now_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer()
+        try:
+            data = await get_api().summary()
+        except ApiError as e:
+            await show(call, f"⚠️ {texts.escape(e)}", kb.menu())
+            return
+        await show(call, texts.stamped(texts.now_text(data), now()), kb.now_kb())
+
+
+ALERT_VIEWS = {"exp": texts.expiring_text, "low": texts.low_text}
+
+
+@router.callback_query(F.data == "al")
+@router.callback_query(F.data.startswith("al:"))
+async def alerts_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    view = call.data.split(":", 1)[1] if ":" in call.data else ""
+    if view not in ("", "exp", "low", "debt"):
+        return await _stale(call)
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer()
+        try:
+            if view == "debt":
+                text = texts.debts_text(await get_api().debts())
+            else:
+                data = await get_api().alerts()
+                text = ALERT_VIEWS[view](data) if view else texts.alerts_text(data)
+        except ApiError as e:
+            await show(call, f"⚠️ {texts.escape(e)}", kb.menu())
+            return
+        await show(call, texts.stamped(text, now()), kb.alerts_kb(view))
+
+
+@router.callback_query(F.data == "q")
+async def search_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()  # keyingi yozilgan matn tovar qidiruvi bo'ladi
+    await call.answer()
+    await show(call, texts.SEARCH, kb.search_kb())
+
+
+@router.callback_query(F.data == "tk")
+async def check_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer("Tekshirilmoqda…")
+        try:
+            data = await get_api().integrity()
+        except ApiError as e:
+            await show(call, f"⚠️ {texts.escape(e)}", kb.menu())
+            return
+        await show(call, texts.stamped(texts.integrity_text(data or {"ok": True}), now()), kb.back_kb())
 
 
 @router.callback_query(F.data == "pk")

@@ -123,63 +123,83 @@ function SettingsShell() {
 
   const initial = (me?.fullName || me?.username || "?").trim().charAt(0).toUpperCase();
 
-  // Bo'lim sahifasi (iOS: «‹ Sozlamalar» orqaga, katta sarlavha, ostida guruhlar)
+  // Bo'lim sahifasi: yumaloq «orqaga» tugmasi, yo'l (Sozlamalar / bo'lim), rangli belgi va sarlavha
   if (active) {
     return (
       <div key={active.key} className="animate-push mx-auto w-full max-w-[720px]">
-        <button type="button" onClick={() => go(null)} className="-ml-1.5 mb-2 flex h-10 cursor-pointer items-center gap-0.5 rounded-full pr-3 pl-1 text-[16px] text-brass transition-opacity hover:opacity-70">
-          <ChevronLeft className="size-[22px]" strokeWidth={2.2} /> Sozlamalar
-        </button>
-        <h1 className="text-display mb-1 text-[30px] leading-tight">{active.label}</h1>
-        <p className="mb-6 text-[14px] text-muted">{active.hint}</p>
+        <div className="mb-5 flex items-center gap-2 text-[13px] text-muted">
+          <button type="button" onClick={() => go(null)} aria-label="Sozlamalarga qaytish" className="neu-press grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-ink">
+            <ChevronLeft className="size-[18px]" strokeWidth={2.2} />
+          </button>
+          <button type="button" onClick={() => go(null)} className="cursor-pointer hover:text-ink">
+            Sozlamalar
+          </button>
+          <span aria-hidden>/</span>
+          <span className="truncate text-ink">{active.label}</span>
+        </div>
+        <div className="mb-6 flex items-center gap-4">
+          <SettingIcon item={active} large />
+          <div className="min-w-0">
+            <h1 className="text-display text-[26px] leading-tight">{active.label}</h1>
+            <p className="mt-0.5 text-[14px] text-muted">{active.hint}</p>
+          </div>
+        </div>
         <div className="settings-pane flex flex-col gap-6">{panel(active.key)}</div>
       </div>
     );
   }
 
-  // Bosh ro'yxat (iOS Settings)
+  // Bosh ro'yxat: guruh sarlavhalari, ichida ikki qatorli kafel-qatorlar
   return (
     <div className="animate-pop-back mx-auto w-full max-w-[720px]">
-      <h1 className="text-display mb-4 text-[32px] leading-tight">Sozlamalar</h1>
-      {all.length > 4 && (
-        <div className="relative mb-6">
-          <Search className="absolute top-1/2 left-3 size-[17px] -translate-y-1/2 text-muted" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Qidirish" aria-label="Sozlamani qidirish" className="h-10 rounded-xl border-0 bg-sunken pl-9 text-[15px] shadow-none" />
-        </div>
-      )}
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <h1 className="text-display text-[30px] leading-tight">Sozlamalar</h1>
+        {all.length > 4 && (
+          <div className="relative w-full sm:w-64">
+            <Search className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Sozlamani qidirish" aria-label="Sozlamani qidirish" className="h-10 rounded-full pl-10 text-[14px]" />
+          </div>
+        )}
+      </div>
 
       {!needle && (
-        <button type="button" onClick={() => go("profile")} className="mb-8 flex w-full cursor-pointer items-center gap-3.5 rounded-2xl bg-raised px-4 py-3.5 text-left shadow-soft-sm transition-colors hover:bg-sunken">
-          <span className="grid size-14 shrink-0 place-items-center rounded-full bg-gradient-to-b from-[#a1a1a6] to-[#8e8e93] text-[22px] font-medium text-white">{initial}</span>
+        <button type="button" onClick={() => go("profile")} className="neu-press group mb-7 flex w-full cursor-pointer items-center gap-4 rounded-[26px] p-4 text-left">
+          <span className="grid size-14 shrink-0 place-items-center rounded-[18px] bg-gradient-to-br from-brass to-brass/70 text-[22px] font-semibold text-white shadow-soft-sm">{initial}</span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[18px] font-medium">{me?.fullName || me?.username}</span>
+            <span className="block truncate text-[17px] font-semibold">{me?.fullName || me?.username}</span>
             <span className="block truncate text-[13px] text-muted">
               {me ? roleLabel[me.role] : ""}
-              {settings?.pharmacy.name ? ` · ${settings.pharmacy.name}` : ""} · login, parol, PIN
+              {settings?.pharmacy.name ? ` · ${settings.pharmacy.name}` : ""}
             </span>
+            <span className="mt-1 inline-flex rounded-full bg-sunken px-2.5 py-0.5 text-[11.5px] text-muted">login · parol · PIN · sessiyalar</span>
           </span>
-          <ChevronRight className="size-[18px] shrink-0 text-muted/60" />
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-transform duration-200 group-hover:translate-x-0.5">
+            <ChevronRight className="size-4" />
+          </span>
         </button>
       )}
 
-      <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-6">
         {groups.map((g) => {
           const items = g.items.filter((i) => (needle ? `${i.label} ${i.hint}`.toLowerCase().includes(needle) : i.key !== "profile"));
           if (!items.length) return null;
           return (
-            <section key={g.group} aria-label={g.group}>
-              <ul className="overflow-hidden rounded-2xl bg-raised shadow-soft-sm">
-                {items.map((i, idx) => (
+            <section key={g.group} aria-labelledby={`sg-${g.group}`}>
+              <h2 id={`sg-${g.group}`} className="mb-2 flex items-center gap-2 px-2 text-[11.5px] font-semibold tracking-[0.08em] text-muted uppercase">
+                <span className="h-px w-3 bg-line" aria-hidden />
+                {g.group}
+              </h2>
+              <ul className="neu flex flex-col gap-1 rounded-[24px] p-1.5">
+                {items.map((i) => (
                   <li key={i.key}>
-                    <button type="button" onClick={() => go(i.key)} className="group flex min-h-12 w-full cursor-pointer items-center gap-3.5 pl-4 text-left transition-colors hover:bg-sunken active:bg-sunken">
-                      <span className="grid size-[30px] shrink-0 place-items-center rounded-[8px] text-white" style={{ background: i.color }}>
-                        <i.icon className="size-[18px]" strokeWidth={2} />
+                    <button type="button" onClick={() => go(i.key)} className="group flex w-full cursor-pointer items-center gap-3.5 rounded-[18px] px-3 py-2.5 text-left transition-colors hover:bg-sunken active:bg-sunken">
+                      <SettingIcon item={i} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[15px] font-medium">{i.label}</span>
+                        <span className="block truncate text-[12.5px] text-muted">{i.hint}</span>
                       </span>
-                      <span className={cn("flex min-h-12 min-w-0 flex-1 items-center gap-2 self-stretch pr-4", idx > 0 && "border-t border-line/60")}>
-                        <span className="min-w-0 flex-1 truncate text-[15.5px]">{i.label}</span>
-                        {i.detail?.(settings) && <span className="max-w-[45%] shrink-0 truncate text-[14.5px] text-muted">{i.detail(settings)}</span>}
-                        <ChevronRight className="size-[18px] shrink-0 text-muted/50" />
-                      </span>
+                      {i.detail?.(settings) && <span className="max-w-[35%] shrink-0 truncate rounded-full bg-sunken px-2.5 py-1 text-[12px] font-medium text-muted">{i.detail(settings)}</span>}
+                      <ChevronRight className="size-4 shrink-0 text-muted/60 transition-transform duration-200 group-hover:translate-x-0.5" />
                     </button>
                   </li>
                 ))}
@@ -189,8 +209,21 @@ function SettingsShell() {
         })}
         {needle && !groups.some((g) => g.items.some((i) => `${i.label} ${i.hint}`.toLowerCase().includes(needle))) && <p className="py-8 text-center text-[15px] text-muted">Hech narsa topilmadi</p>}
       </div>
-      {!owner && me && <p className="mt-6 px-4 text-[13px] text-muted">Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
+      {!owner && me && <p className="mt-6 px-2 text-[13px] text-muted">Apteka sozlamalarini faqat egasi oʻzgartiradi.</p>}
     </div>
+  );
+}
+
+/** Bo'lim belgisi: och rangli fon ustida rangli chiziq (to'q to'ldirilgan kvadrat emas). */
+function SettingIcon({ item, large }: { item: NavItem; large?: boolean }) {
+  return (
+    <span
+      className={cn("grid shrink-0 place-items-center", large ? "size-14 rounded-[18px]" : "size-10 rounded-[14px]")}
+      style={{ color: item.color, background: `color-mix(in srgb, ${item.color} 14%, transparent)` }}
+      aria-hidden
+    >
+      <item.icon className={large ? "size-7" : "size-5"} strokeWidth={1.9} />
+    </span>
   );
 }
 

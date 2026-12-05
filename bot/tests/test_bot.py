@@ -58,6 +58,45 @@ class FakeApi:
         self.calls.append((section, d1, d2, fmt))
         return b"data"
 
+    async def stock(self, q):
+        if self.error:
+            raise ApiError(self.error)
+        self.calls.append(("stock", q))
+        if "ivermek" not in q.lower():
+            return []
+        return [
+            {"name": "Ivermek 1% <50 ml>", "code": "A1", "baseUnit": "dona", "sellable": 3, "expired": 1,
+             "nearestExpiry": "2027-01-31", "minStock": 5, "prescription": True,
+             "units": [{"name": "dona", "factor": 1, "price": 45000, "isDefault": True}]},
+        ]  # fmt: skip
+
+    async def summary(self, day=None):
+        self.calls.append(("summary",))
+        day = {"net": 1_250_000, "count": 14, "grossProfit": 300_000, "cash": 800_000, "card": 450_000,
+               "transfer": 0, "credit": 0, "returns": 0, "returnsCount": 0, "expenses": 20_000}  # fmt: skip
+        return {
+            "date": "2026-11-24", "day": day, "month": day, "balances": {"cash": 5_000_000, "bank": 1, "transit": 0},
+            "top": [{"name": "Ivermek", "qty": 3, "unit": "dona", "revenue": 135_000}],
+            "shift": {"number": 7, "cashier": "Kassir", "openedAt": "2026-11-24T08:30:00",
+                      "report": {"salesCount": 14, "expectedCash": 900_000}},
+        }  # fmt: skip
+
+    async def alerts(self):
+        self.calls.append(("alerts",))
+        return {
+            "expiring": [{"product": "Vaksina", "baseUnit": "dona", "expiry": "2026-11-20", "daysLeft": -4, "qty": 2}],
+            "lowStock": [{"product": "Ivermek", "baseUnit": "dona", "have": 3, "min": 5}],
+            "overdueDebts": [],
+        }
+
+    async def debts(self):
+        self.calls.append(("debts",))
+        return {"total": 500_000, "items": [{"name": "Karim", "phone": "+998", "debt": 500_000, "days": 40}]}
+
+    async def integrity(self):
+        self.calls.append(("integrity",))
+        return {"ok": True}
+
 
 class Chatting:
     def __init__(self, dp, bot, session, api):
@@ -109,9 +148,30 @@ def datas(method):
 async def test_start_and_any_text_open_menu(chat):
     calls = await chat.say("/start")
     assert "Ali &lt;b&gt;" in calls[0].text and calls[0].reply_markup.remove_keyboard
-    assert datas(calls[1]) == [*(f"s:{k}" for k in keyboards.SECTIONS), "pk"]
-    for text in ("salom", "/kassa", "📊 Bugun"):
+    quick = [d for row in keyboards.QUICK for _, d in row]
+    assert datas(calls[1]) == [*quick, *(f"s:{k}" for k in keyboards.SECTIONS), "pk"]
+    for text in ("salom", "/kassa", "📊 Bugun", "x"):
         assert "s:kassa" in datas(last(await chat.say(text), SendMessage))
+
+
+async def test_text_searches_products(chat):
+    msg = last(await chat.say("ivermek"), SendMessage)
+    assert "Ivermek 1% &lt;50 ml&gt;" in msg.text and "45 000 so'm / dona" in msg.text and "Rx" in msg.text
+    assert "muddati o'tgan" in msg.text and "menu" in datas(msg)
+    assert ("stock", "ivermek") in chat.api.calls
+
+
+async def test_quick_buttons(chat):
+    now_msg = last(await chat.tap("now"), EditMessageText)
+    assert "1 250 000 so'm" in now_msg.text and "Smena №7 ochiq" in now_msg.text and "r:all:bugun" in datas(now_msg)
+    al = last(await chat.tap("al"), EditMessageText)
+    assert "Muddati o'tgan partiyalar: <b>1</b>" in al.text and "al:exp" in datas(al)
+    assert "4 kun oldin o'tgan" in last(await chat.tap("al:exp"), EditMessageText).text
+    assert "Ivermek" in last(await chat.tap("al:low"), EditMessageText).text
+    assert "Karim" in last(await chat.tap("al:debt"), EditMessageText).text
+    assert "to'g'ri" in last(await chat.tap("tk"), EditMessageText).text
+    assert "Tovar qidirish" in last(await chat.tap("q"), EditMessageText).text
+    assert "eskirgan" in last(await chat.tap("al:zzz"), AnswerCallbackQuery).text
 
 
 async def test_every_button_path(chat):
@@ -128,8 +188,9 @@ async def test_every_button_path(chat):
         for c in calls:
             if getattr(c, "reply_markup", None):
                 queue += datas(c)
-    assert {s.split(":")[0] for s in seen} >= {"menu", "s", "g", "r", "f", "b", "c", "d", "x"}
-    assert {c[0] for c in chat.api.calls} == set(keyboards.SECTIONS)
+    assert {s.split(":")[0] for s in seen} >= {"menu", "s", "g", "r", "f", "b", "c", "d", "x", "now", "al", "q", "tk"}
+    assert {c[0] for c in chat.api.calls if c[0] in keyboards.SECTIONS} == set(keyboards.SECTIONS)
+    assert {c[0] for c in chat.api.calls} >= {"summary", "alerts", "debts", "integrity"}
 
 
 async def test_report_then_files(chat):

@@ -3,7 +3,7 @@
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 
 from app import ops, store
 from app.db import search_words, today
@@ -365,10 +365,21 @@ async def service_alerts(session: Session):
 
 @service.get("/stock")
 async def service_stock(session: Session, q: str = Query(min_length=2, max_length=100)):
+    """Bot: tovar qidirish — nom, modda, kod yoki aniq shtrix-kod bo'yicha (qoldiq, narx, muddat)."""
+    from app.models import Barcode
+
+    code = q.strip()
     rows = list(
         await session.scalars(
             select(Product)
-            .where(Product.is_active.is_(True), search_words(Product.search_text, q))
+            .where(
+                Product.is_active.is_(True),
+                or_(
+                    search_words(Product.search_text, q),
+                    Product.code == code,
+                    exists().where(Barcode.product_id == Product.id, Barcode.code == code),
+                ),
+            )
             .order_by(Product.search_text)
             .limit(15)
         )
@@ -377,10 +388,16 @@ async def service_stock(session: Session, q: str = Query(min_length=2, max_lengt
     return [
         {
             "name": p.name,
+            "code": p.code or "",
             "baseUnit": p.base_unit,
             "sellable": stock.get(p.id, {}).get("sellable", 0),
+            "expired": stock.get(p.id, {}).get("expired", 0),
             "nearestExpiry": iso(stock.get(p.id, {}).get("nearestExpiry")),
-            "units": [{"name": u.name, "factor": u.factor, "price": u.price} for u in p.units],
+            "minStock": p.min_stock,
+            "prescription": p.prescription,
+            "units": [
+                {"name": u.name, "factor": u.factor, "price": u.price, "isDefault": u.is_default} for u in p.units
+            ],
         }
         for p in rows
     ]

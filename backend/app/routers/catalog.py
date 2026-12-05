@@ -319,12 +319,12 @@ def _image(data_url: str, kind: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
 
 
-async def _thumbs(session, ids: list[int]) -> dict[int, str]:
+async def _thumbs(session, ids: list[int], *, full: bool = False) -> dict[int, str]:
+    """full=True — katta kartalar (setka ko'rinishi) uchun to'liq rasm; aks holda kichik nusxa."""
     if not ids:
         return {}
-    rows = await session.execute(
-        select(ProductImage.product_id, ProductImage.thumb).where(ProductImage.product_id.in_(ids))
-    )
+    col = ProductImage.full if full else ProductImage.thumb
+    rows = await session.execute(select(ProductImage.product_id, col).where(ProductImage.product_id.in_(ids)))
     return dict(rows.all())
 
 
@@ -513,6 +513,7 @@ async def products(
     filter: str | None = None,  # low|expired|out|instock
     page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=500),
+    images: str = Query("thumb", pattern="^(thumb|full)$"),
 ):
     stmt = select(Product)
     if status == "active":
@@ -550,7 +551,7 @@ async def products(
     stock = await quantities(session, ids)
     show = me.role in COSTS
     costs = await _last_costs(session, ids) if show else {}
-    thumbs = await _thumbs(session, ids)
+    thumbs = await _thumbs(session, ids, full=images == "full")
     return {
         "total": total,
         "items": [

@@ -193,12 +193,13 @@ export default function CashPage() {
           <Empty>Operatsiya yoʻq</Empty>
         ) : (
           <>
-            <Table>
+            {/* Ixcham jadval: har bir operatsiya bitta qatorda (summa va boshqa ustunlar pastga tushmaydi) */}
+            <Table className="[&_table]:text-[13px] [&_td]:py-2 [&_td]:whitespace-nowrap">
               <thead>
                 <tr>
                   <Th>Vaqt</Th>
                   <Th>Nima</Th>
-                  <Th>Tafsilot</Th>
+                  <Th className="w-full">Tafsilot</Th>
                   <Th>Qayerdan</Th>
                   <Th right>Kirim</Th>
                   <Th right>Chiqim</Th>
@@ -206,31 +207,36 @@ export default function CashPage() {
                 </tr>
               </thead>
               <tbody>
-                {d.items.map((o) => (
-                  <tr key={o.id} onClick={() => setViewing(o.id)} className="cursor-pointer hover:bg-sunken/60">
-                    <Td className="whitespace-nowrap text-muted">{formatDateTime(o.createdAt)}</Td>
-                    <Td>
-                      <span className="flex items-center gap-1.5">
-                        {o.amount > 0 ? <ArrowDownLeft className="size-4 shrink-0 text-ok" /> : <ArrowUpRight className="size-4 shrink-0 text-sale" />}
-                        {o.kindLabel}
-                      </span>
-                    </Td>
-                    <Td className="max-w-72 text-[13px]">
-                      <span className="block truncate">{[o.category, o.taxLabel, o.party].filter(Boolean).join(" · ") || "—"}</span>
-                      {o.note && <span className="block truncate text-muted">{o.note}</span>}
-                    </Td>
-                    <Td className="text-[13px] text-muted">
-                      {o.account === "cash" ? "Kassa" : "Bank"} · {o.methodLabel}
-                    </Td>
-                    <Td right className="text-ok">
-                      {o.amount > 0 ? formatNumber(o.amount) : ""}
-                    </Td>
-                    <Td right className="text-sale">
-                      {o.amount < 0 ? formatNumber(-o.amount) : ""}
-                    </Td>
-                    <Td className="text-[13px] text-muted">{o.user ?? "—"}</Td>
-                  </tr>
-                ))}
+                {d.items.map((o) => {
+                  const detail = [o.category, o.taxLabel, o.party].filter(Boolean).join(" · ");
+                  return (
+                    <tr key={o.id} onClick={() => setViewing(o.id)} className="cursor-pointer hover:bg-sunken/60">
+                      <Td className="text-muted tabular-nums">{formatDateTime(o.createdAt)}</Td>
+                      <Td>
+                        <span className="flex items-center gap-1.5">
+                          {o.amount > 0 ? <ArrowDownLeft className="size-3.5 shrink-0 text-ok" /> : <ArrowUpRight className="size-3.5 shrink-0 text-sale" />}
+                          {o.kindLabel}
+                        </span>
+                      </Td>
+                      <Td className="max-w-0">
+                        <span className="block truncate" title={[detail, o.note].filter(Boolean).join(" — ") || undefined}>
+                          {detail || (o.note ? "" : "—")}
+                          {o.note && <span className="text-muted">{detail ? " — " : ""}{o.note}</span>}
+                        </span>
+                      </Td>
+                      <Td className="text-muted">
+                        {o.account === "cash" ? "Kassa" : "Bank"} · {o.methodLabel}
+                      </Td>
+                      <Td right className="font-medium text-ok">
+                        {o.amount > 0 ? formatNumber(o.amount) : ""}
+                      </Td>
+                      <Td right className="font-medium text-sale">
+                        {o.amount < 0 ? formatNumber(-o.amount) : ""}
+                      </Td>
+                      <Td className="max-w-32 truncate text-muted">{o.user ?? "—"}</Td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
             <Pager page={page} size={100} total={d.total} onPage={setPage} />
