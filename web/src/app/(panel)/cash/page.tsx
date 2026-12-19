@@ -211,7 +211,7 @@ export default function CashPage() {
                   const detail = [o.category, o.taxLabel, o.party].filter(Boolean).join(" · ");
                   return (
                     <tr key={o.id} onClick={() => setViewing(o.id)} className="cursor-pointer hover:bg-sunken/60">
-                      <Td className="text-muted tabular-nums">{formatDateTime(o.createdAt)}</Td>
+                      <Td className="text-muted tabular-nums"><button type="button" className="row-action">{formatDateTime(o.createdAt)}</button></Td>
                       <Td>
                         <span className="flex items-center gap-1.5">
                           {o.amount > 0 ? <ArrowDownLeft className="size-3.5 shrink-0 text-ok" /> : <ArrowUpRight className="size-3.5 shrink-0 text-sale" />}

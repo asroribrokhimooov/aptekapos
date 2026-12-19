@@ -85,7 +85,7 @@ async def _sales_blocks(session, d1: date, d2: date) -> tuple[dict, list[Stats]]
             Stat(f"Qaytarishlar ({s['returnsCount']} ta)", s["returns"]),
             Stat("Sof sotuv", s["net"], "money", delta(s["net"], p["net"])),
             Stat("Yalpi foyda", s["grossProfit"], "money", delta(s["grossProfit"], p["grossProfit"])),
-            Stat("Marja", _margin(s["grossProfit"], s["net"]), "pct"),
+            Stat("Marja", _margin(s["grossProfit"], s["net"] - s["vat"]), "pct"),
             Stat("O'rtacha chek", s["avgCheck"]),
             Stat(f"Taqqoslash: {prev_label}, sof sotuv", p["net"]),
         ],
@@ -184,17 +184,9 @@ async def _shifts(session, d1: date, d2: date) -> tuple[list[Shift], Table]:
             select(Shift).where(Shift.opened_at >= start, Shift.opened_at < end).order_by(Shift.id).limit(ROW_LIMIT)
         )
     )
-    agg = {
-        sid: (int(c), int(n))
-        for sid, c, n in (
-            await session.execute(
-                select(Sale.shift_id, func.count(), func.coalesce(func.sum(Sale.total - Sale.returned_total), 0))
-                .join(Shift, Shift.id == Sale.shift_id)
-                .where(Shift.opened_at >= start, Shift.opened_at < end)
-                .group_by(Sale.shift_id)
-            )
-        ).all()
-    }
+    from app.routers.shifts import shift_sales
+
+    agg = await shift_sales(session, [s.id for s in items])
     rows = []
     for s in items:
         c, n = agg.get(s.id, (0, 0))
@@ -336,7 +328,7 @@ async def build_products(session, r: Report) -> None:
                 Stat("Sof sotuv", t["net"]),
                 Stat("Tannarx", t["cost"]),
                 Stat("Foyda", t["profit"]),
-                Stat("Marja", _margin(t["profit"], t["net"]), "pct"),
+                Stat("Marja", t["margin"], "pct"),
             ],
         )
     )
@@ -348,7 +340,7 @@ async def build_products(session, r: Report) -> None:
             [[i["key"], i["qty"], i["revenue"], i["discount"], i["returns"], i["net"], i["profit"], i["margin"]]
              for i in data["items"]],
             totals=["Jami", t["qty"], t["revenue"], t["discount"], t["returns"], t["net"], t["profit"],
-                    _margin(t["profit"], t["net"])],
+                    t["margin"]],
             text=[0, 5, 1, 6],
             text_limit=12,
         )

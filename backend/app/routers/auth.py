@@ -13,7 +13,7 @@ from app import throttle
 from app.audit import client_ip, record
 from app.config import WEAK_PASSWORDS, get_settings
 from app.db import SQLITE, now, read_only
-from app.deps import MANAGE, ROLE_LABELS, Me, Session
+from app.deps import MANAGE, ROLE_LABELS, Me, Session, revalidate
 from app.models import AuthSession, User
 from app.schemas import In, iso
 from app.security import create_token, dummy_hash, hash_async, needs_rehash, verify_async
@@ -184,6 +184,8 @@ def token_out(
         }
     ttl = REMEMBER_TTL if remember else TTL
     issued = int(now_ts())
+    if since:
+        ttl = min(ttl, timedelta(seconds=max(0, since + int(MAX_SESSION.total_seconds()) - issued)))
     extra = {"sid": sid} if sid else {}
     token = create_token(
         str(u.id), ttl, typ="user", ver=u.token_version, rem=bool(remember), iat=issued, auth=since or issued, **extra
@@ -225,7 +227,7 @@ async def login(data: LoginIn, session: Session, request: Request):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, msg)
     throttle.success(*keys)
     stored = await hash_async(data.password) if needs_rehash(user.password_hash) else None
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     if stored:
         user.password_hash = stored
     user.last_login_at = now()
@@ -263,7 +265,7 @@ async def pin_login(data: PinIn, session: Session, request: Request):
         )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, msg)
     throttle.success(*keys)
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     user.last_login_at = now()
     record(session, request, "auth.pin", user.username, user=user)
     sid = open_session(session, request, user, remember=False, kind="pin")
@@ -346,7 +348,7 @@ async def logout(user: Me, session: Session, request: Request):
 async def setup_credentials(data: SetupIn, user: Me, session: Session, request: Request):
     """Telegram orqali birinchi kirgan foydalanuvchi o'z login va parolini yaratadi — keyin ikkala usulda kiradi."""
     payload = getattr(request.state, "token", None) or {}
-    if user.credentials_set and not payload.get("setup"):
+    if user.credentials_set or not payload.get("setup"):
         raise HTTPException(409, "Login va parol allaqachon yaratilgan — Sozlamalar → Profil'da almashtiring")
     if data.password.lower() in WEAK_PASSWORDS:
         raise HTTPException(422, "Bu parol juda oddiy — boshqasini tanlang")
@@ -357,7 +359,9 @@ async def setup_credentials(data: SetupIn, user: Me, session: Session, request: 
         raise HTTPException(409, "Bu login band — boshqasini tanlang")
     await _release(session)
     stored = await hash_async(data.password)
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
+    if await session.scalar(taken):
+        raise HTTPException(409, "Bu login band")
     old = user.username
     user.username = data.username
     user.password_hash = stored
@@ -381,7 +385,7 @@ async def refresh(user: Me, request: Request, session: Session):
     since = int(payload.get("auth") or issued)
     if not remember or now_ts() - issued < REFRESH_AFTER.total_seconds():
         return {"refreshed": False}
-    if now_ts() - since > MAX_SESSION.total_seconds():
+    if now_ts() - since >= MAX_SESSION.total_seconds():
         return {"refreshed": False}  # token o'z muddatida tugaydi — keyin qayta kirish
     current = getattr(request.state, "auth_session", None)
     if current is not None:
@@ -394,7 +398,7 @@ async def refresh(user: Me, request: Request, session: Session):
 async def logout_others(user: Me, session: Session, request: Request):
     """Boshqa barcha qurilmalardagi sessiyalarni yopadi (yo'qolgan telefon, eski kompyuter). Shu qurilma qoladi."""
     payload = getattr(request.state, "token", None) or {}
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     user.token_version += 1
     await _close_other_sessions(session, user, current_sid(request))
     record(session, request, "profile.logout-others", user.username, user=user)
@@ -436,13 +440,15 @@ async def _check_own_password(session, user: User, password: str, error: str) ->
 @router.post("/me/password")
 async def change_password(data: PasswordIn, user: Me, session: Session, request: Request):
     await _check_own_password(session, user, data.current_password, "Joriy parol noto'g'ri")
+    if data.new_password.lower() == user.username.lower() or data.new_password == data.current_password:
+        raise HTTPException(422, "Yangi parol login yoki joriy parol bilan bir xil bo‘lmasin")
     if data.new_password.lower() in WEAK_PASSWORDS:
         raise HTTPException(422, "Bu parol juda oddiy — boshqasini tanlang")
     default = get_settings().admin_password_hash
     if default and await verify_async(data.new_password, default):
         raise HTTPException(422, "Bu standart parol — hamma o'rnatuvchida bir xil. Boshqasini tanlang")
     stored = await hash_async(data.new_password)
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     user.password_hash = stored
     user.credentials_set = True
     user.token_version += 1
@@ -461,7 +467,7 @@ async def change_username(data: UsernameIn, user: Me, session: Session, request:
     taken = select(User.id).where(func.lower(User.username) == data.username.lower(), User.id != user.id)
     if await session.scalar(taken):
         raise HTTPException(409, "Bu login band — boshqasini tanlang")
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     old, user.username = user.username, data.username
     record(session, request, "profile.username", data.username, {"oldUsername": old}, user=user)
     await session.commit()
@@ -473,8 +479,14 @@ async def set_pin(data: PinSetIn, user: Me, session: Session, request: Request):
     await _check_own_password(session, user, data.password, "Parol noto'g'ri")
     check_pin(data.pin, user.role)
     stored = await hash_async(data.pin)
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
     user.pin_hash = stored
+    await session.execute(
+        update(AuthSession).where(
+            AuthSession.user_id == user.id, AuthSession.kind == "pin", AuthSession.id != current_sid(request),
+            AuthSession.revoked_at.is_(None),
+        ).values(revoked_at=now())
+    )
     record(session, request, "profile.pin", user.username)
     await session.commit()
     return user_out(user)

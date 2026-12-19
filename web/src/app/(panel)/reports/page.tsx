@@ -33,9 +33,12 @@ export default function ReportsPage() {
   const dated = !["debts", "dead", "value"].includes(view);
   return (
     <>
-      <PageHeader title="Hisobotlar" description="Har bir boʻlim boʻyicha toʻliq hisobot: KPI, oldingi davr bilan solishtirish, grafiklar, jadvallar va avtomatik xulosalar. PDF va Excel'ga yuklab olinadi" />
+      <PageHeader title="Hisobotlar" description="Davrlarni solishtiring va hisobotni PDF yoki Excel shaklida oling." />
       <div className="mb-5 flex flex-col gap-3">
-        <Segmented label="Hisobot" value={tab} onChange={setTab} options={TABS} />
+        <select className="input-control h-11 rounded-xl px-3 font-medium md:hidden" aria-label="Hisobot" value={tab} onChange={e => setTab(e.target.value as Tab)}>
+          {TABS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+        </select>
+        <Segmented className="hidden md:flex" label="Hisobot" value={tab} onChange={setTab} options={TABS} />
         {tab === "more" && <Segmented label="Jadval" value={detail} onChange={setDetail} options={DETAILS} />}
         {dated && <DateRange value={range} onChange={setRange} />}
       </div>
@@ -79,7 +82,7 @@ const GROUPS = [
 
 function SalesReport({ range }: { range: Range }) {
   const [group, setGroup] = useState("day");
-  const { data, error, loading } = useData(() => api.get<{ items: SalesRow[]; totals: Omit<SalesRow, "key" | "margin"> }>("/api/reports/sales", { from: range.from, to: range.to, group }), [range.from, range.to, group]);
+  const { data, error, loading } = useData(() => api.get<{ items: SalesRow[]; totals: Omit<SalesRow, "key"> }>("/api/reports/sales", { from: range.from, to: range.to, group }), [range.from, range.to, group]);
   const t = data?.totals;
   const max = Math.max(1, ...(data?.items.map((i) => i.net) ?? [1]));
   return (
@@ -89,7 +92,7 @@ function SalesReport({ range }: { range: Range }) {
         <Stat label="Qaytarish" value={formatPrice(t?.returns)} tone={t?.returns ? "bad" : undefined} />
         <Stat label="Sof sotuv" value={formatPrice(t?.net)} />
         <Stat label="Tannarx" value={formatPrice(t?.cost)} />
-        <Stat label="Yalpi foyda" value={formatPrice(t?.profit)} hint={t?.net ? `${((t.profit / t.net) * 100).toFixed(1)}% marja` : undefined} tone={t && t.profit < 0 ? "bad" : "ok"} />
+        <Stat label="Yalpi foyda" value={formatPrice(t?.profit)} hint={t?.net ? `${t.margin.toFixed(1)}% marja` : undefined} tone={t && t.profit < 0 ? "bad" : "ok"} />
       </div>
       <Card
         title={

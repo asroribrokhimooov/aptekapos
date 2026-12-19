@@ -38,7 +38,7 @@ function MarkupChips({ cost, step, onPrice, base }: { cost: number; step: number
         <button
           key={p}
           type="button"
-          onClick={() => onPrice(roundUp(cost * (1 + p / 100), step))}
+          onClick={() => onPrice(roundUp((cost * (100 + p)) / 100, step))}
           className={cn("neu-press h-8 cursor-pointer rounded-full px-3 text-[12px] font-medium", p === base && "text-brass")}
         >
           +{p}%
@@ -95,7 +95,7 @@ function Origin({ source, setSource, supplierId, setSupplierId, paid, setPaid, t
               ))}
             </Select>
           </Field>
-          <Field label="Hozir toʻlandi (soʻm)" hint={total ? `Qarz boʻlib qoladi: ${formatNumber(Math.max(0, total - paid))} soʻm` : undefined}>
+          <Field label="Hozir toʻlandi (soʻm)" error={paid > total ? "Toʻlov kirim summasidan oshdi" : null} hint={total ? `Qarz boʻlib qoladi: ${formatNumber(Math.max(0, total - paid))} soʻm` : undefined}>
             <div className="flex gap-2">
               <MoneyInput value={paid} onValue={setPaid} placeholder="0" />
               {total > 0 && (
@@ -202,13 +202,16 @@ export function QuickProduct({
   const baseCost = perPack ? f.cost / f.packFactor : f.cost;
   const inPacks = packed && f.qtyInPacks;
   const baseQty = inPacks ? f.qty * f.packFactor : f.qty;
-  const total = Math.round(inPacks ? f.qty * (perPack ? f.cost : f.cost * f.packFactor) : f.qty * baseCost);
+  const receiveCost = inPacks ? (perPack ? f.cost : f.cost * f.packFactor) : Math.round(baseCost);
+  const total = f.qty * receiveCost;
+  const fractional = perPack && !inPacks && !Number.isInteger(baseCost);
+  const costError = "Qadoq narxi donaga butun boʻlinmaydi. Miqdorni qadoqda yoki tannarxni donada kiriting";
   const expiry = expiryNote(f.expiry);
   const ikpuBad = f.ikpu !== "" && !/^\d{17}$/.test(f.ikpu);
 
   const suggest = (cost: number, perPackCost: boolean) => {
-    const unitCost = perPackCost && packed ? cost / f.packFactor : cost;
-    return roundUp(unitCost * (1 + markup / 100), step);
+    const factor = perPackCost && packed ? f.packFactor : 1;
+    return roundUp((cost * (100 + markup)) / (100 * factor), step);
   };
 
   const submit = async (again: boolean, allowDuplicate = false) => {
@@ -216,6 +219,8 @@ export function QuickProduct({
     if (!f.name.trim()) return setError("Tovar nomini yozing");
     if (!f.price) return setError("Sotish narxini kiriting");
     if (ikpuBad) return setError("IKPU (MXIK) kodi 17 ta raqam boʻlsin");
+    if (!noStock && f.qty && fractional) return setError(costError);
+    if (!noStock && f.qty && source === "supplier" && paid > total) return setError("Toʻlov kirim summasidan oshdi");
     if (!noStock && f.qty > 0 && !f.cost) return setError("Omborga qoʻshish uchun tan narxni kiriting");
     if (!noStock && f.qty > 0 && source === "supplier" && !supplierId) return setError("Yetkazib beruvchini tanlang");
     if (!noStock && f.qty > 0 && expiry?.tone === "bad") return setError("Muddati oʻtgan tovarni omborga kirim qilib boʻlmaydi");
@@ -225,7 +230,6 @@ export function QuickProduct({
     const useUnit = inPacks ? units[1] : units[0];
     const barcodeUnit = packed && f.barcodeOnPack ? units[1].name : f.unit;
     // Kirim tannarxi tanlangan birlikda: qadoq narxi aniq o'tadi, asosiy birlikka bo'lganda yaxlitlanadi
-    const receiveCost = useUnit.factor > 1 ? (perPack ? f.cost : Math.round(f.cost * useUnit.factor)) : Math.round(baseCost);
     try {
       const p = await api.post<Product>("/api/products", {
         name: f.name.trim(),
@@ -373,7 +377,7 @@ export function QuickProduct({
             <Field label={perPack ? `Tan narxi (1 ${packName})` : `Tan narxi (1 ${f.unit})`} hint={perPack && f.cost ? `1 ${f.unit} = ${formatNumber(Math.round(baseCost * 100) / 100)} soʻm` : "Fakturadagi xarid narxi"}>
               <MoneyInput
                 value={f.cost}
-                onValue={(v) => setF((s) => ({ ...s, cost: v, price: s.price || suggest(v, s.costPerPack), packPrice: s.packPrice || (packed && s.costPerPack ? roundUp(v * (1 + markup / 100), step) : s.packPrice) }))}
+                onValue={(v) => setF((s) => ({ ...s, cost: v, price: !s.price || s.price === suggest(s.cost, s.costPerPack) ? suggest(v, s.costPerPack) : s.price, packPrice: packed && s.costPerPack && (!s.packPrice || s.packPrice === roundUp(s.cost * (100 + markup) / 100, step)) ? roundUp(v * (100 + markup) / 100, step) : s.packPrice }))}
                 placeholder="0"
               />
             </Field>
@@ -416,6 +420,7 @@ export function QuickProduct({
             </div>
             {f.qty > 0 && (
               <div className="mt-4 space-y-3">
+                {fractional && <ErrorNote message={costError} />}
                 <Origin source={source} setSource={setSource} supplierId={supplierId} setSupplierId={setSupplierId} paid={paid} setPaid={setPaid} total={total} />
                 <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-2xl bg-raised px-4 py-3 shadow-soft-sm">
                   <span className="text-[13px] text-muted">
@@ -483,6 +488,7 @@ export function ReceiveModal({ product, onClose, onDone }: { product: Product; o
   const save = async () => {
     setError(null);
     if (!qty) return setError("Nechta kelganini yozing");
+    if (source === "supplier" && paid > total) return setError("Toʻlov kirim summasidan oshdi");
     if (source === "supplier" && !supplierId) return setError("Yetkazib beruvchini tanlang");
     if (expiryNote(expiry)?.tone === "bad") return setError("Muddati oʻtgan tovarni omborga kirim qilib boʻlmaydi");
     setBusy(true);

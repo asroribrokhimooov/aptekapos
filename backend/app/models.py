@@ -416,6 +416,7 @@ class StockCountLine(Base):
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     expected: Mapped[int] = mapped_column(Integer)
     counted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    posted_diff_cost: Mapped[int | None] = mapped_column(Integer, nullable=True)
     product: Mapped[Product] = relationship(lazy="selectin")
     batch: Mapped[Batch] = relationship(lazy="selectin")
 
@@ -470,6 +471,7 @@ class Sale(Base):
     # Retseptli preparat sotilganda: veterinar, retsept raqami va sanasi, hayvon egasi, hayvon (retseptlar jurnali)
     prescription: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Kassa oynasining bir martalik kaliti: javob yo'qolib qayta yuborilsa, ikkinchi chek yaratilmaydi
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     client_ref: Mapped[str | None] = mapped_column(String(40), nullable=True, unique=True, index=True)
     # Fiskal
     fiscal_status: Mapped[str] = mapped_column(String(12), default="none", index=True)  # none|pending|done|error
@@ -566,6 +568,7 @@ class SaleReturn(Base):
 
 
 class SaleReturnLine(Base):
+    marking_codes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     __tablename__ = "sale_return_lines"
 
     id: Mapped[int] = mapped_column(primary_key=True)

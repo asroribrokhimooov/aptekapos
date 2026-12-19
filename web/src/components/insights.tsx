@@ -54,7 +54,7 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
   if (!data || (loading && data.key !== section)) return <Loading rows={6} />;
   const gauges = data.gauges ?? [];
   return (
-    <div className={cn("flex flex-col gap-6 transition-opacity duration-300", loading && "opacity-60")}>
+    <div className={cn("flex min-w-0 flex-col gap-6 transition-opacity duration-300", loading && "opacity-60")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted">
           {formatDate(data.from)} — {formatDate(data.to)} · solishtirish: {formatDate(data.prevFrom)} — {formatDate(data.prevTo)}
@@ -82,7 +82,7 @@ export function SectionReport({ section, range }: { section: SectionKey; range: 
         </Card>
       )}
       {data.breakdowns.some((b) => b.rows.some((r) => r.value)) && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {data.breakdowns
             .filter((b) => b.rows.some((r) => r.value))
             .map((b) => (
@@ -152,7 +152,7 @@ function KpiGrid({ kpis, series }: { kpis: Kpi[]; series: Series[] }) {
           <p className="truncate text-[12.5px] text-muted" title={k.label}>
             {k.label}
           </p>
-          <p className="text-price text-title mt-1 truncate text-[21px]" title={fmt(k.value, k.kind)}>
+          <p className="text-price text-title mt-1 text-[clamp(16px,1.55vw,21px)] break-words" title={fmt(k.value, k.kind)}>
             {fmt(k.value, k.kind)}
           </p>
           <div className="mt-1 flex min-h-[18px] items-center gap-2 text-[12px] text-muted">

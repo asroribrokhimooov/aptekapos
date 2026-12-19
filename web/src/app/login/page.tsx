@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { Download, KeyRound, ShieldCheck, Sparkles } from "lucide-react";
+import { Download, Eye, EyeOff, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -29,7 +29,8 @@ export default function LoginPage() {
   const [tg, setTg] = useState<TgConfig | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
   const [resetOn, setResetOn] = useState(false);
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(false);
+  const [show, setShow] = useState(false);
 
   useEffect(() => {
     telegramConfig().then(setTg, () => setTg(null));
@@ -45,10 +46,11 @@ export default function LoginPage() {
       );
   }, [router]);
 
-  const done = (r: TokenOut, method: LastLogin["method"]) => router.replace(finishSignIn(r, method));
+  const done = (r: TokenOut, method: LastLogin["method"]) => router.replace(finishSignIn(r, method, method === "password" && remember));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy || tgBusy) return;
     setBusy(true);
     setError(null);
     try {
@@ -77,43 +79,56 @@ export default function LoginPage() {
 
   return (
     <main className="login-bg relative grid min-h-dvh place-items-center overflow-hidden px-4 py-8">
-      <div className="grid w-full max-w-4xl overflow-hidden rounded-[32px] neu-lg animate-rise md:grid-cols-[1.05fr_1fr]">
-        <aside className="relative hidden flex-col justify-between overflow-hidden bg-brass p-9 text-white md:flex dark:text-[#0f1f1d]">
-          <div className="login-orb" aria-hidden />
-          <div className="relative">
-            <div className="flex items-center gap-3">
-              <span className="grid size-12 place-items-center rounded-2xl bg-white/90 shadow-sm">
-                <Image src="/logo.png" alt="" width={36} height={36} priority className="size-9 object-contain" />
-              </span>
-              <span className="text-display text-[24px]">Ubox POS</span>
-            </div>
-            <h2 className="text-display mt-10 text-[34px] leading-[1.08]">Kassa, ombor va buxgalteriya — bitta joyda</h2>
-            <p className="mt-4 max-w-sm text-[15px] opacity-85">Har bir sotuv, kirim va xarajat buxgalteriyaga oʻzi yoziladi. Hisobotlar buxgaltersiz tayyor turadi.</p>
+      <div className="grid w-full max-w-[940px] overflow-hidden rounded-[22px] neu-lg animate-rise md:grid-cols-[.92fr_1.08fr]">
+        <aside className="login-cover relative hidden flex-col justify-between gap-7 overflow-hidden p-10 md:flex">
+          <div className="flex items-center gap-3">
+            <Image src="/logo.png" alt="" width={44} height={44} priority className="size-11 rounded-xl bg-white p-1.5" />
+            <span className="text-display text-[24px]" translate="no">Ubox POS</span>
           </div>
-          <ul className="relative mt-10 space-y-3 text-[14px]">
-            <li className="flex items-center gap-3">
-              <Sparkles className="size-4 shrink-0 opacity-90" /> Avtomatik provodka, balans va 2-shakl
-            </li>
-            <li className="flex items-center gap-3">
-              <TelegramIcon className="size-4 shrink-0 opacity-90" /> Hisobotlar Telegram botda — PDF va Excel
-            </li>
-            <li className="flex items-center gap-3">
-              <ShieldCheck className="size-4 shrink-0 opacity-90" /> Kamomad va qarzlar nazorati
-            </li>
-          </ul>
+          <svg viewBox="0 0 360 224" aria-hidden="true" className="mx-auto w-full max-w-[340px]" fill="none">
+            <circle cx="182" cy="112" r="105" fill="#fff" opacity=".055"/>
+            <circle cx="182" cy="112" r="89" stroke="#A3CBFF" strokeOpacity=".32" strokeDasharray="3 6"/>
+            <ellipse cx="182" cy="196" rx="142" ry="11" fill="#06163D" opacity=".35"/>
+            <path d="M36 89h14m-7-7v14m234-54h14m-7-7v14M72 35h8m-4-4v8" stroke="#99CCFF" strokeWidth="5" strokeLinecap="round"/>
+            <path d="M146 62V46q0-11 11-11h46q11 0 11 11v16" stroke="#C4EBFF" strokeWidth="12"/>
+            <rect x="80" y="58" width="202" height="135" rx="22" fill="#78B7F5"/>
+            <rect x="80" y="54" width="193" height="132" rx="20" fill="#F1F8FF"/>
+            <path d="M106 54v132m141-132v132" stroke="#D6E9FF" strokeWidth="8"/>
+            <circle cx="177" cy="119" r="49" fill="#2161CD"/>
+            <g fill="#F1F8FF">
+              <ellipse cx="151" cy="112" rx="6" ry="9" transform="rotate(-25 151 112)"/>
+              <ellipse cx="167" cy="100" rx="7" ry="10" transform="rotate(-10 167 100)"/>
+              <ellipse cx="187" cy="100" rx="7" ry="10" transform="rotate(10 187 100)"/>
+              <ellipse cx="203" cy="112" rx="6" ry="9" transform="rotate(25 203 112)"/>
+              <path d="M156 137c0-8 13-23 21-23s21 15 21 23c0 14-14 6-21 6s-21 8-21-6"/>
+            </g>
+            <path d="M47 138q0-8 10-12v-10h28v10q11 4 11 12v49q0 10-10 10H57q-10 0-10-10z" fill="#7CE3D4"/>
+            <rect x="52" y="107" width="38" height="14" rx="4" fill="#0B285C"/>
+            <path d="M47 144h49v35H47z" fill="white"/>
+            <path d="M71 152v19m-10-10h20" stroke="#158671" strokeWidth="6"/>
+            <g transform="rotate(-39 275 170)">
+              <rect x="231" y="151" width="90" height="38" rx="19" fill="#FFD78C"/>
+              <path d="M276 151h26a19 19 0 0 1 0 38h-26z" fill="#FFF9E8"/>
+              <path d="M247 160h19" stroke="#FFF9E8" strokeLinecap="round" strokeWidth="5"/>
+            </g>
+          </svg>
+          <div>
+            <p className="text-display text-[30px] leading-tight">Veterinariya aptekasi</p>
+            <p className="mt-3 text-[15px] leading-relaxed text-blue-100">Sotuv, ombor qoldigʻi va moliyaviy hisobotlarni bitta joydan boshqaring.</p>
+          </div>
         </aside>
 
-        <form onSubmit={submit} className="bg-raised p-7 sm:p-9">
+        <form onSubmit={submit} className="flex min-w-0 flex-col justify-center bg-raised p-6 sm:p-10 lg:p-12">
           <div className="flex items-center gap-3 md:hidden">
             <Image src="/logo.png" alt="" width={44} height={44} priority className="size-11 object-contain" />
             <span className="text-display text-[22px]">Ubox POS</span>
           </div>
-          <h1 className="text-title mt-6 text-[24px] md:mt-0">{last ? `Qaytganingiz bilan, ${last.name.split(" ")[0]}` : "Xush kelibsiz"}</h1>
-          <p className="mt-1 text-[14px] text-muted">{last?.method === "telegram" && tg?.enabled ? "Telegram orqali bir bosishda davom eting" : "Veterinariya aptekasi boshqaruviga kiring"}</p>
+          <h1 className="text-display mt-6 text-[28px] md:mt-0">{last ? `Salom, ${last.name.split(" ")[0]}` : "Tizimga kirish"}</h1>
+          <p className="mt-1 text-[14px] text-muted">{last?.method === "telegram" && tg?.enabled ? "Telegram orqali bir bosishda davom eting" : "Kirish usulini tanlang va hisobingizga kiring."}</p>
 
           {tg?.enabled && (
             <>
-              <button type="button" onClick={viaTelegram} disabled={tgBusy} className="tg-button mt-6 flex h-12 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full text-[15px] font-medium text-white disabled:opacity-60">
+              <button type="button" onClick={viaTelegram} disabled={tgBusy || busy} className="tg-button mt-6 flex h-12 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full text-[15px] font-medium text-white disabled:opacity-60">
                 <TelegramIcon className={tgBusy ? "size-5 animate-pulse" : "size-5"} />
                 {tgBusy ? "Telegram'da tasdiqlang…" : last?.method === "telegram" ? `${last.name} sifatida davom etish` : "Telegram orqali kirish"}
               </button>
@@ -129,7 +144,10 @@ export default function LoginPage() {
             label="Kirish usuli"
             value={mode}
             onChange={(v) => {
+              if (busy || tgBusy) return;
               setMode(v);
+              setShow(false);
+              setPin("");
               setError(null);
             }}
             options={[
@@ -141,15 +159,22 @@ export default function LoginPage() {
             {mode === "password" ? (
               <>
                 <Field label="Login">
-                  <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
+                  <Input name="username" spellCheck={false} placeholder="Loginni kiriting…" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
                 </Field>
-                <Field label="Parol">
-                  <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!username} required />
-                </Field>
+                <div>
+                  <label htmlFor="password" className="mb-1.5 block text-[13px] font-medium">Parol</label>
+                  <div className="relative">
+                    <Input id="password" name="password" type={show ? "text" : "password"} value={password} placeholder="Parolni kiriting…" className="pr-12"
+                      onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!username} required />
+                    <button type="button" className="absolute inset-y-0 right-1 grid w-11 cursor-pointer place-items-center rounded-lg text-muted hover:text-brass" aria-label={show ? "Parolni yashirish" : "Parolni koʻrsatish"} onClick={() => setShow(!show)}>
+                      {show ? <EyeOff className="size-5"/> : <Eye className="size-5"/>}
+                    </button>
+                  </div>
+                </div>
                 <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
                   <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
                     <input type="checkbox" className="size-5 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                    Shu qurilmada eslab qolish (30 kun)
+                    Shaxsiy qurilmada eslab qolish
                   </label>
                   {resetOn && (
                     <Link href="/login/reset/" className="text-[13px] text-brass underline-offset-4 hover:underline">
@@ -161,11 +186,11 @@ export default function LoginPage() {
             ) : (
               <>
                 <Field label="Login">
-                  <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
+                  <Input name="username" spellCheck={false} placeholder="Loginni kiriting…" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus={!username} required />
                 </Field>
                 <Input
                   type="password"
-                  inputMode="numeric"
+                  inputMode="numeric" name="pin" autoComplete="off" required minLength={4} maxLength={8}
                   autoFocus={!!username}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
@@ -176,7 +201,7 @@ export default function LoginPage() {
                 <div className="grid grid-cols-3 gap-2">
                   {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].map((d, i) =>
                     d ? (
-                      <button key={i} type="button" onClick={() => press(d)} className="neu-press text-price h-14 cursor-pointer rounded-2xl text-[20px] font-medium">
+                      <button key={i} type="button" aria-label={d === "⌫" ? "Oxirgi raqamni oʻchirish" : d} onClick={() => press(d)} className="neu-press text-price h-14 cursor-pointer rounded-2xl text-[20px] font-medium">
                         {d}
                       </button>
                     ) : (
@@ -187,9 +212,9 @@ export default function LoginPage() {
               </>
             )}
             <ErrorNote message={error} />
-            <Button type="submit" busy={busy} disabled={mode === "pin" && (pin.length < 4 || !username.trim())} className="mt-1 h-12 w-full">
-              {!busy && <KeyRound />}
+            <Button type="submit" busy={busy} disabled={tgBusy} className="mt-1 h-12 w-full">
               {busy ? "Tekshirilmoqda…" : "Kirish"}
+              {!busy && <ArrowRight />}
             </Button>
           </div>
           <Link href="/download" className="mt-6 flex items-center justify-center gap-1.5 text-[13px] text-muted underline-offset-4 transition-colors hover:text-ink hover:underline">

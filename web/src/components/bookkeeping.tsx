@@ -150,7 +150,7 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
                   <tr key={a.code} onClick={() => onAccount(a.code)} className="cursor-pointer">
                     <Td className="min-w-56">
                       <span className="text-price mr-2 text-muted">{a.code}</span>
-                      {a.name}
+                      <button type="button" className="row-action">{a.name}</button>
                     </Td>
                     <Td right className="text-muted">
                       {a.opening ? formatNumber(a.type === "L" || a.type === "C" ? -a.opening : a.opening) : "—"}

@@ -13,7 +13,7 @@ from app import store
 from app.audit import ACTION_LABELS, record
 from app.config import WEAK_PASSWORDS
 from app.db import search
-from app.deps import ROLE_LABELS, ROLES, Me, Session, UserDep
+from app.deps import ROLE_LABELS, ROLES, Me, Session, UserDep, revalidate
 from app.ledger import ACCOUNTS
 from app.models import AuditLog, User
 from app.routers.auth import MIN_PASSWORD, check_pin, user_out
@@ -90,11 +90,14 @@ async def staff_list(session: Session):
 @router.post("/staff", status_code=201)
 async def staff_create(data: StaffIn, session: Session, request: Request):
     _check_password(data.password)
+    if data.password and data.password.lower() == data.username.lower():
+        raise HTTPException(422, "Parol login bilan bir xil bo‘lmasin")
     if data.pin:
         check_pin(data.pin, data.role)
     await session.commit()  # xeshlash paytida baza qulfi bo'sh
     password_hash = await hash_async(data.password)
     pin_hash = await hash_async(data.pin) if data.pin else None
+    await revalidate(session, request.state.user)
     if await session.scalar(select(User.id).where(func.lower(User.username) == data.username.lower())):
         raise HTTPException(409, "Bu login band")
     await _check_telegram(session, data.telegram_id)
@@ -125,13 +128,17 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
     await session.commit()  # xeshlash paytida baza qulfi bo'sh
     password_hash = await hash_async(data.password) if data.password else None
     pin_hash = await hash_async(data.pin) if data.pin else None
+    await revalidate(session, request.state.user)
     user = await session.get(User, user_id, populate_existing=True)
+    if data.password and data.password.lower() == user.username.lower():
+        raise HTTPException(422, "Parol login bilan bir xil bo‘lmasin")
+    old_access = (user.role, user.pin_hash, user.telegram_id)
     changes: dict = {}
     losing_owner = (data.role is not None and data.role != "owner") or data.is_active is False
     if user.role == "owner" and losing_owner and await _owners_left(session, user.id) == 0:
         raise HTTPException(409, "Kamida bitta faol ega qolishi shart")
     if not data.clear_telegram:
-        await _check_telegram(session, data.telegram_id, user.id)
+        await _check_telegram(session, data.telegram_id or (user.telegram_id if data.is_active else None), user.id)
     if data.role is not None and data.role != user.role:
         changes["role"] = f"{ROLE_LABELS[user.role]} → {ROLE_LABELS[data.role]}"
         user.role = data.role
@@ -159,6 +166,8 @@ async def staff_update(user_id: int, data: StaffPatch, session: Session, request
         if not data.is_active:
             user.token_version += 1
         changes["isActive"] = data.is_active
+    if old_access != (user.role, user.pin_hash, user.telegram_id):
+        user.token_version += 1
     record(session, request, "staff.update", user.username, changes)
     await session.commit()
     return user_out(user)

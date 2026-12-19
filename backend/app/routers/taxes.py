@@ -52,7 +52,7 @@ TAX_ACCOUNT = {
     "sole_social": "9430",
 }
 MANUAL = ("property", "land", "other")
-AUTO = ("pit", "social", "dividend")  # boshqa hujjat (vedomost, dividend to'lovi) bilan avtomatik yoziladi
+AUTO = ("pit", "inps", "social", "dividend")  # boshqa hujjat (vedomost, dividend to'lovi) bilan avtomatik yoziladi
 
 
 async def esf_warning(session, p: str) -> dict:
@@ -148,7 +148,7 @@ async def calculate(session, p: str) -> dict:
                 "base": base,
                 "baseLabel": "Tushum + boshqa daromad",
                 "rate": rate,
-                "amount": percent(base, rate),
+                "amount": percent(max(0, base), rate),
                 "note": "Sotuvdan tushum (qaytarishlarsiz) + boshqa daromadlar",
             }
         )
@@ -229,15 +229,30 @@ async def calculate(session, p: str) -> dict:
                 ),
             }
         )
+    inps = (run.inps_total or 0) if run else 0
+    sick = sum(line.sick or 0 for line in run.lines) if run else 0
     items.append(
         {
             "type": "pit",
-            "label": TAX_LABELS["pit"],
+            "label": TAX_LABELS["pit"] + " (INPS ayirilgan)",
             "base": run.gross_total if run else 0,
             "baseLabel": "Ish haqi fondi (yalpi)",
             "rate": float(tax["pitRate"]),
-            "amount": run.pit_total if run else 0,
+            "amount": run.pit_total - inps if run else 0,
+            "withheldTotal": run.pit_total if run else 0,
             "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
+            "auto": True,
+        }
+    )
+    items.append(
+        {
+            "type": "inps",
+            "label": TAX_LABELS["inps"],
+            "base": run.gross_total if run else 0,
+            "baseLabel": "Ish haqi fondi (yalpi)",
+            "rate": float(tax.get("inpsRate", 0.1)),
+            "amount": inps,
+            "note": "JShDS ichidan ajratilgan",
             "auto": True,
         }
     )
@@ -245,8 +260,8 @@ async def calculate(session, p: str) -> dict:
         {
             "type": "social",
             "label": TAX_LABELS["social"],
-            "base": run.gross_total if run else 0,
-            "baseLabel": "Ish haqi fondi (yalpi)",
+            "base": run.gross_total - sick if run else 0,
+            "baseLabel": "Kasallik nafaqasisiz ish haqi",
             "rate": float(tax["socialRate"]),
             "amount": run.social_total if run else 0,
             "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
@@ -298,6 +313,13 @@ async def calculate(session, p: str) -> dict:
                     "manual": True,
                 }
             )
+    for kind in sorted(set(paid) - {i["type"] for i in items}, key=str):
+        if kind and paid[kind]:
+            items.append({
+                "type": kind, "label": TAX_LABELS.get(kind, kind), "amount": 0,
+                "rate": 0, "base": 0, "baseLabel": "Hisoblanmagan",
+                "note": "Davrda faqat to‘lov bor", "auto": True,
+            })
     for it in items:
         acc = accruals.get(it["type"])
         if it["type"] == "dividend":
@@ -391,7 +413,7 @@ async def accrue(data: AccrueIn, session: Session, me: Me, request: Request):
     """Oy uchun soliqni hisoblab yozadi (qayta bosilsa — eski yozuv almashtiriladi)."""
     if data.tax_type in AUTO:
         raise HTTPException(
-            422, "JShDS, ijtimoiy soliq va dividend solig'i o'z hujjati (vedomost, dividend to'lovi) bilan yoziladi"
+            422, "JShDS, INPS, ijtimoiy soliq va dividend solig'i o'z hujjati (vedomost, dividend to'lovi) bilan yoziladi"
         )
     if data.tax_type not in TAX_LABELS:
         raise HTTPException(422, "Soliq turi noto'g'ri")
@@ -402,7 +424,7 @@ async def accrue(data: AccrueIn, session: Session, me: Me, request: Request):
         if data.amount is None:
             raise HTTPException(422, "Summani kiriting")
         base, rate, amount = data.amount, 0.0, data.amount
-    elif item is None:
+    elif item is None or item.get("auto"):
         raise HTTPException(422, "Bu soliq joriy soliq rejimiga tegishli emas")
     else:
         base, rate, amount = item["base"], item["rate"], item["amount"]

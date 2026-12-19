@@ -102,7 +102,7 @@ async def require_user(
     # Token faqat sarlavhada: manzil qatoridagi (?token=) token brauzer tarixi va loglarga tushib qolar edi
     token = _bearer(authorization)
     payload = decode_token(token) if token else None
-    if not payload or payload.get("typ") != "user" or not str(payload["sub"]).isdigit():
+    if not payload or payload.get("typ") != "user" or not str(payload.get("sub", "")).isdigit():
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Tizimga kiring")
     user = await session.get(User, int(payload["sub"]))
     if not user or not user.is_active or payload.get("ver") != user.token_version:
@@ -111,7 +111,10 @@ async def require_user(
     if sid:
         # Qurilma profildan «chiqarilgan» bo'lsa — token muddati tugamagan bo'lsa ham ishlamaydi
         auth_session = await session.get(AuthSession, str(sid))
-        if not auth_session or auth_session.user_id != user.id or auth_session.revoked_at is not None:
+        if (
+            not auth_session or auth_session.user_id != user.id or auth_session.revoked_at is not None
+            or auth_session.ver != user.token_version
+        ):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Bu qurilmadagi sessiya yopilgan, qayta kiring")
         request.state.auth_session = auth_session
     if payload.get("setup") and request.url.path not in SETUP_PATHS:
@@ -143,6 +146,17 @@ async def require_service(x_service_token: Annotated[str | None, Header()] = Non
 ServiceDep = Depends(require_service)
 
 
+async def revalidate(session: AsyncSession, user: User) -> User:
+    """Xesh tekshiruvi vaqtida yopilgan yoki o‘zgargan hisobni qabul qilmaymiz."""
+    previous = (user.token_version, user.password_hash, user.pin_hash, user.username, user.role, user.telegram_id)
+    fresh = await session.get(User, user.id, populate_existing=True)
+    if not fresh or not fresh.is_active or previous != (
+        fresh.token_version, fresh.password_hash, fresh.pin_hash, fresh.username, fresh.role, fresh.telegram_id
+    ):
+        raise HTTPException(401, "Hisob ma’lumotlari o‘zgardi. Qayta kiring")
+    return fresh
+
+
 async def approver(session: AsyncSession, me: User, pin: str | None, why: str) -> User:
     """Kassir uchun cheklangan amal: o'zi menejer/ega bo'lsa — o'zi; aks holda ega/menejer PIN kodi kerak.
 
@@ -162,6 +176,8 @@ async def approver(session: AsyncSession, me: User, pin: str | None, why: str) -
     await session.commit()
     for user, ok in zip(users, await matching(pin, [u.pin_hash for u in users]), strict=True):
         if ok:
+            await revalidate(session, me)
+            await revalidate(session, user)
             throttle.success(mine)
             return user
     throttle.fail(mine, everyone)

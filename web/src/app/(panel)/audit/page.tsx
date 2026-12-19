@@ -18,6 +18,7 @@ const GROUPS = [
   { value: "purchase", label: "Kirim" },
   { value: "writeoff", label: "Hisobdan chiqarish" },
   { value: "count", label: "Inventarizatsiya" },
+  { value: "stock,product", label: "Qoldiq va narx" },
   { value: "product", label: "Tovarlar (narx, nom…)" },
   { value: "stock", label: "Qoldiq oʻzgarishi va tez kirim" },
   { value: "cash", label: "Pul operatsiyalari" },
@@ -45,7 +46,7 @@ export default function AuditPage() {
 
   return (
     <>
-      <PageHeader title="Jurnal" description="Kim, qachon, nimani oʻzgartirdi: qoldiq, narx, qaytarish, bekor qilish, pul, sozlamalar. Yozuvni oʻchirib yoki tahrirlab boʻlmaydi" />
+      <PageHeader title="Amallar jurnali" description="Xodimlar bajargan amallarni sana, chek raqami yoki tovar boʻyicha toping." />
       <Card>
         <div className="mb-4 flex flex-col gap-3">
           <DateRange value={range} onChange={(r) => (setRange(r), setPage(1))} />
@@ -68,7 +69,7 @@ export default function AuditPage() {
         {loading && !data ? (
           <Loading />
         ) : !data?.items.length ? (
-          <Empty>Yozuv yoʻq</Empty>
+          <Empty>Tanlangan davr va filtrlar boʻyicha yozuv topilmadi</Empty>
         ) : (
           <>
             <Table>

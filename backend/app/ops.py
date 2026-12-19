@@ -8,6 +8,7 @@ import math
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
+from fractions import Fraction
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -43,23 +44,15 @@ from app.models import (
     Writeoff,
     WriteoffLine,
 )
-from app.schemas import MAX_MONEY
+from app.money import gross_dividend, percent
+from app.money import share as _share
+from app.schemas import MAX_MONEY, MAX_PRICE
 from app.stock import allocate, change_cost, move, value_of
 
 MAX_STOCK = 1_000_000_000  # bitta partiya miqdori (asosiy birlikda)
 
 
-def _share(total: int, part: int, whole: int) -> int:
-    """total ning part/whole ulushi (butun so'm, yarmi yuqoriga) — jamlangan hisob uchun."""
-    return (2 * total * part + whole) // (2 * whole) if whole else 0
-
-
-def percent(amount: int, pct: float) -> int:
-    """Foiz summasi: yarmi yuqoriga yaxlitlanadi — kassa ekranidagi (JavaScript Math.round) bilan bir xil."""
-    return _share(amount, round(pct * 100), 10_000)
-
-
-def round_price(value: float, step: int) -> int:
+def round_price(value: float | Fraction, step: int) -> int:
     if step <= 1:
         return int(math.ceil(value))
     return int(math.ceil(value / step) * step)
@@ -179,6 +172,10 @@ async def post_purchase(
             received_at=now(),
         )
         batches.append((batch, net))
+    if total > MAX_MONEY:
+        raise HTTPException(422, "Kirim jami ruxsat etilgan summadan oshdi")
+    if not 0 <= paid_now <= total or (p.kind == "opening" and paid_now):
+        raise HTTPException(422, "To‘lov kirim summasidan oshmasin. Boshlang‘ich qoldiqqa to‘lov kiritilmaydi")
     session.add_all([b for b, _ in batches])
     await session.flush()
     for batch, net in batches:
@@ -213,7 +210,7 @@ async def post_purchase(
             await supplier_payment(
                 session,
                 supplier,
-                min(paid_now, total),
+                paid_now,
                 pay_method,
                 user,
                 note=f"Kirim {p.number} uchun",
@@ -256,19 +253,21 @@ async def _update_prices(session: AsyncSession, p: Purchase, cfg: dict) -> list[
         by_product.setdefault(u.product_id, []).append(u)
     old = {u.id: u.price for units in by_product.values() for u in units}
     step = int(cfg.get("priceRound") or 1)
-    markup = float(cfg.get("defaultMarkupPct") or 0)
+    markup = Fraction(str(cfg.get("defaultMarkupPct") or 0))
     for line in p.lines:
         units = by_product.get(line.product_id, [])
         if line.sale_price:
             for u in units:
-                if u.factor == line.factor:
+                if u.name == line.unit_name and u.factor == line.factor:
                     u.price = line.sale_price
-            base_price = line.sale_price / line.factor
+            base_price = Fraction(line.sale_price, line.factor)
         else:
-            base_price = line.cost / line.factor * (1 + markup / 100)
+            base_price = Fraction(line.cost, line.factor) * (1 + markup / 100)
         for u in units:
             if u.price == 0:
                 u.price = round_price(base_price * u.factor, step)
+                if u.price > MAX_PRICE:
+                    raise HTTPException(422, "Avtomatik sotuv narxi juda katta. Birlik narxini qo‘lda belgilang")
     return [
         {"field": f"Sotuv narxi: {names.get(pid, '')} ({u.name})", "from": old[u.id], "to": u.price}
         for pid, units in by_product.items()
@@ -367,6 +366,7 @@ class CartLine:
     price: int | None = None
     discount: int = 0
     marking_codes: list[str] = field(default_factory=list)
+    expected_price: int | None = None
 
 
 @dataclass
@@ -431,6 +431,8 @@ async def create_sale(
             raise HTTPException(422, f"«{product.name}»: birlik noto'g'ri")
         if cl.qty <= 0:
             raise HTTPException(422, f"«{product.name}»: miqdor musbat bo'lishi kerak")
+        if cl.expected_price is not None and cl.expected_price != unit.price:
+            raise HTTPException(409, f"{product.name} narxi o‘zgardi. Savatni yangilang va summani tekshiring.")
         price = unit.price
         if cl.price is not None and cl.price != unit.price:
             if not (pos["allowPriceEdit"] or privileged):
@@ -440,6 +442,8 @@ async def create_sale(
         if price <= 0:
             raise HTTPException(422, f"«{product.name}» ({unit.name}) uchun narx belgilanmagan")
         gross = price * cl.qty
+        if subtotal + gross > MAX_MONEY:
+            raise HTTPException(422, "Chegirmagacha bo‘lgan chek summasi juda katta")
         if cl.discount < 0 or cl.discount > gross:
             raise HTTPException(422, f"«{product.name}»: chegirma noto'g'ri")
         codes = [c.replace(chr(29), "").strip() for c in cl.marking_codes if c.strip()]
@@ -453,9 +457,9 @@ async def create_sale(
                     raise HTTPException(422, f"«{product.name}»: markirovka kodi boshqa tovarga tegishli ({c[2:16]})")
         if product.marked and pos["markingRequired"]:
             biggest = max(u.factor for u in product.units)
-            need = cl.qty if unit.factor == biggest else 1
-            if len(codes) < need:
-                raise HTTPException(422, f"«{product.name}»: markirovka kodi skanerlanmagan ({len(codes)}/{need})")
+            need = (cl.qty * unit.factor + biggest - 1) // biggest
+            if len(codes) != need:
+                raise HTTPException(422, f"«{product.name}»: markirovka kodlari sonini tekshiring ({len(codes)}/{need})")
         if len(set(codes)) != len(codes) or seen_codes.intersection(codes):
             raise HTTPException(422, "Bir xil markirovka kodi ikki marta skanerlangan")
         seen_codes.update(codes)
@@ -663,11 +667,15 @@ async def create_return(
         raise HTTPException(409, "Bu chek to'liq qaytarilgan yoki bekor qilingan")
     if method not in REFUND_METHODS:
         raise HTTPException(422, "Qaytarish usuli noto'g'ri")
+    if void and any(line.returned_qty for line in sale.lines):
+        raise HTTPException(409, "Chekda qaytarish bor — bekor qilib bo‘lmaydi")
     by_id = {line.id: line for line in sale.lines}
     if items is None:
         items = [(line.id, line.qty - line.returned_qty) for line in sale.lines if line.qty > line.returned_qty]
     if not items:
         raise HTTPException(422, "Qaytariladigan tovar tanlanmagan")
+    if len({key for key, _ in items}) != len(items):
+        raise HTTPException(422, "Bir chek qatori ikki marta tanlangan")
     ret = SaleReturn(
         number=await store.next_number(session, "return", "V-", 6),
         sale_id=sale.id,
@@ -707,21 +715,34 @@ async def create_return(
             c = change_cost(batch, before, batch.qty_left)
             cost += c
             move(session, batch, back, c, "return", "return", ret.id, user.id)
+        if base_left:
+            raise HTTPException(409, "Partiya miqdori chek bilan mos emas. Ombor harakatlarini tekshiring")
         line.returned_qty += qty
+        released = []
         if line.marking_codes:
             # Hali qaytarilmagan kodlardan (oldingi qisman qaytarishda belgilanganlarini qayta olmaslik)
             sold = list(
                 await session.scalars(
-                    select(MarkingCode).where(MarkingCode.code.in_(line.marking_codes), MarkingCode.status == "sold")
+                    select(MarkingCode).where(
+                        MarkingCode.line_id == line.id,
+                        MarkingCode.code.in_(line.marking_codes),
+                        MarkingCode.status == "sold",
+                    )
                 )
             )
             order = {c: i for i, c in enumerate(line.marking_codes)}
             sold.sort(key=lambda m: order.get(m.code, 0))
-            for mc in sold if line.returned_qty >= line.qty else sold[:qty]:
+            # Qisman sotilgan qadoq to‘liq qaytmaguncha uning kodi band.
+            release = len(sold) if line.returned_qty >= line.qty else max(
+                0, len(sold) - math.ceil(len(line.marking_codes) * (line.qty - line.returned_qty) / line.qty)
+            )
+            for mc in sold[:release]:
                 mc.status = "returned"
+                released.append(mc.code)
         ret.lines.append(
             SaleReturnLine(
-                line_id=line.id, name=line.name, unit_name=line.unit_name, qty=qty, total=amount, vat=vat, cost=cost
+                line_id=line.id, name=line.name, unit_name=line.unit_name, qty=qty, total=amount, vat=vat, cost=cost,
+                marking_codes=released,
             )
         )
         total += amount
@@ -1010,7 +1031,11 @@ async def cash_operation(
             # MChJ: egasi olgan pul — dividend. Qo'lga berilgan summa (amount) soliq ushlangandan keyingisi:
             # e'lon: Dt 8710 — Kt 6610 (yalpi); to'lov: Dt 6610 — Kt 6416 (dividend solig'i) + Kt kassa/bank (qo'lga)
             rate = float(tax.get("dividendRate", 5.0))
-            gross = round(amount * 100 / (100 - rate)) if rate < 100 else amount
+            if not 0 <= rate < 100:
+                raise HTTPException(422, "Dividend solig‘i 100% dan kichik bo‘lishi kerak")
+            gross = gross_dividend(amount, rate)
+            if gross > MAX_MONEY:
+                raise HTTPException(422, "Yalpi dividend summasi juda katta")
             withheld = gross - amount
             cash_move(session, method=method, amount=-amount, kind=kind,
                       note=note or f"Dividend (yalpi {gross:,}, soliq {withheld:,})".replace(",", " "), **base)  # fmt: skip
@@ -1241,6 +1266,8 @@ async def create_writeoff(
         batch = await session.get(Batch, batch_id, with_for_update=True)
         if not batch:
             raise HTTPException(404, "Partiya topilmadi")
+        if supplier and batch.supplier_id is not None and supplier.id != batch.supplier_id:
+            raise HTTPException(422, "Partiya boshqa yetkazib beruvchidan olingan")
         if qty <= 0 or qty > batch.qty_left:
             raise HTTPException(422, f"Partiyada {batch.qty_left} bor, {qty} chiqarib bo'lmaydi")
         before = batch.qty_left
@@ -1326,7 +1353,11 @@ async def _input_vat(session: AsyncSession, batch: Batch, qty: int) -> int:
     whole = row.qty * row.factor if row else 0
     if not whole:
         return 0
-    return _share(max(0, row.total - value_of(whole, batch.unit_cost)), min(qty, whole), whole)
+    vat = max(0, row.total - value_of(whole, batch.unit_cost))
+    # Alohida-alohida yaxlitlash qismlarga bo‘lingan chiqimda QQSni o‘zgartirardi.
+    before = min(whole, batch.qty_left + qty)
+    after = min(whole, batch.qty_left)
+    return _share(vat, before, whole) - _share(vat, after, whole)
 
 
 async def close_count(session: AsyncSession, count: StockCount, user: User) -> StockCount:
@@ -1339,14 +1370,18 @@ async def close_count(session: AsyncSession, count: StockCount, user: User) -> S
         batch = await session.get(Batch, line.batch_id, with_for_update=True)
         # `expected` — sanalgan paytdagi tizim qoldig'i. Shundan keyingi sotuv, kirim va qaytarishlar o'z kuchida qoladi:
         # faqat sanashda topilgan farq (sanalgan − tizimdagi) joriy qoldiqqa qo'llanadi.
-        target = max(0, batch.qty_left + line.counted - line.expected)
+        target = batch.qty_left + line.counted - line.expected
+        if not 0 <= target <= MAX_STOCK:
+            raise HTTPException(409, f"Partiya №{batch.id} qoldig‘i o‘zgardi. Qayta sanab, miqdorni yangilang")
         diff = target - batch.qty_left
         if diff == 0:
+            line.posted_diff_cost = 0
             continue
         before = batch.qty_left
         batch.qty_left += diff
         cost = change_cost(batch, before, batch.qty_left)
-        move(session, batch, diff, cost if diff > 0 else -cost, "count", "count", count.id, user.id)
+        line.posted_diff_cost = cost if diff > 0 else -cost
+        move(session, batch, diff, line.posted_diff_cost, "count", "count", count.id, user.id)
         if diff < 0:
             shortage += cost
         else:
@@ -1409,7 +1444,7 @@ async def quick_receive(
         raise HTTPException(422, "Miqdor 1 dan kam bo'lmasin")
     if cost < 0:
         raise HTTPException(422, "Tan narx manfiy bo'lmasin")
-    if source == "supplier" and not supplier_id:
+    if source == "supplier" and (not supplier_id or not await session.get(Supplier, supplier_id)):
         raise HTTPException(422, "Yetkazib beruvchini tanlang")
     p = Purchase(
         number=await next_number(session, "purchase", "K-"),
@@ -1439,7 +1474,7 @@ async def quick_receive(
     if source == "cash":
         return await post_purchase(session, p, user, paid_now=total, pay_method=method)
     if source == "supplier":
-        return await post_purchase(session, p, user, paid_now=max(0, min(paid, total)), pay_method=method)
+        return await post_purchase(session, p, user, paid_now=paid, pay_method=method)
     return await post_purchase(session, p, user)
 
 

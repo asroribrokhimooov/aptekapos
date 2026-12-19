@@ -95,20 +95,20 @@ export default function DocumentsPage() {
       <Validity d={d} />
       <div className="flex gap-1.5">
         {viewable(d.mime) && (
-          <Button variant={big ? "primary" : "soft"} className="h-9 px-3" onClick={() => setView(d)} aria-label="Koʻrish">
+          <Button variant={big ? "primary" : "soft"} className="h-9 px-3" onClick={() => setView(d)} aria-label={"Koʻrsatish · " + d.fileName}>
             <Eye /> {big && "Koʻrsatish"}
           </Button>
         )}
-        <Button variant="soft" className="h-9 px-3" onClick={() => download(`/api/documents/${d.id}/file`, undefined, d.fileName).catch((e) => toast((e as Error).message, "bad"))} aria-label="Yuklab olish">
+        <Button variant="soft" className="h-9 px-3" onClick={() => download(`/api/documents/${d.id}/file`, undefined, d.fileName).catch((e) => toast((e as Error).message, "bad"))} aria-label={"Yuklab olish · " + d.fileName}>
           <Download />
         </Button>
         {!big && (
           <>
-            <Button variant="soft" className="h-9 px-3" onClick={() => setEdit(d)} aria-label="Tahrirlash">
+            <Button variant="soft" className="h-9 px-3" onClick={() => setEdit(d)} aria-label={"Tahrirlash · " + d.fileName}>
               <Pencil />
             </Button>
             {canDelete && (
-              <Button variant="soft" className="h-9 px-3" onClick={() => setRemove(d)} aria-label="Oʻchirish">
+              <Button variant="soft" className="h-9 px-3" onClick={() => setRemove(d)} aria-label={"Oʻchirish · " + d.fileName}>
                 <Trash2 />
               </Button>
             )}

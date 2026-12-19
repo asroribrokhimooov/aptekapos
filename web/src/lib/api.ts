@@ -5,21 +5,32 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
 const TOKEN_KEY = "aptekapos-token";
 
 export const auth = {
+  key: TOKEN_KEY,
   get(): string | null {
     try {
-      return localStorage.getItem(TOKEN_KEY);
+      return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY);
     } catch {
       return null;
     }
   },
-  set(token: string) {
+  set(token: string, remember?: boolean) {
     try {
-      localStorage.setItem(TOKEN_KEY, token);
-    } catch {}
+      const persist = remember ?? (!sessionStorage.getItem(TOKEN_KEY) && !!localStorage.getItem(TOKEN_KEY));
+      if (persist) {
+        localStorage.setItem(TOKEN_KEY, token);
+        sessionStorage.removeItem(TOKEN_KEY);
+      } else {
+        sessionStorage.setItem(TOKEN_KEY, token);
+        if (remember === false) localStorage.removeItem(TOKEN_KEY);
+      }
+    } catch {
+      throw new Error("Kirish uchun brauzer xotirasiga ruxsat bering");
+    }
   },
   clear() {
     try {
-      localStorage.removeItem(TOKEN_KEY);
+      if (sessionStorage.getItem(TOKEN_KEY)) sessionStorage.removeItem(TOKEN_KEY);
+      else localStorage.removeItem(TOKEN_KEY);
     } catch {}
   },
 };
@@ -120,7 +131,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   } catch {
     throw new ApiError("Server bilan aloqa yoʻq. Backend ishga tushganini tekshiring", 0);
   }
-  if (res.status === 401 && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/pin")) {
+  if (res.status === 401 && token && auth.get() === token && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/pin")) {
     auth.clear();
     // Sessiya tugadi: React tashqarisida, shuning uchun to'liq qayta yuklash
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination

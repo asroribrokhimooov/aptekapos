@@ -362,7 +362,18 @@ async def test_payroll_and_vat_regime(client, owner):
     vat = next(i for i in tax["items"] if i["type"] == "vat")
     assert vat["outputVat"] == 12000 and vat["inputVat"] == 60000 and vat["amount"] == 0
     pit = next(i for i in tax["items"] if i["type"] == "pit")
-    assert pit["amount"] == 360_000
+    inps = next(i for i in tax["items"] if i["type"] == "inps")
+    assert pit["amount"] + inps["amount"] == pit["withheldTotal"] == 360_000
+    assert (pit["amount"], inps["amount"]) == (357_000, 3_000)
+    for kind, amount in (("inps", 3000), ("property", 250)):
+        result = await client.post(
+            "/api/cash/operations", json={"kind": "tax", "amount": amount, "taxType": kind}, headers=owner
+        )
+        assert result.is_success, result.text
+    paid = (await client.get("/api/taxes", headers=owner)).json()
+    assert paid["paidTotal"] == tax["paidTotal"] + 3250
+    assert next(i for i in paid["items"] if i["type"] == "inps")["paid"] == 3000
+    assert paid["total"] == tax["total"]
     await client.post("/api/taxes/accrue", json={"period": tax["period"], "taxType": "vat"}, headers=owner)
     await trial_ok(client, owner)
 

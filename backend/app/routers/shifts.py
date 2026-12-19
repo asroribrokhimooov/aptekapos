@@ -50,11 +50,11 @@ async def shift_products(session, shift_id: int) -> list[dict]:
     """Smenada sotilgan tovarlar: tovar va birlik bo'yicha miqdor, summa, qaytarilgani ayirilgan holda."""
     rows: dict[tuple[int, str], dict] = {}
     sold = await session.execute(
-        select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total, SaleLine.cost)
+        select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total, SaleLine.cost, SaleLine.vat)
         .join(Sale)
         .where(Sale.shift_id == shift_id)
     )
-    for pid, name, unit, qty, total, cost in sold.all():
+    for pid, name, unit, qty, total, cost, vat in sold.all():
         r = rows.setdefault(
             (pid, unit),
             {
@@ -64,6 +64,7 @@ async def shift_products(session, shift_id: int) -> list[dict]:
                 "qty": 0,
                 "total": 0,
                 "cost": 0,
+                "vat": 0,
                 "returnedQty": 0,
                 "returned": 0,
                 "receipts": 0,
@@ -72,6 +73,7 @@ async def shift_products(session, shift_id: int) -> list[dict]:
         r["qty"] += qty
         r["total"] += total
         r["cost"] += cost
+        r["vat"] += vat
         r["receipts"] += 1
     rets = await session.execute(
         select(
@@ -81,12 +83,13 @@ async def shift_products(session, shift_id: int) -> list[dict]:
             SaleReturnLine.qty,
             SaleReturnLine.total,
             SaleReturnLine.cost,
+            SaleReturnLine.vat,
         )
         .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
         .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
         .where(SaleReturn.shift_id == shift_id)
     )
-    for pid, name, unit, qty, total, cost in rets.all():
+    for pid, name, unit, qty, total, cost, vat in rets.all():
         r = rows.setdefault(
             (pid, unit),
             {
@@ -96,6 +99,7 @@ async def shift_products(session, shift_id: int) -> list[dict]:
                 "qty": 0,
                 "total": 0,
                 "cost": 0,
+                "vat": 0,
                 "returnedQty": 0,
                 "returned": 0,
                 "receipts": 0,
@@ -104,10 +108,11 @@ async def shift_products(session, shift_id: int) -> list[dict]:
         r["returnedQty"] += qty
         r["returned"] += total
         r["cost"] -= cost
+        r["vat"] -= vat
     out = []
     for r in rows.values():
         net = r["total"] - r["returned"]
-        out.append({**r, "netQty": r["qty"] - r["returnedQty"], "net": net, "profit": net - r["cost"]})
+        out.append({**r, "netQty": r["qty"] - r["returnedQty"], "net": net, "profit": net - r["vat"] - r["cost"]})
     out.sort(key=lambda x: (-x["net"], x["name"]))
     return out
 
@@ -146,6 +151,7 @@ async def report(session, shift: Shift) -> dict:
                     for col in (getattr(SaleReturn, f"paid_{m}"),)
                     for x in (func.coalesce(func.sum(case((col > 0, 1), else_=0)), 0), func.coalesce(func.sum(col), 0))
                 ),
+                func.coalesce(func.sum(SaleReturn.vat_total), 0),
             ).where(SaleReturn.shift_id == shift.id)
         )
     ).one()
@@ -173,6 +179,7 @@ async def report(session, shift: Shift) -> dict:
     cash_by_kind = {k: int(v) for k, v in moves}
     expected = shift.opening_cash + sum(cash_by_kind.values())
     returns_total, returns_cost = int(ret[1]), int(ret[2])
+    vat = int(sales[8]) - int(ret[-1])
     by_method = {
         m: {"count": int(ret[3 + 2 * i]), "total": int(ret[4 + 2 * i])}
         for i, m in enumerate(("cash", "card", "transfer", "credit"))
@@ -187,12 +194,12 @@ async def report(session, shift: Shift) -> dict:
         "credit": int(sales[5]),
         "discount": int(sales[6]),
         "cost": int(sales[7]),
-        "vat": int(sales[8]),
+        "vat": vat,
         "returns": by_method,
         "returnsCount": int(ret[0]),
         "returnsTotal": returns_total,
         "net": int(sales[1]) - returns_total,
-        "grossProfit": int(sales[1]) - returns_total - (int(sales[7]) - returns_cost),
+        "grossProfit": int(sales[1]) - returns_total - vat - (int(sales[7]) - returns_cost),
         "cashMoves": [
             {
                 "kind": k,
@@ -403,6 +410,21 @@ async def recount(sid: int, data: RecountIn, session: Session, me: Me, request: 
     return shift_out(s)
 
 
+async def shift_sales(session: Session, ids: list[int]) -> dict[int, tuple[int, int]]:
+    """Cheklar soni va sof savdo. Qaytim u berilgan smenada aks etadi."""
+    result = {}
+    for model, sign in ((Sale, 1), (SaleReturn, -1)):
+        rows = await session.execute(
+            select(model.shift_id, func.count(), func.sum(model.total))
+            .where(model.shift_id.in_(ids))
+            .group_by(model.shift_id)
+        )
+        for sid, count, amount in rows:
+            sales, net = result.get(sid, (0, 0))
+            result[sid] = (count if sign == 1 else sales, net + sign * int(amount))
+    return result
+
+
 @router.get("")
 async def shifts(
     session: Session, me: Me, page: int = Query(1, ge=1, le=1_000_000), size: int = Query(30, ge=1, le=200)
@@ -412,16 +434,8 @@ async def shifts(
         stmt = stmt.where(Shift.user_id == me.id)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = list(await session.scalars(stmt.order_by(Shift.id.desc()).offset((page - 1) * size).limit(size)))
-    totals = dict(
-        (
-            await session.execute(
-                select(Sale.shift_id, func.sum(Sale.total - Sale.returned_total))
-                .where(Sale.shift_id.in_([s.id for s in rows]))
-                .group_by(Sale.shift_id)
-            )
-        ).all()
-    )
-    return {"total": total, "items": [{**shift_out(s), "salesNet": int(totals.get(s.id) or 0)} for s in rows]}
+    totals = await shift_sales(session, [s.id for s in rows])
+    return {"total": total, "items": [{**shift_out(s), "salesNet": totals.get(s.id, (0, 0))[1]} for s in rows]}
 
 
 @router.get("/{sid}")

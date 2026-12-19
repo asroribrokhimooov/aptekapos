@@ -22,13 +22,13 @@ from html import escape
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from app import throttle
 from app.audit import client_ip, record
 from app.config import WEAK_PASSWORDS, get_settings
 from app.db import now
-from app.deps import Session
+from app.deps import Session, revalidate
 from app.models import PasswordReset, User
 from app.routers.auth import MIN_PASSWORD, _close_other_sessions, _release, open_session, token_out
 from app.schemas import In
@@ -238,11 +238,14 @@ async def finish(data: FinishIn, session: Session, request: Request):
         raise HTTPException(410, "Hisob topilmadi yoki o'chirilgan")
     if data.password.lower() == user.username.lower():
         raise HTTPException(422, "Parol login bilan bir xil bo'lmasin")
-    row.used = True
-    await session.commit()
     await _release(session)
     stored = await hash_async(data.password)
-    user = await session.get(User, user.id, populate_existing=True)
+    user = await revalidate(session, user)
+    row = await session.get(PasswordReset, data.token, populate_existing=True)
+    if not row or row.used or row.expires_at < now() or row.user_id != user.id or row.telegram_id != user.telegram_id:
+        raise HTTPException(410, "Tiklash so‘rovi eskirgan")
+    await session.execute(update(PasswordReset).where(PasswordReset.user_id == user.id).values(used=True))
+    user.pin_hash = None
     user.password_hash = stored
     user.credentials_set = True
     user.token_version += 1  # boshqa qurilmalardagi eski sessiyalar yopiladi

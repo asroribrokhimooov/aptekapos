@@ -187,7 +187,7 @@ function BalanceSection({ title, rows, total, onAccount }: { title: string; rows
       </tr>
       {rows.map((r) => (
         <tr key={r.code + r.name} onClick={() => r.code && onAccount(r.code)} className={cn(r.code && "cursor-pointer hover:bg-sunken/60")}>
-          <Td className="text-price text-muted">{r.code}</Td>
+          <Td className="text-price text-muted"><button type="button" className="row-action" disabled={!r.code}>{r.code}</button></Td>
           <Td>{r.name}</Td>
           <Td right className={cn(r.amount < 0 && "text-sale")}>
             {formatNumber(r.amount)}
@@ -232,7 +232,7 @@ function Trial({ range, onAccount }: { range: Range; onAccount: (c: string) => v
             {data.rows.map((r) => (
               <tr key={r.code} onClick={() => onAccount(r.code)} className="cursor-pointer hover:bg-sunken/60">
                 <Td className="min-w-56">
-                  <span className="text-price text-muted">{r.code}</span> {r.name}
+                  <span className="text-price text-muted">{r.code}</span> <button type="button" className="row-action">{r.name}</button>
                 </Td>
                 <Td right>{n(r.openingDebit)}</Td>
                 <Td right>{n(r.openingCredit)}</Td>

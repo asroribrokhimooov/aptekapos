@@ -1,6 +1,8 @@
 """Kassa: tovar qidirish/skanerlash, sotuv, kechiktirilgan cheklar, qaytarish, bekor qilish, fiskal belgi."""
 
 import asyncio
+import hashlib
+import json
 from datetime import date, timedelta
 from typing import Annotated, Literal
 
@@ -78,7 +80,7 @@ async def scan(code: str, session: Session):
             gtin = code[2:16]
             bc = await session.scalar(select(Barcode).where(Barcode.code.in_(ops.gtin_variants(gtin))).limit(1))
             product = await session.get(Product, bc.product_id) if bc else None
-            if product:
+            if product and product.is_active:
                 out = (await _with_stock(session, [product]))[0]
                 return {"product": out, "unitId": bc.unit_id or _default_unit(product), "markingCode": code}
         raise HTTPException(404, f"«{code}» kodli tovar topilmadi")
@@ -123,6 +125,7 @@ class CartLineIn(In):
     unit_id: Id
     qty: Qty
     price: Price | None = None
+    expected_price: Price | None = None
     discount: Money = 0
     marking_codes: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=10_000)
 
@@ -177,7 +180,7 @@ def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner
         "total": s.total,
         "vatTotal": s.vat_total,
         "costTotal": s.cost_total if costs else None,
-        "profit": s.total - s.cost_total if profit else None,
+        "profit": s.total - s.vat_total - s.cost_total if profit else None,
         "paidCash": s.paid_cash,
         "receivedCash": s.received_cash,
         "change": s.change,
@@ -242,11 +245,24 @@ async def _visible(session, me: User, created_at) -> None:
 
 @router.post("/sales", status_code=201)
 async def sell(data: SaleIn, session: Session, me: Me, request: Request):
+    approved = (
+        await approver(session, me, data.approve_pin, "Ruxsat")
+        if data.approve_pin
+        else (me if me.role in MANAGE else None)
+    )
+    fingerprint = None
     if data.client_ref:
-        # Takroriy so'rov (tarmoq uzilib, kassir qayta bosdi) — yangi chek emas, avvalgisi qaytadi
-        done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref, Sale.user_id == me.id))
+        # PIN saqlanmaydi. Qayta urinish aynan shu chek uchun bo‘lishi kerak.
+        payload = data.model_dump(mode="json", exclude={"approve_pin"})
+        fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref))
         if done:
+            if done.user_id != me.id or (done.request_hash and done.request_hash != fingerprint):
+                raise HTTPException(409, "Bu so‘rov raqami boshqa chek uchun ishlatilgan. Cheklar jurnalini tekshiring")
+            await _visible(session, me, done.created_at)
             return sale_out(done, await _user_names(session), role=me.role)
+    if data.held_id and not await session.get(HeldCart, data.held_id):
+        raise HTTPException(409, "Kechiktirilgan chek allaqachon ishlangan. Cheklar jurnalini tekshiring")
     rx = list(
         await session.scalars(
             select(Product.name).where(
@@ -259,11 +275,6 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         raise HTTPException(
             422, f"Retsept bilan beriladi: {', '.join(rx)}. Veterinar F.I.Sh. yoki retsept raqamini kiriting"
         )
-    approved = (
-        await approver(session, me, data.approve_pin, "Ruxsat")
-        if data.approve_pin
-        else (me if me.role in MANAGE else None)
-    )
     sale = await ops.create_sale(
         session,
         me,
@@ -273,6 +284,7 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
                 unit_id=x.unit_id,
                 qty=x.qty,
                 price=x.price,
+                expected_price=x.expected_price,
                 discount=x.discount,
                 marking_codes=x.marking_codes,
             )
@@ -285,6 +297,7 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         note=data.note,
         approved_by=approved,
     )
+    sale.request_hash = fingerprint
     sale.client_ref = data.client_ref or None
     if rx and rx_data:
         sale.prescription = {**rx_data.model_dump(mode="json"), "products": rx}
@@ -470,8 +483,9 @@ async def mark_return_fiscal(rid: int, data: FiscalIn, session: Session, me: Me,
 
 
 @router.post("/returns/{rid}/fiscal/send")
-async def send_return_fiscal(rid: int, session: Session):
+async def send_return_fiscal(rid: int, session: Session, me: Me):
     r = await _load_return(session, rid)
+    await _visible(session, me, r.created_at)
     if (await store.get(session, "fiscal"))["mode"] != "api":
         raise HTTPException(409, "Fiskal integratsiya (API) yoqilmagan")
     await _send_return(session, r)
@@ -523,10 +537,13 @@ async def held_list(session: Session):
 async def held_create(data: HeldIn, session: Session, me: Me):
     if len(str(data.payload)) > 100_000:
         raise HTTPException(413, "Juda katta")
-    if (await session.scalar(select(func.count()).select_from(HeldCart))) >= MAX_HELD:
-        raise HTTPException(409, f"Kechiktirilgan cheklar juda ko'p ({MAX_HELD}) — eskilarini o'chiring")
-    if data.replace_id and (old := await session.get(HeldCart, data.replace_id)):
+    if data.replace_id:
+        old = await session.get(HeldCart, data.replace_id)
+        if not old:
+            raise HTTPException(409, "Kechiktirilgan chek allaqachon ishlangan")
         await session.delete(old)
+    elif (await session.scalar(select(func.count()).select_from(HeldCart))) >= MAX_HELD:
+        raise HTTPException(409, f"Kechiktirilgan cheklar juda ko'p ({MAX_HELD}) — eskilarini o'chiring")
     h = HeldCart(label=data.label, payload=data.payload, user_id=me.id)
     session.add(h)
     await session.commit()
@@ -555,7 +572,7 @@ class ReturnLineIn(In):
 
 
 class ReturnIn(In):
-    lines: list[ReturnLineIn] | None = Field(default=None, max_length=MAX_LINES)
+    lines: list[ReturnLineIn] | None = Field(default=None, min_length=1, max_length=MAX_LINES)
     method: Literal["cash", "card", "transfer", "credit"] = "cash"
     reason: str = Field(default="", max_length=300)
     approve_pin: str | None = Field(default=None, max_length=12)
@@ -615,7 +632,7 @@ async def sale_void(sid: int, data: ReturnIn, session: Session, me: Me, request:
         raise HTTPException(
             409, "Faqat joriy smenadagi chekni bekor qilish mumkin. Boshqa holatda qaytarishdan foydalaning"
         )
-    if sale.returned_total:
+    if sale.returned_total or any(line.returned_qty for line in sale.lines):
         raise HTTPException(409, "Chekda qaytarish bor — bekor qilib bo'lmaydi")
     # Bekor qilishda pul aynan qanday to'langan bo'lsa, shunday qaytadi (ops.refund_split)
     ret = await ops.create_return(
@@ -641,6 +658,7 @@ def return_out(r: SaleReturn) -> dict:
         "saleNumber": r.sale.number if r.sale else None,
         "createdAt": iso(r.created_at),
         "total": r.total,
+        "vatTotal": r.vat_total,
         "method": r.method,
         "paidCash": r.paid_cash,
         "paidCard": r.paid_card,
@@ -662,6 +680,7 @@ def return_out(r: SaleReturn) -> dict:
                 "unitName": line.unit_name,
                 "qty": line.qty,
                 "total": line.total,
+                "vat": line.vat,
             }
             for line in r.lines
         ],
@@ -846,8 +865,7 @@ async def sale_by_number(number: str, session: Session, me: Me):
     s = await session.scalar(select(Sale).where(or_(Sale.number == number, Sale.number == number.zfill(7))))
     if not s:
         raise HTTPException(404, "Chek topilmadi")
-    await _visible(session, me, s.created_at)
-    return sale_out(s, await _user_names(session), role=me.role)
+    return await sale_get(s.id, session, me)
 
 
 @sales_router.get("/returns")
@@ -875,10 +893,10 @@ async def sale_get(sid: int, session: Session, me: Me):
     s = await _load(session, sid)
     await _visible(session, me, s.created_at)
     out = sale_out(s, await _user_names(session), role=me.role)
-    out["returns"] = [
-        return_out(r)
-        for r in await session.scalars(select(SaleReturn).where(SaleReturn.sale_id == sid).order_by(SaleReturn.id))
-    ]
+    returns = list(await session.scalars(select(SaleReturn).where(SaleReturn.sale_id == sid).order_by(SaleReturn.id)))
+    out["returns"] = [return_out(r) for r in returns]
+    if me.role in FINANCE:
+        out["profit"] -= sum(r.total - r.vat_total - r.cost_total for r in returns)
     out["fiscalPayload"] = fiscal.receipt_payload(s, await store.get(session, "pharmacy"))
     return out
 

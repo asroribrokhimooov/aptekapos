@@ -82,20 +82,27 @@ const SessionContext = createContext<SessionValue>({ me: null, settings: null, s
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const [error, setError] = useState("");
   const [me, setMe] = useState<User | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState(0);
 
   // «Eslab qolingan» sessiya: faol foydalanuvchining tokeni o'zi uzayadi (server 12 soatdan keyin yangisini beradi)
   useEffect(() => {
-    const renew = () =>
-      api.post<{ refreshed: boolean; accessToken?: string }>("/api/auth/refresh").then(
-        (r) => r.refreshed && r.accessToken && auth.set(r.accessToken),
+    const switched = (e: StorageEvent) => {
+      if ((e.key === auth.key || e.key === null) && !sessionStorage.getItem(auth.key)) window.location.reload();
+    };
+    window.addEventListener("storage", switched);
+    const renew = () => {
+      const original = auth.get();
+      return api.post<{ refreshed: boolean; accessToken?: string }>("/api/auth/refresh").then(
+        (r) => original && auth.get() === original && r.refreshed && r.accessToken && auth.set(r.accessToken),
         () => {},
       );
+    };
     renew();
     const t = window.setInterval(renew, 60 * 60 * 1000);
-    return () => window.clearInterval(t);
+    return () => { window.clearInterval(t); window.removeEventListener("storage", switched); };
   }, []);
 
   useEffect(() => {
@@ -104,11 +111,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!alive) return;
       // Telegram orqali birinchi kirish: login va parol yaratilmaguncha panel ochilmaydi
       if (data.setupRequired) router.replace("/login/setup/");
-      else setMe(data);
-    }, () => {});
+      else { setMe(data); setError(""); }
+    }, (e: Error) => { if (alive) setError(e.message); });
     api.get<Settings>("/api/settings").then(
       (data) => alive && setSettings(data),
-      () => {},
+      (e: Error) => { if (alive) setError(e.message); },
     );
     return () => {
       alive = false;
@@ -118,6 +125,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const can = useCallback((area: Area) => allowed(me?.role, area), [me]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
+  if (!me || !settings) return (
+    <main className="grid min-h-dvh place-items-center p-6 text-center">
+      {error ? <div role="alert"><p>{error}</p><button type="button" className="control-primary mt-4 rounded-xl px-5 py-3" onClick={reload}>Qayta yuklash</button></div>
+        : <p role="status">Hisob yuklanmoqda…</p>}
+    </main>
+  );
   return <SessionContext.Provider value={{ me, settings, setMe, can, reload }}>{children}</SessionContext.Provider>;
 }
 

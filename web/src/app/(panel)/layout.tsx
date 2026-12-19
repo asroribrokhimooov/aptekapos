@@ -34,13 +34,13 @@ import {
   TriangleAlert,
   Wallet,
   Warehouse,
-  X,
+  Search,
   type LucideIcon,
 } from "lucide-react";
 import { api, auth, weakFlag } from "@/lib/api";
 import { SessionProvider, roleLabel, useSession, type Area } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { ToastProvider } from "@/components/ui";
+import { anyModalOpen, Input, Modal, ToastProvider } from "@/components/ui";
 
 type NavItem = { href: string; label: string; icon: LucideIcon; area: Area };
 
@@ -152,6 +152,11 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (anyModalOpen()) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setMore(true);
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         document.getElementById("sidebar-toggle")?.click();
@@ -184,13 +189,14 @@ function Shell({ children }: { children: React.ReactNode }) {
   const pharmacyName = settings?.pharmacy.name;
 
   return (
-    <div className={cn("mx-auto flex min-h-dvh", pos ? "max-w-none" : "max-w-[1560px]")}>
-      <aside className={cn("sticky top-0 hidden h-dvh shrink-0 flex-col p-5 transition-[width] duration-200 ease-[var(--ease-calm)] lg:flex", slim ? "w-[76px] items-center px-2" : "w-[256px]")}>
+    <div className="workspace flex min-h-dvh" data-section={current?.href ?? "/"}>
+      <a className="sr-only z-50 rounded-lg bg-raised p-3 text-brass focus:not-sr-only focus:fixed focus:top-2 focus:left-2" href="#content">Asosiy qismga oʻtish</a>
+      <aside className={cn("rail sticky top-0 hidden h-dvh shrink-0 flex-col px-3.5 py-4 lg:flex", slim ? "w-[72px] items-center px-2" : "w-[248px]")}>
         <div className={cn("flex items-center gap-2", slim ? "flex-col" : "justify-between")}>
-          <Link href="/" className={cn("text-display min-w-0 truncate px-3 text-[21px] tracking-[-0.03em]", slim && "px-0")} title={pharmacyName ? `${brand} · ${pharmacyName}` : brand}>
-            {slim ? <Image src="/logo.png" alt="Ubox POS" width={44} height={44} className="size-11 object-contain" /> : (
+          <Link href="/" className={cn("text-display min-w-0 truncate rounded-lg px-2 text-[20px] !text-white tracking-[-0.03em]", slim && "px-0")} title={pharmacyName ? `${brand} · ${pharmacyName}` : brand}>
+            {slim ? <Image src="/logo.png" alt="Ubox POS" width={44} height={44} className="logo-mark size-10 object-contain" /> : (
               <span className="flex min-w-0 items-center gap-2">
-                <Image src="/logo.png" alt="" width={32} height={32} className="size-8 shrink-0 object-contain" />
+                <Image src="/logo.png" alt="" width={32} height={32} className="logo-mark size-9 shrink-0 object-contain" />
                 <span className="truncate">{brand}</span>
               </span>
             )}
@@ -202,33 +208,38 @@ function Shell({ children }: { children: React.ReactNode }) {
             aria-label={slim ? "Menyuni ochish" : "Menyuni yigʻish"}
             aria-expanded={!slim}
             title={`${slim ? "Menyuni ochish" : "Menyuni yigʻish"} (Ctrl+B)`}
-            className="neu-press grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:text-ink"
+            className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg"
           >
             {slim ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
           </button>
         </div>
-        {!slim && <p className="mt-1 px-3 text-[12px] text-muted">Savdo, ombor va buxgalteriya</p>}
+        <button type="button" onClick={() => setMore(true)} aria-label={slim ? "Boʻlimni qidirish" : undefined} title="Boʻlimni qidirish (Ctrl+K)"
+          className={cn("rail-search mt-4 flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl text-sm", slim ? "w-10 justify-center" : "px-3")}>
+          <Search className="size-4" />
+          {!slim && <>Qidirish<kbd aria-hidden className="ml-auto">Ctrl K</kbd></>}
+        </button>
         <ScrollNav>
           {groups.map((g) => {
             const items = g.items.filter(visible);
             if (!items.length) return null;
             return (
               <div key={g.title}>
-                {slim ? <span className="mx-auto mb-1 block h-px w-6 bg-line" aria-hidden /> : <p className="mb-1 px-4 text-[11.5px] font-medium tracking-[0.06em] text-muted uppercase">{g.title}</p>}
+                {slim ? <span className="mx-auto mb-1 block h-px w-6 bg-white/20" aria-hidden /> : <p className="rail-label mb-1 px-3 text-[10.5px] font-semibold tracking-widest uppercase">{g.title}</p>}
                 <div className="flex flex-col gap-0.5">
                   {items.map(({ href, label, icon: Icon }) => (
                     <Link
                       key={href}
                       href={href}
                       title={label}
+                      aria-label={label}
                       aria-current={active(href) ? "page" : undefined}
                       className={cn(
-                        "group relative flex h-9 shrink-0 items-center gap-3 rounded-full text-[14px] font-medium text-muted transition-[color,background-color,box-shadow] duration-200 hover:bg-sunken/70 hover:text-ink",
-                        slim ? "w-11 justify-center" : "px-4",
-                        active(href) && "neu-inset text-ink",
+                        "group relative flex h-9 shrink-0 items-center gap-3 rounded-[10px] text-[13.5px] font-medium transition-colors",
+                        slim ? "w-11 justify-center" : "px-3",
+                        active(href) && "rail-active",
                       )}
                     >
-                      <Icon className={cn("size-[18px] shrink-0 transition-transform duration-200 group-hover:scale-110", active(href) && "text-brass")} />
+                      <Icon className="size-[17px] shrink-0" strokeWidth={1.85} />
                       {!slim && label}
                     </Link>
                   ))}
@@ -238,18 +249,18 @@ function Shell({ children }: { children: React.ReactNode }) {
           })}
         </ScrollNav>
         {/* Pastki blok bitta qatorda: profil, mavzu, chiqish — menyuga ko'proq joy qoladi */}
-        <div className={cn("flex shrink-0 items-center gap-1 border-t border-line pt-3", slim ? "flex-col" : "justify-between")}>
+        <div className={cn("flex shrink-0 items-center gap-1 border-t border-white/15 pt-3", slim ? "flex-col" : "justify-between")}>
           {me && (
             <Link
               href="/settings"
               title={`${me.fullName || me.username} · ${roleLabel[me.role]}${me.telegramId ? " · Telegram ulangan" : ""}`}
-              className={cn("flex min-w-0 items-center gap-2.5 rounded-2xl hover:bg-sunken", slim ? "p-1" : "flex-1 px-2 py-1.5")}
+              className={cn("flex min-w-0 items-center gap-2 rounded-xl", slim ? "p-1" : "flex-1 px-2 py-1.5")}
             >
               <Avatar name={me.fullName || me.username} />
               {!slim && (
                 <span className="min-w-0">
                   <span className="block truncate text-[13px] font-medium">{me.fullName || me.username}</span>
-                  <span className="flex items-center gap-1 truncate text-[12px] text-muted">
+                  <span className="rail-label flex items-center gap-1 truncate text-[12px]">
                     {roleLabel[me.role]}
                     {me.telegramId && <TelegramMark />}
                   </span>
@@ -258,27 +269,34 @@ function Shell({ children }: { children: React.ReactNode }) {
             </Link>
           )}
           <ThemeButton compact />
-          <button type="button" onClick={logout} title="Chiqish" aria-label="Chiqish" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-sale">
+          <button type="button" onClick={logout} title="Chiqish" aria-label="Chiqish" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full hover:!text-rose-300">
             <LogOut className="size-[18px]" />
           </button>
         </div>
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between bg-surface/85 px-4 backdrop-blur-xl lg:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-raised/95 px-4 backdrop-blur-xl lg:hidden">
           <Link href="/" className="text-display truncate text-[18px] tracking-[-0.03em]">
-            {brand}
+            {pharmacyName || brand}
           </Link>
           <div className="flex items-center">
             <ThemeButton compact />
             {me && (
-              <Link href="/settings" aria-label="Profil" className="grid size-11 place-items-center">
+              <Link href="/settings" aria-label={initialsOf(me.fullName || me.username) + ", profil"} className="grid size-11 place-items-center">
                 <Avatar name={me.fullName || me.username} small />
               </Link>
             )}
           </div>
         </header>
-        <main className={cn(pos ? "px-3 pt-3 pb-48 md:px-4 lg:pb-4" : "px-4 pt-4 pb-28 md:px-8 md:pt-8 lg:pb-12")}>
+        <main id="content" tabIndex={-1} className={cn("outline-none", pos ? "px-3 pt-3 pb-48 md:px-4 lg:pb-4" : "mx-auto max-w-[1480px] px-4 pt-4 pb-28 md:px-7 md:pt-6 lg:pb-12 xl:px-8")}>
+          {!pos && current && <div className="mb-3 hidden items-center gap-2 text-[13px] text-muted lg:flex">
+            <span className="max-w-72 truncate">{pharmacyName || "Veterinariya aptekasi"}</span>
+            <span aria-hidden className="opacity-60">/</span>
+            <span>{groups.find((g) => g.items.includes(current))?.title}</span>
+            <span aria-hidden className="opacity-60">/</span>
+            <span className="flex items-center gap-1.5 font-medium text-brass"><current.icon className="size-4" />{current.label}</span>
+          </div>}
           {/* Bo'lim almashganda sahifa yumshoq paydo bo'ladi (kassa ekrani — darhol, harakatsiz) */}
           {mustChange && !pathname.startsWith("/settings") && (
             <Link href="/settings" className="mb-4 flex items-center gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-[14px] text-ink">
@@ -295,24 +313,24 @@ function Shell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      <nav aria-label="Boʻlimlar" className="fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(env(safe-area-inset-bottom),12px)] lg:hidden">
-        <div className="neu-lg mx-auto flex max-w-md justify-between rounded-[26px] p-1.5">
+      <nav aria-label="Boʻlimlar" className="mobile-dock fixed inset-x-0 bottom-0 z-40 border-t border-line bg-raised px-2 pt-1 lg:hidden">
+        <div className="mx-auto flex max-w-xl justify-between gap-1">
           {mobileMain.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}
               aria-current={active(href) ? "page" : undefined}
-              className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-[20px] py-2 text-[12px] font-medium text-muted", active(href) && "neu-inset text-ink")}
+              className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[11px] font-medium text-muted", active(href) && "bg-brass/10 text-brass")}
             >
               <Icon className="size-5" />
-              {label}
+              <span className="max-w-full truncate">{label}</span>
             </Link>
           ))}
           <button
             type="button"
             onClick={() => setMore(true)}
             aria-expanded={more}
-            className={cn("flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-[20px] py-2 text-[12px] font-medium text-muted", mobileMore.some((i) => active(i.href)) && "neu-inset text-ink")}
+            className={cn("flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 rounded-xl py-2 text-[11px] font-medium text-muted", mobileMore.some((i) => active(i.href)) && "bg-brass/10 text-brass")}
           >
             <Ellipsis className="size-5" />
             Yana
@@ -320,45 +338,59 @@ function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {more && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Barcha boʻlimlar">
-          <button type="button" aria-label="Yopish" onClick={() => setMore(false)} className="absolute inset-0 cursor-default bg-scrim" />
-          <div className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-[28px] bg-surface p-5 pb-[max(env(safe-area-inset-bottom),20px)]">
-            <div className="mb-4 flex items-center justify-between">
-              <p className="text-title text-[18px]">Boʻlimlar</p>
-              <button type="button" onClick={() => setMore(false)} aria-label="Yopish" className="neu-press grid size-10 cursor-pointer place-items-center rounded-full">
-                <X className="size-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {mobileMore.map(({ href, label, icon: Icon }) => (
-                <Link key={href} href={href} onClick={() => setMore(false)} className={cn("neu flex flex-col items-center gap-2 rounded-[20px] px-2 py-4 text-center text-[12px] font-medium", active(href) && "neu-inset")}>
-                  <Icon className="size-5" />
-                  {label}
-                </Link>
-              ))}
-            </div>
-            <div className="mt-4 border-t border-line pt-3">
-              <button type="button" onClick={logout} className="flex h-11 cursor-pointer items-center gap-3 rounded-full px-3 text-[14px] text-sale">
-                <LogOut className="size-[18px]" /> Chiqish
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal open={more} onClose={() => setMore(false)} title="Boʻlimga oʻtish">
+        <QuickNav items={allItems.filter(visible)} close={() => setMore(false)} current={current} />
+        <button type="button" onClick={logout} className="mt-4 flex h-11 w-full cursor-pointer items-center gap-3 rounded-xl border-t border-line px-3 text-sm text-sale hover:bg-sale/5 lg:hidden">
+          <LogOut className="size-4" /> Tizimdan chiqish
+        </button>
+      </Modal>
     </div>
   );
 }
 
-function Avatar({ name, small }: { name: string; small?: boolean }) {
-  const initials = name
+function QuickNav({ items, close, current }: { items: NavItem[]; close: () => void; current?: NavItem }) {
+  const [term, setTerm] = useState("");
+  const router = useRouter();
+  const clean = (s: string) => s.toLowerCase().replace(/[‘’ʻ'ʼ]/g, "");
+  const matches = items.filter((item) => clean(item.label).includes(clean(term.trim())));
+  return (
+    <>
+      <Input autoFocus aria-label="Boʻlim nomi" placeholder="Boʻlimni qidiring…" value={term}
+        onChange={(e) => setTerm(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && matches[0]) {
+            e.preventDefault();
+            router.push(matches[0].href);
+            close();
+          }
+        }}
+      />
+      <nav aria-label="Tezkor oʻtish" className="mt-3 grid gap-1 sm:grid-cols-2">
+        {matches.map(({ href, label, icon: Icon }) => (
+          <Link key={href} href={href} onClick={close} aria-current={current?.href === href ? "page" : undefined}
+            className="flex min-h-11 items-center gap-2.5 rounded-xl px-3 text-sm hover:bg-sunken aria-[current=page]:bg-brass/10 aria-[current=page]:text-brass">
+            <Icon className="size-4 shrink-0" />{label}
+          </Link>
+        ))}
+      </nav>
+      {!matches.length && <p role="status" className="py-4 text-center text-sm text-muted">Boʻlim topilmadi. Boshqa nom kiriting.</p>}
+    </>
+  );
+}
+
+function initialsOf(name: string) {
+  return name
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase())
-    .join("");
+    .join("") || "?";
+}
+
+function Avatar({ name, small }: { name: string; small?: boolean }) {
+  const initials = initialsOf(name);
   return (
-    <span className={cn("neu-inset grid shrink-0 place-items-center rounded-full font-semibold", small ? "size-8 text-[12px]" : "size-9 text-[13px]")} aria-hidden>
+    <span className={cn("grid shrink-0 place-items-center rounded-full bg-[#dcebff] font-semibold text-[#174492]", small ? "size-8 text-[12px]" : "size-9 text-[13px]")} aria-hidden>
       {initials || "?"}
     </span>
   );
@@ -390,7 +422,7 @@ function ThemeButton({ compact }: { compact?: boolean }) {
   };
   if (compact) {
     return (
-      <button type="button" onClick={toggle} aria-label="Mavzuni almashtirish" title="Yorugʻ / qorongʻi mavzu" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full text-muted hover:bg-sunken hover:text-ink">
+      <button type="button" onClick={toggle} aria-label="Mavzuni almashtirish" title="Yorugʻ / qorongʻi mavzu" className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-brass/10">
         <Moon className="size-[18px] dark:hidden" />
         <Sun className="hidden size-[18px] dark:block" />
       </button>
@@ -450,7 +482,7 @@ function ScrollNav({ children }: { children: React.ReactNode }) {
 
 function TelegramMark() {
   return (
-    <span className="inline-flex items-center gap-0.5 text-ok" title="Telegram ulangan">
+    <span className="inline-flex items-center gap-0.5 text-emerald-300" title="Telegram ulangan">
       · <CircleCheck className="size-3" aria-hidden /> TG
     </span>
   );

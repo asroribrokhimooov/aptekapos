@@ -65,10 +65,11 @@ export const currentPeriod = () => isoDate().slice(0, 7);
 export const MAX_MONEY = 1_000_000_000_000;
 
 /** "12 500" kabi kiritilgan matndan son: faqat raqamlar, manfiy emas, chegaradan oshmaydi */
-export function parseMoney(value: string): number {
-  const digits = value.replace(/\D/g, "").slice(0, 13);
-  const n = digits ? Number(digits) : 0;
-  return Number.isFinite(n) ? Math.min(n, MAX_MONEY) : 0;
+export function parseMoney(value: string): number | null {
+  const digits = value.replace(/[ \u00a0\u202f]/g, "");
+  if (!/^\d*$/.test(digits)) return null;
+  const n = Number(digits);
+  return Number.isSafeInteger(n) && n <= MAX_MONEY ? n : null;
 }
 
 /** Tannarx/foyda kabi rolga qarab yashiriladigan raqam: server bermagan bo'lsa (null) — "—" */

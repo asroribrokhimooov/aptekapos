@@ -6,9 +6,9 @@ import { AlertTriangle, CalendarClock, PackageMinus, ShoppingCart, UserRound } f
 import { api, type Shift } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
-import { cn, formatDate, formatNumber, formatPrice, formatShort, formatTime } from "@/lib/utils";
+import { cn, isoDate, formatDate, formatNumber, formatPrice, formatShort, formatTime } from "@/lib/utils";
 import { Delta, LineChart, ShareBars, pct } from "@/components/charts";
-import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, Segmented, Stat, buttonStyles } from "@/components/ui";
+import { Badge, Card, Empty, ErrorNote, Loading, PageHeader, Segmented, Stat, monthLabel, buttonStyles } from "@/components/ui";
 import { IntegrityCard } from "@/components/integrity";
 
 type Summary = {
@@ -18,6 +18,7 @@ type Summary = {
   returnsCount: number;
   net: number;
   grossProfit?: number;
+  vat: number;
   cash: number;
   card: number;
   transfer: number;
@@ -51,6 +52,7 @@ type Dashboard = {
   stock?: { value: number; products: number } | null;
 };
 
+const paymentColor = { cash: "#64e3c4", card: "#91c4ff", transfer: "#c2a9ff", credit: "#ffd18e" };
 const PAY = [
   { key: "cash", label: "Naqd", color: "var(--series-3)" },
   { key: "card", label: "Karta", color: "var(--series-1)" },
@@ -76,13 +78,13 @@ export default function DashboardPage() {
   const periodSum = data.series.reduce((a, p) => a + p[metric], 0);
   const prevSum = (data.prevSeries ?? []).reduce((a, v) => a + v, 0);
   const best = data.series.reduce<Dashboard["series"][number] | null>((b, p) => (!b || p[metric] > b[metric] ? p : b), null);
-  const monthName = new Intl.DateTimeFormat("uz-UZ", { month: "long" }).format(new Date());
+  const monthName = monthLabel(isoDate().slice(0, 7)).split(" ")[0];
 
   return (
     <>
       <PageHeader
         title={`Salom, ${me?.fullName?.split(" ")[0] || me?.username || ""}`}
-        description={`Bugun, ${formatDate(new Date().toISOString())}`}
+        description={"Bugun, " + formatDate(isoDate())}
         actions={
           can("pos") && (
             <Link href="/pos" className={buttonStyles("primary")}>
@@ -100,12 +102,12 @@ export default function DashboardPage() {
 
       {/* Bugun: katta karta (savdo + to'lov turlari) va yon ko'rsatkichlar */}
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-raised p-5 shadow-soft">
+        <div className="summary-hero relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[var(--radius-card)] p-5 md:p-6">
           <div className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full opacity-[0.12] blur-2xl" style={{ background: "var(--series-1)" }} aria-hidden />
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-[13px] text-muted">Bugungi sof savdo</p>
-              <p className="text-price mt-1 text-[34px] leading-none font-semibold tracking-tight">{formatPrice(t.net)}</p>
+              <p className="text-price mt-2 text-[clamp(26px,2.5vw,38px)] leading-tight font-semibold tracking-tight">{formatPrice(t.net)}</p>
               <p className="mt-2 flex items-center gap-2 text-[13px] text-muted">
                 <Delta value={pct(t.net, y.net)} /> kechaga nisbatan ({formatShort(y.net)})
               </p>
@@ -117,14 +119,15 @@ export default function DashboardPage() {
               <p>oʻrtacha {formatPrice(t.avgCheck)}</p>
             </div>
           </div>
-          <div className="mt-5 flex h-3 overflow-hidden rounded-full bg-sunken" aria-hidden>
-            {paidToday > 0 && PAY.map((m) => t[m.key] > 0 && <span key={m.key} className="bar-grow-x" style={{ width: `${(t[m.key] / paidToday) * 100}%`, background: m.color }} />)}
+          <p className="mt-5 text-xs text-blue-100">Qaytarishdan oldingi toʻlovlar</p>
+          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-sunken" aria-hidden>
+            {paidToday > 0 && PAY.map((m) => t[m.key] > 0 && <span key={m.key} className="bar-grow-x" style={{ width: `${(t[m.key] / paidToday) * 100}%`, background: paymentColor[m.key] }} />)}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
             {PAY.map((m) => (
               <div key={m.key} className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[12px] text-muted">
-                  <span className="size-2 rounded-full" style={{ background: m.color }} />
+                  <span className="size-2 rounded-full" style={{ background: paymentColor[m.key] }} />
                   {m.label}
                   {paidToday > 0 && t[m.key] > 0 && <span>{Math.round((t[m.key] / paidToday) * 100)}%</span>}
                 </span>
@@ -135,7 +138,7 @@ export default function DashboardPage() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           {finance && t.grossProfit !== undefined ? (
-            <Stat label="Yalpi foyda" value={formatPrice(t.grossProfit)} hint={t.net ? `${((t.grossProfit / t.net) * 100).toFixed(1)}% marja` : "—"} tone={t.grossProfit < 0 ? "bad" : undefined} />
+            <Stat label="Yalpi foyda" value={formatPrice(t.grossProfit)} hint={t.net - t.vat ? `${((t.grossProfit / (t.net - t.vat)) * 100).toFixed(1)}% marja` : "—"} tone={t.grossProfit < 0 ? "bad" : undefined} />
           ) : (
             <Stat label="Chegirmalar" value={formatPrice(t.discount)} />
           )}
@@ -186,7 +189,7 @@ export default function DashboardPage() {
             format={metric === "count" ? (v) => `${formatNumber(v)} chek` : formatPrice}
           />
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat label={`${days} kun jami`} value={metric === "count" ? formatNumber(periodSum) : formatShort(periodSum)} hint={metric === "revenue" && prevSum ? undefined : undefined} extra={metric === "revenue" ? <Delta value={pct(periodSum, prevSum)} /> : undefined} />
+            <MiniStat label={`${days} kun jami`} value={metric === "count" ? formatNumber(periodSum) : formatShort(periodSum)} extra={metric === "revenue" ? <Delta value={pct(periodSum, prevSum)} /> : undefined} />
             <MiniStat label="Kunlik oʻrtacha" value={metric === "count" ? formatNumber(Math.round(periodSum / data.series.length)) : formatShort(Math.round(periodSum / data.series.length))} />
             <MiniStat label="Eng yaxshi kun" value={best ? (metric === "count" ? formatNumber(best[metric]) : formatShort(best[metric])) : "—"} hint={best ? formatDate(best.date) : undefined} />
             <MiniStat label="Savdo boʻlgan kunlar" value={`${data.series.filter((p) => p.count > 0).length} / ${data.series.length}`} />
@@ -371,7 +374,7 @@ function HourBars({ hours }: { hours: { hour: number; today: number; count: numb
   const from = Math.min(8, ...active.map((h) => h.hour));
   const to = Math.max(20, ...active.map((h) => h.hour));
   const shown = hours.filter((h) => h.hour >= from && h.hour <= to);
-  const max = Math.max(1, ...shown.map((h) => Math.max(h.today, h.avg)));
+  const max = Math.max(1, ...shown.map((h) => Math.max(Math.abs(h.today), Math.abs(h.avg))));
   const now = new Date().getHours();
   const peak = shown.reduce((b, h) => (h.today > b.today ? h : b), shown[0]);
   return (
@@ -379,10 +382,10 @@ function HourBars({ hours }: { hours: { hour: number; today: number; count: numb
       <div className="flex h-40 items-end gap-1" role="img" aria-label="Bugungi savdo soatlar boʻyicha">
         {shown.map((h) => (
           <div key={h.hour} className="group relative flex h-full flex-1 flex-col justify-end" title={`${h.hour}:00 — ${formatNumber(h.today)} soʻm, ${h.count} chek · oʻrtacha ${formatNumber(h.avg)}`}>
-            <span className="absolute inset-x-0 border-t-2 border-dashed border-muted/50" style={{ bottom: `${(h.avg / max) * 100}%` }} aria-hidden />
+            <span className="absolute inset-x-0 border-t-2 border-dashed border-muted/50" style={{ bottom: `${(Math.abs(h.avg) / max) * 100}%` }} aria-hidden />
             <span
               className={cn("bar-grow w-full rounded-t-md transition-opacity group-hover:opacity-80", h.hour === now ? "opacity-100" : "opacity-85")}
-              style={{ height: `${Math.max(h.today ? 3 : 0, (h.today / max) * 100)}%`, background: h.hour === now ? "var(--series-1)" : "color-mix(in oklab, var(--series-1) 55%, transparent)" }}
+              style={{ height: `${Math.max(h.today ? 3 : 0, (Math.abs(h.today) / max) * 100)}%`, background: h.today < 0 ? "var(--sale)" : h.hour === now ? "var(--series-1)" : "color-mix(in oklab, var(--series-1) 55%, transparent)" }}
             />
           </div>
         ))}

@@ -259,6 +259,8 @@ async def finish(data: FinishIn, session: Session, request: Request):
         )
         if user and not user.telegram_id:
             user.telegram_id = tid
+        elif user and user.telegram_id != tid:
+            user = None
     if not user:
         throttle.fail(*keys)
         raise HTTPException(

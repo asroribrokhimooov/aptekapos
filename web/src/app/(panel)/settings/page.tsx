@@ -259,7 +259,30 @@ function useGroup<T extends object>(group: Group, value: T, onSaved: () => void)
   return { f, set, footer };
 }
 
-const num = (v: string) => Number(v.replace(",", ".").replace(/[^\d.]/g, "")) || 0;
+/** Vergul yoki nuqta yozilayotgan paytda kasr qismi yoʻqolmasin. */
+function SettingNumber({ value, decimal, onValue }: { value: number; decimal?: boolean; onValue: (n: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return <Input
+    inputMode={decimal ? "decimal" : "numeric"}
+    value={draft ?? value}
+    onFocus={(e) => e.currentTarget.select()}
+    onBlur={() => setDraft(null)}
+    onChange={(e) => {
+      const raw = e.currentTarget.value;
+      if (!(decimal ? /^\d*(?:[.,]\d*)?$/ : /^\d*$/).test(raw)) {
+        e.currentTarget.setCustomValidity(decimal ? "Musbat son kiriting" : "Butun son kiriting");
+        e.currentTarget.reportValidity();
+        e.currentTarget.setCustomValidity("");
+        return;
+      }
+      const next = Number(raw.replace(",", ".") || "0");
+      if (Number.isFinite(next) && next <= 1e12) {
+        setDraft(raw);
+        if (raw && raw !== "." && raw !== ",") onValue(next);
+      }
+    }}
+  />;
+}
 
 function Profile() {
   const { me, setMe } = useSession();
@@ -628,36 +651,36 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
       <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3">
         {f.regime === "turnover" ? (
           <Field label="Aylanma soliq, %">
-            <Input inputMode="decimal" value={f.turnoverRate} onChange={(e) => set("turnoverRate", num(e.target.value))} />
+            <SettingNumber decimal value={f.turnoverRate} onValue={(n) => set("turnoverRate", n)} />
           </Field>
         ) : (
           <>
             {f.regime === "vat" ? (
               <Field label="QQS, %">
-                <Input inputMode="decimal" value={f.vatRate} onChange={(e) => set("vatRate", num(e.target.value))} />
+                <SettingNumber value={f.vatRate} onValue={(n) => set("vatRate", n)} />
               </Field>
             ) : (
               <Field label="Soddalashtirilgan QQS, %">
-                <Input inputMode="decimal" value={f.simpleVatRate} onChange={(e) => set("simpleVatRate", num(e.target.value))} />
+                <SettingNumber value={f.simpleVatRate} onValue={(n) => set("simpleVatRate", n)} />
               </Field>
             )}
             <Field label="Foyda soligʻi, %">
-              <Input inputMode="decimal" value={f.profitRate} onChange={(e) => set("profitRate", num(e.target.value))} />
+              <SettingNumber decimal value={f.profitRate} onValue={(n) => set("profitRate", n)} />
             </Field>
           </>
         )}
         <Field label="JShDS, %">
-          <Input inputMode="decimal" value={f.pitRate} onChange={(e) => set("pitRate", num(e.target.value))} />
+          <SettingNumber decimal value={f.pitRate} onValue={(n) => set("pitRate", n)} />
         </Field>
         <Field label="Ijtimoiy soliq, %">
-          <Input inputMode="decimal" value={f.socialRate} onChange={(e) => set("socialRate", num(e.target.value))} />
+          <SettingNumber decimal value={f.socialRate} onValue={(n) => set("socialRate", n)} />
         </Field>
         <Field label="INPS, %" hint="JShDS ichidan shaxsiy pensiya hisobiga">
-          <Input inputMode="decimal" value={f.inpsRate} onChange={(e) => set("inpsRate", num(e.target.value))} />
+          <SettingNumber decimal value={f.inpsRate} onValue={(n) => set("inpsRate", n)} />
         </Field>
         {f.entity === "llc" ? (
           <Field label="Dividend soligʻi, %" hint="«Egasi oldi» — dividend, soliq ushlanadi">
-            <Input inputMode="decimal" value={f.dividendRate} onChange={(e) => set("dividendRate", num(e.target.value))} />
+            <SettingNumber decimal value={f.dividendRate} onValue={(n) => set("dividendRate", n)} />
           </Field>
         ) : (
           <Field label="YaTT ijtimoiy soligʻi, soʻm/oy" hint="Oʻzingiz uchun qatʼiy summa; 0 — hisoblanmaydi">
@@ -667,7 +690,7 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3">
         <Field label="Aylanma soligʻi chegarasi, BHM" hint="Yil boshidan daromad shundan oshsa — QQS toʻlovchiga oʻtiladi">
-          <Input inputMode="numeric" value={f.thresholdBhm} onChange={(e) => set("thresholdBhm", num(e.target.value))} />
+          <SettingNumber value={f.thresholdBhm} onValue={(n) => set("thresholdBhm", n)} />
         </Field>
         <Field label="1 BHM qiymati, soʻm" hint={`Chegara: ${formatNumber((f.thresholdBhm || 0) * (f.bhmValue || 0))} soʻm`}>
           <MoneyInput value={f.bhmValue} onValue={(v) => set("bhmValue", v)} />
@@ -695,10 +718,10 @@ function Acquiring({ value, onSaved }: { value: Settings["acquiring"]; onSaved: 
       <p className="mb-3 text-[13px] text-muted">Karta yoki oʻtkazma bilan tushgan pul avval «yoʻlda» (5710) turadi, bankka tushganda hisob-kitob schyotiga (5110) oʻtadi — bank koʻchirmasi bilan solishtirish oson. Komissiya sotish xarajatiga (9410) yoziladi.</p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Karta komissiyasi, %">
-          <Input inputMode="decimal" value={f.cardFee} onChange={(e) => set("cardFee", num(e.target.value))} />
+          <SettingNumber decimal value={f.cardFee} onValue={(n) => set("cardFee", n)} />
         </Field>
         <Field label="Click/Payme komissiyasi, %">
-          <Input inputMode="decimal" value={f.transferFee} onChange={(e) => set("transferFee", num(e.target.value))} />
+          <SettingNumber decimal value={f.transferFee} onValue={(n) => set("transferFee", n)} />
         </Field>
       </div>
       <div className="mt-3">
@@ -717,10 +740,10 @@ function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }
       <div className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Kassir chegirmasi limiti, %" hint="Undan oshsa — ega/menejer PIN kodi">
-            <Input inputMode="numeric" value={f.cashierMaxDiscountPct} onChange={(e) => set("cashierMaxDiscountPct", num(e.target.value))} />
+            <SettingNumber value={f.cashierMaxDiscountPct} onValue={(n) => set("cashierMaxDiscountPct", n)} />
           </Field>
           <Field label="Qaytarish muddati, kun" hint="Keyin faqat ega qaytara oladi">
-            <Input inputMode="numeric" value={f.returnDays} onChange={(e) => set("returnDays", num(e.target.value))} />
+            <SettingNumber value={f.returnDays} onValue={(n) => set("returnDays", n)} />
           </Field>
         </div>
         <Field label="Chek kengligi">
@@ -751,13 +774,13 @@ function StockCustomers({ stock, customers, onSaved }: { stock: Settings["stock"
     <Card title="Ombor va nasiya">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <Field label="Muddat ogohlantirishi, kun">
-          <Input inputMode="numeric" value={s.f.expiryWarnDays} onChange={(e) => s.set("expiryWarnDays", num(e.target.value))} />
+          <SettingNumber value={s.f.expiryWarnDays} onValue={(n) => s.set("expiryWarnDays", n)} />
         </Field>
         <Field label="Standart ustama, %" hint="Kirimda narx taklifi">
-          <Input inputMode="numeric" value={s.f.defaultMarkupPct} onChange={(e) => s.set("defaultMarkupPct", num(e.target.value))} />
+          <SettingNumber value={s.f.defaultMarkupPct} onValue={(n) => s.set("defaultMarkupPct", n)} />
         </Field>
         <Field label="Narxni yaxlitlash, soʻm">
-          <Input inputMode="numeric" value={s.f.priceRound} onChange={(e) => s.set("priceRound", num(e.target.value))} />
+          <SettingNumber value={s.f.priceRound} onValue={(n) => s.set("priceRound", n)} />
         </Field>
       </div>
       {s.footer}
@@ -766,7 +789,7 @@ function StockCustomers({ stock, customers, onSaved }: { stock: Settings["stock"
           <MoneyInput value={c.f.defaultCreditLimit} onValue={(v) => c.set("defaultCreditLimit", v)} />
         </Field>
         <Field label="Qarz muddati, kun" hint="Oʻtsa — «muddati oʻtgan»">
-          <Input inputMode="numeric" value={c.f.overdueDays} onChange={(e) => c.set("overdueDays", num(e.target.value))} />
+          <SettingNumber value={c.f.overdueDays} onValue={(n) => c.set("overdueDays", n)} />
         </Field>
       </div>
       {c.footer}

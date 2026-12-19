@@ -115,11 +115,20 @@ async def read_only(session: AsyncSession) -> None:
     await session.connection(execution_options={"read_only": True})
 
 
+def _serialize_postgres_writes(_session, transaction, connection):
+    # Umumiy kassa, smena, qarz va ombor uchun bitta tranzaksiya navbati.
+    # Oraliq commit (masalan PIN) dan so‘ng ham keyingi tranzaksiyada qayta olinadi.
+    if not transaction.nested:
+        connection.exec_driver_sql("SELECT pg_advisory_xact_lock(1768710227, 1)")
+
+
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
     """GET so'rovlar yozish navbatida kutmaydi: hisobot, qidiruv va ro'yxatlar sotuvga xalaqit bermaydi."""
     async with SessionLocal() as session:
         if SQLITE and request.method in ("GET", "HEAD"):
             await read_only(session)
+        elif engine.dialect.name == "postgresql" and request.method not in ("GET", "HEAD", "OPTIONS"):
+            event.listen(session.sync_session, "after_begin", _serialize_postgres_writes)
         yield session
 
 

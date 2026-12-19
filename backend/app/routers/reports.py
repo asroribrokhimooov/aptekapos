@@ -31,6 +31,7 @@ from app.models import (
     Supplier,
     User,
 )
+from app.money import margin, share
 from app.routers.cash import KIND_LABELS
 from app.schemas import iso, period
 from app.stock import quantities, value_of
@@ -108,24 +109,34 @@ async def sales_report(
         (await session.execute(select(User.id, func.coalesce(func.nullif(User.full_name, ""), User.username)))).all()
     )
     rows: dict[str, dict] = defaultdict(
-        lambda: {"count": 0, "qty": 0, "revenue": 0, "discount": 0, "returns": 0, "cost": 0}
+        lambda: {"count": 0, "qty": 0, "revenue": 0, "discount": 0, "returns": 0, "cost": 0, "vat": 0}
     )
     # Qaytarish (va bekor qilish) o'z sanasida, uni rasmiylashtirgan xodim bo'yicha ayiriladi — bosh sahifa,
     # smena hisoboti va buxgalteriya bilan bir xil hisob.
+    counted: set[tuple[str, int]] = set()
     if group == "payment":
         labels = {"cash": "Naqd", "card": "Karta", "transfer": "O'tkazma", "credit": "Nasiya"}
-        for m, name in labels.items():
-            col = getattr(Sale, f"paid_{m}")
-            count, total = (
-                await session.execute(select(func.count(), func.coalesce(func.sum(col), 0)).where(*in_sales, col > 0))
-            ).one()
-            back = await session.scalar(
-                select(func.coalesce(func.sum(getattr(SaleReturn, f"paid_{m}")), 0)).where(*in_returns)
-            )
-            if count or back:
-                rows[name]["count"] += int(count)
-                rows[name]["revenue"] += int(total)
-                rows[name]["returns"] += int(back or 0)
+        # Har bir chek bo‘yicha jamlangan ulush oxirgi so‘mgacha saqlanadi.
+        # Nol summali (100% chegirma) chekda ham tannarx bor.
+        for model, filters, sign in ((Sale, in_sales, 1), (SaleReturn, in_returns, -1)):
+            stmt = select(
+                model.total, model.cost_total, model.vat_total,
+                *(getattr(model, f"paid_{m}") for m in labels),
+                *([Sale.discount] if model is Sale else []),
+            ).where(*filters)
+            async for total, cost, vat, *parts in await session.stream(stmt):
+                discount = parts.pop() if model is Sale else 0
+                payments = list(zip(labels.values(), parts, strict=True)) if total else [("To‘lovsiz", 1)]
+                before = 0
+                for label, amount in payments:
+                    if not amount:
+                        continue
+                    row = rows[label]
+                    row["count"] += int(model is Sale)
+                    row["revenue" if sign > 0 else "returns"] += amount if total else 0
+                    for key, value in (("cost", cost), ("vat", vat), ("discount", discount)):
+                        row[key] += sign * (share(value, before + amount, total or 1) - share(value, before, total or 1))
+                    before += amount
     elif group in ("product", "category"):
         cats = dict((await session.execute(select(Category.id, Category.name))).all())
         prod_cat = dict((await session.execute(select(Product.id, Product.category_id))).all())
@@ -138,31 +149,36 @@ async def sales_report(
         sold = await session.execute(
             select(
                 SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total,
-                SaleLine.discount, SaleLine.cost,
+                SaleLine.discount, SaleLine.cost, SaleLine.vat, SaleLine.sale_id,
             )
             .join(Sale, Sale.id == SaleLine.sale_id)
             .where(*in_sales)
         )  # fmt: skip
-        for pid, name, unit, qty, total, disc, cost in sold.all():
-            r = rows[line_key(pid, name, unit)]
-            r["count"] += 1
+        for pid, name, unit, qty, total, disc, cost, vat, sid in sold.all():
+            key = line_key(pid, name, unit)
+            r = rows[key]
+            if (key, sid) not in counted:
+                counted.add((key, sid))
+                r["count"] += 1
             r["qty"] += qty
             r["revenue"] += total
             r["discount"] += disc
             r["cost"] += cost
+            r["vat"] += vat
         back = await session.execute(
             select(
                 SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleReturnLine.qty, SaleReturnLine.total,
-                SaleReturnLine.cost,
+                SaleReturnLine.cost, SaleReturnLine.vat,
             )
             .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
             .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
             .where(*in_returns)
         )  # fmt: skip
-        for pid, name, unit, qty, total, cost in back.all():
+        for pid, name, unit, qty, total, cost, vat in back.all():
             r = rows[line_key(pid, name, unit)]
             r["returns"] += total
             r["cost"] -= cost
+            r["vat"] -= vat
             r["qty"] -= qty
     else:
         customers: dict[int, str] = {}
@@ -181,32 +197,34 @@ async def sales_report(
             return customers.get(customer_id or 0, "Oddiy xaridor")
 
         sold = await session.execute(
-            select(Sale.created_at, Sale.user_id, Sale.customer_id, Sale.total, Sale.discount, Sale.cost_total).where(
+            select(Sale.created_at, Sale.user_id, Sale.customer_id, Sale.total, Sale.discount, Sale.cost_total, Sale.vat_total).where(
                 *in_sales
             )
         )
-        for created, uid, cid, total, disc, cost in sold.all():
+        for created, uid, cid, total, disc, cost, vat in sold.all():
             r = rows[key_for(created, uid, cid)]
             r["count"] += 1
             r["revenue"] += total
             r["discount"] += disc
             r["cost"] += cost
+            r["vat"] += vat
         back = await session.execute(
-            select(SaleReturn.created_at, SaleReturn.user_id, Sale.customer_id, SaleReturn.total, SaleReturn.cost_total)
+            select(SaleReturn.created_at, SaleReturn.user_id, Sale.customer_id, SaleReturn.total, SaleReturn.cost_total, SaleReturn.vat_total)
             .join(Sale, Sale.id == SaleReturn.sale_id)
             .where(*in_returns)
         )
-        for created, uid, cid, total, cost in back.all():
+        for created, uid, cid, total, cost, vat in back.all():
             r = rows[key_for(created, uid, cid)]
             r["returns"] += total
             r["cost"] -= cost
+            r["vat"] -= vat
 
     items = []
     for k, v in rows.items():
         net = v["revenue"] - v["returns"]
-        profit = net - v["cost"]
+        profit = net - v["vat"] - v["cost"]
         items.append(
-            {"key": k, **v, "net": net, "profit": profit, "margin": round(profit / net * 100, 1) if net else 0}
+            {"key": k, **v, "net": net, "profit": profit, "margin": margin(profit, net - v["vat"])}
         )
     if group in ("day", "hour"):
         items.sort(key=lambda x: x["key"])
@@ -215,8 +233,11 @@ async def sales_report(
     else:
         items.sort(key=lambda x: -x["net"])
     totals = {
-        k: sum(i[k] for i in items) for k in ("count", "qty", "revenue", "discount", "returns", "net", "cost", "profit")
+        k: sum(i[k] for i in items) for k in ("count", "qty", "revenue", "discount", "returns", "net", "vat", "cost", "profit")
     }
+    if group in {"product", "category", "payment"}:
+        totals["count"] = await session.scalar(select(func.count(Sale.id)).where(*in_sales))
+    totals["margin"] = margin(totals["profit"], totals["net"] - totals["vat"])
     if format == "xlsx":
         cols = [
             GROUPS.get(group, group),
@@ -226,6 +247,7 @@ async def sales_report(
             "Chegirma",
             "Qaytarish",
             "Sof sotuv",
+            "Shundan QQS",
             "Tannarx",
             "Foyda",
             "Marja %",
@@ -242,6 +264,7 @@ async def sales_report(
                     i["discount"],
                     i["returns"],
                     i["net"],
+                    i["vat"],
                     i["cost"],
                     i["profit"],
                     i["margin"],
@@ -257,8 +280,10 @@ async def sales_report(
                 totals["discount"],
                 totals["returns"],
                 totals["net"],
+                totals["vat"],
                 totals["cost"],
                 totals["profit"],
+                totals["margin"],
             ],
         )
         return xlsx.response(data, f"savdo-{group}-{d1}-{d2}.xlsx")
@@ -581,7 +606,7 @@ async def abc(
             select(
                 SaleLine.product_id,
                 func.sum(SaleLine.total),
-                func.sum(SaleLine.cost),
+                func.sum(SaleLine.cost + SaleLine.vat),
                 func.sum(SaleLine.qty * SaleLine.factor),
             )
             .join(Sale)
@@ -597,7 +622,7 @@ async def abc(
                 select(
                     SaleLine.product_id,
                     func.sum(SaleReturnLine.total),
-                    func.sum(SaleReturnLine.cost),
+                    func.sum(SaleReturnLine.cost + SaleReturnLine.vat),
                     func.sum(SaleReturnLine.qty * SaleLine.factor),
                 )
                 .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
@@ -761,7 +786,7 @@ def _trend(qty: int, prev: int) -> tuple[str, float | None]:
 
 
 def _empty_sold() -> dict:
-    return {"qty": 0, "revenue": 0, "cost": 0, "receipts": set(), "days": defaultdict(int)}
+    return {"qty": 0, "revenue": 0, "cost": 0, "vat": 0, "receipts": set(), "days": defaultdict(int)}
 
 
 async def _sold(session, start: datetime, end: datetime) -> dict[int, dict]:
@@ -769,16 +794,17 @@ async def _sold(session, start: datetime, end: datetime) -> dict[int, dict]:
     out: dict[int, dict] = defaultdict(_empty_sold)
     rows = await session.execute(
         select(
-            SaleLine.product_id, SaleLine.qty, SaleLine.factor, SaleLine.total, SaleLine.cost, Sale.id, Sale.created_at
+            SaleLine.product_id, SaleLine.qty, SaleLine.factor, SaleLine.total, SaleLine.cost, SaleLine.vat, Sale.id, Sale.created_at
         )
         .join(Sale)
         .where(Sale.created_at >= start, Sale.created_at < end)
     )
-    for pid, qty, factor, total, cost, sid, at in rows.all():
+    for pid, qty, factor, total, cost, vat, sid, at in rows.all():
         r = out[pid]
         r["qty"] += qty * factor
         r["revenue"] += total
         r["cost"] += cost
+        r["vat"] += vat
         r["receipts"].add(sid)
         r["days"][at.date()] += qty * factor
     rets = await session.execute(
@@ -788,17 +814,19 @@ async def _sold(session, start: datetime, end: datetime) -> dict[int, dict]:
             SaleLine.factor,
             SaleReturnLine.total,
             SaleReturnLine.cost,
+            SaleReturnLine.vat,
             SaleReturn.created_at,
         )
         .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
         .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
         .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
     )
-    for pid, qty, factor, total, cost, at in rets.all():
+    for pid, qty, factor, total, cost, vat, at in rets.all():
         r = out[pid]
         r["qty"] -= qty * factor
         r["revenue"] -= total
         r["cost"] -= cost
+        r["vat"] -= vat
         r["days"][at.date()] -= qty * factor
     return out
 
@@ -847,7 +875,7 @@ async def products_analytics(
         days_left = round(s["sellable"] / avg) if avg > 0 else None
         unit, factor = defaults.get(pid, (p.base_unit, 1))
         factor = factor or 1
-        profit = c["revenue"] - c["cost"]
+        profit = c["revenue"] - c["vat"] - c["cost"]
         reorder = 0
         if days_left is not None and days_left < 14:
             reorder = max(0, math.ceil((avg * 30 - s["sellable"]) / factor))
@@ -869,7 +897,7 @@ async def products_analytics(
                 "receipts": len(c["receipts"]),
                 "revenue": c["revenue"],
                 "profit": profit,
-                "margin": round(profit / c["revenue"] * 100, 1) if c["revenue"] > 0 else None,
+                "margin": margin(profit, c["revenue"] - c["vat"]) if c["revenue"] > c["vat"] else None,
                 "share": round(c["revenue"] / total_revenue * 100, 2),
                 "avgDaily": round(avg / factor, 2),
                 "stock": s["sellable"],

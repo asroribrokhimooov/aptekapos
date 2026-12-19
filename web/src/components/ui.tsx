@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { download } from "@/lib/api";
@@ -10,12 +10,12 @@ type Variant = "primary" | "soft" | "ghost" | "danger" | "ok";
 
 export const buttonStyles = (variant: Variant = "primary", className?: string) =>
   cn(
-    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-[14px] font-medium whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:active:scale-100 [&_svg]:size-4",
-    variant === "primary" && "bg-ink text-inverse hover:opacity-90 active:scale-[0.98] dark:bg-brass dark:text-[#0d2321]",
+    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-[14px] font-semibold whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:active:scale-100 [&_svg]:size-4",
+    variant === "primary" && "control-primary active:scale-[0.98]",
     variant === "ok" && "bg-ok text-white hover:opacity-90 active:scale-[0.98] dark:text-[#10241b]",
-    variant === "soft" && "neu-press text-ink",
+    variant === "soft" && "control-soft",
     variant === "ghost" && "text-ink hover:bg-sunken",
-    variant === "danger" && "neu-press text-sale",
+    variant === "danger" && "control-danger",
     className,
   );
 
@@ -24,7 +24,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
   ref,
 ) {
   return (
-    <button ref={ref} type={type} className={buttonStyles(variant, className)} disabled={disabled || busy} {...props}>
+    <button ref={ref} type={type} className={buttonStyles(variant, className)} disabled={disabled || busy} aria-busy={busy || undefined} {...props}>
       {busy && <Loader2 className="animate-spin" />}
       {children}
     </button>
@@ -34,15 +34,15 @@ export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLBut
 export function Field({ label, hint, error, children, className }: { label: string; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
   return (
     <label className={cn("block min-w-0", className)}>
-      <span className="mb-1.5 block text-[13px] text-muted">{label}</span>
+      <span className="mb-1.5 block text-[13px] font-medium text-ink">{label}</span>
       {children}
       {hint && !error && <span className="mt-1 block text-[12px] text-muted">{hint}</span>}
-      {error && <span className="mt-1 block text-[12px] text-sale">{error}</span>}
+      {error && <span role="alert" className="mt-1 block text-[12px] text-sale">{error}</span>}
     </label>
   );
 }
 
-const inputBase = "neu-inset w-full rounded-2xl px-4 text-[15px] outline-none placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-ink";
+const inputBase = "input-control min-w-0 w-full rounded-xl px-3.5 text-[15px] placeholder:text-muted";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...props }, ref) {
   return <input ref={ref} className={cn(inputBase, "h-12", className)} {...props} />;
@@ -63,7 +63,18 @@ export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<
       inputMode="numeric"
       className={cn(inputBase, "text-price h-12", className)}
       value={value ? formatNumber(value) : ""}
-      onChange={(e) => onValue(parseMoney(e.target.value))}
+      onChange={(e) => {
+        const input = e.currentTarget;
+        const amount = parseMoney(input.value);
+        if (amount === null) {
+          input.value = value ? formatNumber(value) : "";
+          input.setCustomValidity("Faqat butun soʻm kiriting. Eng katta summa 1 000 000 000 000.");
+          input.reportValidity();
+          input.setCustomValidity("");
+          return;
+        }
+        onValue(amount);
+      }}
       onFocus={(e) => e.target.select()}
       {...props}
     />
@@ -72,7 +83,7 @@ export const MoneyInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<
 
 export function Select({ className, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cn(inputBase, "h-12 cursor-pointer appearance-none bg-sunken pr-10", className)} {...props}>
+    <select className={cn(inputBase, "h-12 cursor-pointer pr-3", className)} {...props}>
       {children}
     </select>
   );
@@ -80,11 +91,11 @@ export function Select({ className, children, ...props }: React.SelectHTMLAttrib
 
 export function Card({ className, children, title, actions }: { className?: string; children: ReactNode; title?: ReactNode; actions?: ReactNode }) {
   return (
-    <section className={cn("neu animate-rise rounded-[24px] p-5 md:p-6", className)}>
+    <section className={cn("neu surface-card p-5 md:p-6", className)}>
       {(title || actions) && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           {title && <h2 className="text-title text-[17px]">{title}</h2>}
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
       {children}
@@ -114,10 +125,10 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
       className={cn(
         "inline-flex h-6 items-center rounded-full px-2.5 text-[12px] font-medium whitespace-nowrap",
         tone === "neutral" && "neu-inset text-muted",
-        tone === "ok" && "neu-inset text-ok",
-        tone === "warn" && "neu-inset text-warn",
-        tone === "bad" && "neu-inset text-sale",
-        tone === "accent" && "neu-inset text-brass",
+        tone === "ok" && "status-badge text-ok",
+        tone === "warn" && "status-badge text-warn",
+        tone === "bad" && "status-badge text-sale",
+        tone === "accent" && "status-badge text-brass",
         tone === "ink" && "bg-ink text-inverse",
         className,
       )}
@@ -129,34 +140,34 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 md:mb-8">
+    <div className="page-heading">
       <div className="min-w-0">
-        <h1 className="text-display text-[28px] md:text-[34px]">{title}</h1>
+        <h1 className="text-display text-[25px] md:text-[30px]">{title}</h1>
         {description && <p className="mt-1 text-[14px] text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      {actions && <div className="action-list flex flex-wrap gap-2">{actions}</div>}
     </div>
   );
 }
 
 export function Stat({ label, value, hint, tone, className }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "bad" | "warn"; className?: string }) {
   return (
-    <div className={cn("neu lift min-w-0 rounded-[20px] p-4", className)}>
+    <div className={cn("neu metric p-4 md:p-5", className)}>
       <p className="text-[12.5px] text-muted">{label}</p>
-      <p className={cn("text-price text-title mt-1 text-[clamp(17px,4.6vw,22px)] leading-tight text-balance", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
+      <p className={cn("metric-value text-price text-title mt-1 leading-tight text-balance", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
       {hint && <div className="mt-1 text-[12px] text-muted">{hint}</div>}
     </div>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="neu-inset animate-fade rounded-[20px] p-8 text-center text-[14px] text-muted">{children}</p>;
+  return <p className="animate-fade rounded-xl border border-dashed border-line bg-surface p-7 text-center text-[14px] text-muted">{children}</p>;
 }
 
 export function ErrorNote({ message }: { message: string | null | undefined }) {
   if (!message) return null;
   return (
-    <p role="alert" className="neu-inset animate-pop rounded-2xl px-4 py-3 text-[14px] text-sale">
+    <p role="alert" className="animate-pop rounded-xl border border-sale/35 bg-sale/5 px-4 py-3 text-[14px] text-sale">
       {message}
     </p>
   );
@@ -204,7 +215,7 @@ function useXFade<E extends HTMLElement>(active?: unknown) {
     if (!el || !on || el.scrollWidth <= el.clientWidth) return;
     // Faqat qatorning o'zi suriladi (sahifa emas)
     const target = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
-    el.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+    el.scrollTo({ left: Math.max(0, target), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [active]);
   return { ref, fade: cn(edges.left && "x-fade-left", edges.right && "x-fade-right") };
 }
@@ -212,15 +223,25 @@ function useXFade<E extends HTMLElement>(active?: unknown) {
 export function Segmented<T extends string>({ value, onChange, options, label, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string; className?: string }) {
   const { ref, fade } = useXFade<HTMLDivElement>(value);
   return (
-    <div ref={ref} role="radiogroup" aria-label={label} className={cn("neu-inset scrollbar-none flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-full p-1", fade, className)}>
+    <div ref={ref} role="radiogroup" aria-label={label} className={cn("neu-inset scrollbar-none relative flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-xl p-1", fade, className)}>
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={o.value === value}
+          tabIndex={o.value === value || (!options.some((x) => x.value === value) && options[0] === o) ? 0 : -1}
+          onKeyDown={(e) => {
+            const keys = ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown", "Home", "End"];
+            if (!keys.includes(e.key)) return;
+            e.preventDefault();
+            const step = keys.indexOf(e.key) < 2 ? -1 : 1;
+            const next = e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : (options.indexOf(o) + step + options.length) % options.length;
+            (ref.current?.children[next] as HTMLElement)?.focus();
+            onChange(options[next].value);
+          }}
           onClick={() => onChange(o.value)}
-          className={cn("h-9 shrink-0 cursor-pointer rounded-full px-4 text-[13px] font-medium whitespace-nowrap text-muted transition-[color,background-color,box-shadow] duration-200 hover:text-ink", o.value === value && "bg-raised text-ink shadow-soft-sm")}
+          className={cn("h-9 shrink-0 cursor-pointer rounded-lg px-3.5 text-[13px] font-medium whitespace-nowrap text-muted transition-[color,background-color,box-shadow] duration-200 hover:text-ink", o.value === value && "bg-raised font-semibold text-brass shadow-soft-sm")}
         >
           {o.label}
         </button>
@@ -233,11 +254,13 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
 
 // Ochiq oynalar navbati: Escape faqat eng ustidagini yopadi (PIN oynasi ostidagi qaytarish oynasi yopilib ketmasin)
 const modalStack: object[] = [];
+let bodyOverflow = "";
 
 /** Biror oyna ochiqmi — kassaning F4/F8 kabi tezkor tugmalari oyna ustidan ishlamasligi uchun */
 export const anyModalOpen = () => modalStack.length > 0;
 
 export function Modal({ open, onClose, title, children, footer, wide, className, busy }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean | "xl"; className?: string; busy?: boolean }) {
+  const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   const isBusy = useRef(busy);
@@ -248,18 +271,34 @@ export function Modal({ open, onClose, title, children, footer, wide, className,
   useEffect(() => {
     if (!open) return;
     const me = {};
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = panel.current;
     modalStack.push(me);
     const onKey = (e: KeyboardEvent) => {
       // So'rov ketayotganda (saqlash, to'lov) oyna yopilmaydi — natija yo'qolib qolmasin
-      if (e.key === "Escape" && modalStack[modalStack.length - 1] === me && !isBusy.current) close.current();
+      if (modalStack.at(-1) !== me || e.defaultPrevented) return;
+      if (e.key === "Escape" && !isBusy.current) {
+        e.preventDefault();
+        close.current();
+      }
+      if (e.key === "Tab" && dialog) {
+        const inputs = [...dialog.querySelectorAll<HTMLElement>("a[href],button,input,select,textarea,[tabindex]")]
+          .filter((n) => n.tabIndex >= 0 && !n.matches(":disabled") && n.getClientRects().length);
+        const first = inputs.at(0) ?? dialog, last = inputs.at(-1) ?? dialog;
+        if (document.activeElement === (e.shiftKey ? first : last) || !inputs.includes(document.activeElement as HTMLElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
+    if (modalStack.length === 1) bodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
       modalStack.splice(modalStack.indexOf(me), 1);
-      document.body.style.overflow = prev;
+      if (!modalStack.length) document.body.style.overflow = bodyOverflow;
+      if (previous?.isConnected && !dialog?.contains(previous)) previous.focus({ preventScroll: true });
     };
   }, [open]);
   const requestClose = () => {
@@ -274,24 +313,24 @@ export function Modal({ open, onClose, title, children, footer, wide, className,
   }, [open]);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true">
-      <button type="button" aria-label="Yopish" onClick={requestClose} className="modal-scrim absolute inset-0 cursor-default bg-scrim" />
+    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <button type="button" tabIndex={-1} aria-label="Yopish" onClick={requestClose} className="modal-scrim absolute inset-0 cursor-default bg-scrim" />
       <div
         ref={panel}
         tabIndex={-1}
         className={cn(
-          "modal-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-[28px] bg-surface shadow-soft-lg outline-none sm:rounded-[28px]",
+          "modal-sheet relative flex max-h-[92dvh] w-full flex-col rounded-t-[20px] bg-raised shadow-soft-lg outline-none sm:rounded-[20px]",
           wide === "xl" ? "sm:max-w-5xl" : wide ? "sm:max-w-3xl" : "sm:max-w-lg",
           className,
         )}
       >
         <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 md:px-6">
-          <h2 className="text-title min-w-0 truncate text-[19px]">{title}</h2>
+          <h2 id={titleId} className="text-title min-w-0 text-[19px]">{title}</h2>
           <button type="button" onClick={requestClose} disabled={busy} aria-label="Yopish" className="neu-press grid size-10 shrink-0 cursor-pointer place-items-center rounded-full disabled:opacity-40">
             <X className="size-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 md:px-6">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 md:px-6">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4 pb-[max(env(safe-area-inset-bottom),16px)] md:px-6">{footer}</div>}
       </div>
     </div>,
@@ -303,14 +342,14 @@ export function Modal({ open, onClose, title, children, footer, wide, className,
 
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn("-mx-5 overflow-x-auto md:-mx-6", className)}>
+    <div tabIndex={0} className={cn("table-wrap -mx-5 min-w-0 overflow-x-auto md:-mx-6", className)}>
       <table className="w-full min-w-[640px] border-collapse text-[14px]">{children}</table>
     </div>
   );
 }
 
 export function Th({ children, right, className }: { children?: ReactNode; right?: boolean; className?: string }) {
-  return <th className={cn("border-b border-line px-3 py-2.5 text-[12px] font-medium whitespace-nowrap text-muted first:pl-5 last:pr-5 md:first:pl-6 md:last:pr-6", right ? "text-right" : "text-left", className)}>{children}</th>;
+  return <th scope="col" className={cn("border-b border-line px-3 py-2.5 text-[12px] font-medium whitespace-nowrap text-muted first:pl-5 last:pr-5 md:first:pl-6 md:last:pr-6", right ? "text-right" : "text-left", className)}>{children}</th>;
 }
 
 export function Td({ children, right, className, colSpan }: { children?: ReactNode; right?: boolean; className?: string; colSpan?: number }) {
@@ -337,7 +376,7 @@ export function Pager({ page, size, total, onPage }: { page: number; size: numbe
   }
   const go = (p: number) => {
     onPage(p);
-    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
   return (
     <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted" aria-label="Sahifalar">
@@ -454,7 +493,6 @@ export function DateInput({ value, onChange, min, max, required, className, inpu
       />
       <button
         type="button"
-        tabIndex={-1}
         aria-label="Kalendardan tanlash"
         onClick={() => {
           const el = picker.current;
@@ -502,7 +540,7 @@ export function MonthInput({ value, onChange, max, className }: { value: string;
           }
         }}
         className="min-w-32 cursor-pointer px-2 text-center text-[14px] font-medium"
-        aria-label="Oyni tanlash"
+        aria-label={monthLabel(value) + ", oyni tanlash"}
       >
         {monthLabel(value)}
       </button>
@@ -528,7 +566,7 @@ export function DateRange({ value, onChange, className }: { value: Range; onChan
   const { ref, fade } = useXFade<HTMLDivElement>(active);
   return (
     <div className={cn("flex max-w-full min-w-0 flex-wrap items-center gap-2", className)}>
-      <div ref={ref} className={cn("neu-inset scrollbar-none flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-full p-1", fade)}>
+      <div ref={ref} className={cn("neu-inset scrollbar-none relative flex max-w-full min-w-0 gap-1 overflow-x-auto rounded-xl p-1", fade)}>
         {presets.map((p) => (
           <button
             key={p.key}
@@ -609,11 +647,12 @@ export function Confirm({ open, title, text, onCancel, onConfirm, danger, busy, 
   return (
     <Modal
       open={open}
+      busy={busy}
       onClose={onCancel}
       title={title}
       footer={
         <>
-          <Button variant="soft" onClick={onCancel}>
+          <Button variant="soft" disabled={busy} onClick={onCancel}>
             Bekor
           </Button>
           <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} busy={busy}>

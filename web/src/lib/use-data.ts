@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-type State<T> = { data: T | null; error: string | null; loading: boolean };
+type State<T> = { query?: unknown[]; data: T | null; error: string | null; loading: boolean };
 
 /** Kichik so'rov hook'i: yuklash, xato, qayta yuklash. `deps` o'zgarsa qayta so'raydi. */
 export function useData<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -12,8 +12,8 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[]) {
   useEffect(() => {
     let alive = true;
     load().then(
-      (data) => alive && setState({ data, error: null, loading: false }),
-      (e: Error) => alive && setState((s) => ({ ...s, error: e.message, loading: false })),
+      (data) => alive && setState({ query: deps, data, error: null, loading: false }),
+      (e: Error) => alive && setState({ query: deps, data: null, error: e.message, loading: false }),
     );
     return () => {
       alive = false;
@@ -27,6 +27,8 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[]) {
     setState((s) => ({ ...s, data: typeof next === "function" ? (next as (p: T | null) => T | null)(s.data) : next }));
   }, []);
 
+  const current = state.query && state.query.length === deps.length && deps.every((d, i) => Object.is(d, state.query?.[i]));
+  if (!current) return { data: null, error: null, loading: true, reload, setData };
   return { ...state, reload, setData };
 }
 

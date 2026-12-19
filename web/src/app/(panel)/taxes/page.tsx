@@ -37,6 +37,7 @@ const TAX_ICON: Record<string, LucideIcon> = {
   vat: Receipt,
   profit: TrendingUp,
   pit: UserRound,
+  inps: UserRound,
   social: HeartHandshake,
   sole_social: HeartHandshake,
   property: Building,
@@ -389,7 +390,7 @@ function Status({ kind }: { kind: "none" | "accrued" | "stale" | "paid" }) {
   );
 }
 
-const LABELS: Record<string, string> = { turnover: "Aylanma", vat: "QQS", profit: "Foyda", pit: "JShDS", social: "Ijtimoiy", property: "Mol-mulk", land: "Yer", other: "Boshqa", dividend: "Dividend", sole_social: "YaTT ijtimoiy" };
+const LABELS: Record<string, string> = { turnover: "Aylanma", vat: "QQS", profit: "Foyda", pit: "JShDS", inps: "INPS", social: "Ijtimoiy", property: "Mol-mulk", land: "Yer", other: "Boshqa", dividend: "Dividend", sole_social: "YaTT ijtimoiy" };
 
 function YearTable({ data }: { data: Year }) {
   const types = [...new Set(data.months.flatMap((m) => Object.keys(m.items)))];

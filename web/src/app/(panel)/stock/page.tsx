@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { api, type Batch, type Product } from "@/lib/api";
 import { useData } from "@/lib/use-data";
-import { cn, daysAgo, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
+import { cn, daysAgo, formatDate, formatDateTime, formatDecimal, formatNumber, formatPrice, isoDate } from "@/lib/utils";
 import { Badge, Button, Card, DateRange, Empty, ErrorNote, ExportButton, Loading, PageHeader, Pager, Segmented, Stat, Table, Td, Th, type Range } from "@/components/ui";
 import { ProductSearch } from "@/components/pickers";
 
@@ -100,7 +100,7 @@ function BatchTable({ rows }: { rows: Batch[] }) {
           <Th>Muddati</Th>
           <Th right>Kirdi</Th>
           <Th right>Qoldiq</Th>
-          <Th right>Tannarx</Th>
+          <Th right>Birlik tannarxi</Th>
           <Th right>Qiymat</Th>
           <Th>Yetkazib beruvchi</Th>
         </tr>
@@ -108,7 +108,7 @@ function BatchTable({ rows }: { rows: Batch[] }) {
       <tbody>
         {rows.map((b) => (
           <tr key={b.id}>
-            <Td className="font-medium">{b.product}</Td>
+            <Td className="min-w-40 font-medium">{b.product}</Td>
             <Td className="text-muted">{b.batchNo || "—"}</Td>
             <Td className="whitespace-nowrap">
               {formatDate(b.expiry)} {b.daysLeft !== null && <ExpiryBadge days={b.daysLeft} />}
@@ -119,7 +119,7 @@ function BatchTable({ rows }: { rows: Batch[] }) {
             <Td right>
               {formatNumber(b.qtyLeft)} <span className="text-[12px] text-muted">{b.baseUnit}</span>
             </Td>
-            <Td right>{b.unitCost === null ? "—" : formatNumber(Math.round(b.unitCost))}</Td>
+            <Td right>{b.unitCost === null ? "—" : formatDecimal(b.unitCost)}</Td>
             <Td right>{b.value === null ? "—" : formatNumber(b.value)}</Td>
             <Td className="text-muted">{b.supplier ?? "—"}</Td>
           </tr>

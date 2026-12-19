@@ -502,19 +502,7 @@ async def _apply(session, p: Product, data: ProductIn, *, creating: bool = False
     p.barcodes = new_list
 
 
-@router.get("/products")
-async def products(
-    session: Session,
-    me: Me,
-    q: str | None = Query(None, max_length=200),
-    category_id: int | None = Query(None, alias="categoryId"),
-    animal: str | None = Query(None, max_length=40),
-    status: str = "active",  # active|inactive|all
-    filter: str | None = None,  # low|expired|out|instock
-    page: int = Query(1, ge=1, le=1_000_000),
-    size: int = Query(50, ge=1, le=500),
-    images: str = Query("thumb", pattern="^(thumb|full)$"),
-):
+def _filtered_products(q, category_id, animal, status, filter):
     stmt = select(Product)
     if status == "active":
         stmt = stmt.where(Product.is_active.is_(True))
@@ -543,6 +531,23 @@ async def products(
             "out": lambda: stmt.where(have == 0),
             "instock": lambda: stmt.where(have > 0),
         }[filter]()
+    return stmt
+
+
+@router.get("/products")
+async def products(
+    session: Session,
+    me: Me,
+    q: str | None = Query(None, max_length=200),
+    category_id: int | None = Query(None, alias="categoryId"),
+    animal: str | None = Query(None, max_length=40),
+    status: str = "active",  # active|inactive|all
+    filter: str | None = None,  # low|expired|out|instock
+    page: int = Query(1, ge=1, le=1_000_000),
+    size: int = Query(50, ge=1, le=500),
+    images: str = Query("thumb", pattern="^(thumb|full)$"),
+):
+    stmt = _filtered_products(q, category_id, animal, status, filter)
     total = await session.scalar(select(func.count()).select_from(stmt.with_only_columns(Product.id).subquery()))
     rows = list(
         await session.scalars(stmt.order_by(Product.search_text, Product.id).offset((page - 1) * size).limit(size))
@@ -1258,10 +1263,21 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
 
 
 @router.get("/products-export.xlsx")
-async def products_export(session: Session):
-    rows = list(await session.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.search_text)))
-    stock = await quantities(session)
-    costs = await _last_costs(session)
+async def products_export(
+    session: Session,
+    q: str | None = Query(None, max_length=200),
+    category_id: int | None = Query(None, alias="categoryId"),
+    animal: str | None = Query(None, max_length=40),
+    status: str = "active",
+    filter: str | None = None,
+):
+    stmt = _filtered_products(q, category_id, animal, status, filter)
+    rows = list(await session.scalars(stmt.order_by(Product.search_text, Product.id)))
+    stock, costs = {}, {}
+    for start in range(0, len(rows), 500):
+        ids = [row.id for row in rows[start : start + 500]]
+        stock.update(await quantities(session, ids))
+        costs.update(await _last_costs(session, ids))
     out = []
     for p in rows:
         base = next((u for u in p.units if u.factor == 1), None)

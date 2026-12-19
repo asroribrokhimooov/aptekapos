@@ -9,7 +9,7 @@ Tekshiriladi:
   * asosiy vositalar qiymati = 01xx, to'plangan eskirish = 0200.
 """
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ledger import ASSET_ACCOUNTS, GOODS_ACCOUNTS
@@ -21,6 +21,10 @@ from app.models import (
     FixedAsset,
     JournalEntry,
     JournalLine,
+    Sale,
+    SaleLine,
+    SaleReturn,
+    SaleReturnLine,
     Shortage,
     StockMove,
     Supplier,
@@ -77,6 +81,47 @@ async def check(session: AsyncSession) -> dict:
             "hint": f"{len(unbalanced)} ta muvozanatsiz provodka" if unbalanced else "Barcha provodkalar muvozanatda",
         }
     )
+
+    # Qatorlar va to‘lovlarni har bir hujjat kesimida solishtiramiz.
+    for doc, line, fk, key, label in (
+        (Sale, SaleLine, SaleLine.sale_id, "sales", "Cheklar"),
+        (SaleReturn, SaleReturnLine, SaleReturnLine.return_id, "refunds", "Qaytarishlar"),
+    ):
+        sums = select(
+            fk.label("doc_id"),
+            func.sum(line.total).label("total"),
+            func.sum(line.cost).label("cost"),
+            func.sum(line.vat).label("vat"),
+        )
+        if doc is Sale:
+            sums = sums.add_columns(func.sum(line.discount).label("discount"))
+        sums = sums.group_by(fk).subquery()
+        stmt = select(func.count()).select_from(doc).outerjoin(sums, sums.c.doc_id == doc.id)
+        problems = [
+            sums.c.doc_id.is_(None),
+            doc.total != sums.c.total,
+            doc.cost_total != sums.c.cost,
+            doc.vat_total != sums.c.vat,
+            doc.total != doc.paid_cash + doc.paid_card + doc.paid_transfer + doc.paid_credit,
+        ]
+        if doc is Sale:
+            refunded = (
+                select(SaleReturn.sale_id, func.sum(SaleReturn.total).label("total"))
+                .group_by(SaleReturn.sale_id).subquery()
+            )
+            stmt = stmt.outerjoin(refunded, refunded.c.sale_id == doc.id)
+            problems.extend([
+                doc.subtotal - doc.discount != doc.total,
+                doc.discount != sums.c.discount,
+                doc.paid_cash != doc.received_cash - doc.change,
+                doc.returned_total != func.coalesce(refunded.c.total, 0),
+                doc.returned_total > doc.total,
+            ])
+        bad = int(await session.scalar(stmt.where(or_(*problems))) or 0)
+        items.append({
+            **_item(key, label, bad, 0, "Summa, tannarx, QQS va to‘lovlar bo‘yicha farqli hujjatlar"),
+            "count": True,
+        })
 
     money = dict(
         (

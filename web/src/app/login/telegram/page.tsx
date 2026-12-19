@@ -20,7 +20,7 @@ export default function TelegramCallback() {
     completeRedirect().then(
       ({ result, mode, back }) => {
         if (mode === "link") {
-          router.replace(back.startsWith("/") ? back : "/settings");
+          router.replace(back.startsWith("/") && !back.startsWith("//") && !back.includes("\\") ? back : "/settings");
           return;
         }
         router.replace(finishSignIn(result, "telegram"));

@@ -23,7 +23,7 @@ export function IntegrityCard({ compact }: { compact?: boolean }) {
         <span className="min-w-0 flex-1">
           {data.ok ? (
             <>
-              <b>Hisob-kitob toʻgʻri.</b> <span className="text-muted">Kassa, bank, ombor va qarzlar buxgalteriya bilan tiyinigacha mos.</span>
+              <b>Tekshiruvdan oʻtdi.</b> <span className="text-muted">Cheklar, pul, ombor va qarzlar boʻyicha tafovut topilmadi.</span>
             </>
           ) : (
             <>
@@ -49,7 +49,7 @@ export function IntegrityCard({ compact }: { compact?: boolean }) {
         </Button>
       }
     >
-      <p className="mb-3 text-[13px] text-muted">Har bir qoldiq ikki joydan hisoblanib solishtiriladi: operatsiyalar boʻyicha va buxgalteriya jurnali boʻyicha. Ikkalasi teng boʻlishi shart.</p>
+      <p className="mb-3 text-[13px] text-muted">Cheklar va qaytarishlar qatorlar hamda toʻlovlar bilan tekshiriladi. Qoldiqlar buxgalteriya jurnaliga solishtiriladi.</p>
       <ul className="divide-y divide-line">
         {data.items.map((i) => (
           <li key={i.key} className="flex flex-wrap items-center justify-between gap-2 py-2.5">

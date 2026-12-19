@@ -388,7 +388,9 @@ def count_out(c: StockCount, full: bool = True) -> dict:
                 "batchId": line.batch_id, "batchNo": line.batch.batch_no, "expiry": iso(line.batch.expiry),
                 "expected": line.expected, "counted": line.counted,
                 "diff": None if line.counted is None else line.counted - line.expected,
-                "diffCost": None if line.counted is None else round((line.counted - line.expected) * line.batch.unit_cost),
+                "diffCost": line.posted_diff_cost if line.posted_diff_cost is not None else (
+                    None if line.counted is None else round(line.counted * line.batch.unit_cost) - round(line.expected * line.batch.unit_cost)
+                ),
                 "unitCost": round(line.batch.unit_cost, 2),
                 "code": line.product.code or "",
                 "barcodes": [b.code for b in line.product.barcodes],
@@ -445,6 +447,8 @@ async def count_save(cid: int, data: CountLinesIn, session: Session):
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
     by_id = {line.id: line for line in c.lines}
+    if len({x.id for x in data.lines}) != len(data.lines) or any(x.id not in by_id for x in data.lines):
+        raise HTTPException(422, "Inventarizatsiya qatori takrorlangan yoki topilmadi")
     changed = [(by_id[i.id], i.counted) for i in data.lines if i.id in by_id and by_id[i.id].counted != i.counted]
     left = dict(
         (

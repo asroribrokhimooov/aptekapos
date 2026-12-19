@@ -96,7 +96,7 @@ export default function SuppliersPage() {
               {list.data.map((s) => (
                 <tr key={s.id} onClick={() => setOpenId(s.id)} className="cursor-pointer hover:bg-sunken/60">
                   <Td className="font-medium">
-                    {s.name} {!s.isActive && <Badge>nofaol</Badge>}
+                    <button type="button" className="row-action">{s.name}</button> {!s.isActive && <Badge>nofaol</Badge>}
                   </Td>
                   <Td className="text-muted">{s.phone || "—"}</Td>
                   <Td className="text-muted">{s.inn || "—"}</Td>

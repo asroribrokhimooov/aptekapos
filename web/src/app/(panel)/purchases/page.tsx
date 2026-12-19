@@ -144,7 +144,7 @@ export default function PurchasesPage() {
               <tbody>
                 {list.data.items.map((p) => (
                   <tr key={p.id} onClick={() => setOpen(p.id)} className="cursor-pointer hover:bg-sunken/60">
-                    <Td className="text-price font-medium">{p.number}</Td>
+                    <Td className="text-price font-medium"><button type="button" className="row-action">{p.number}</button></Td>
                     <Td className="whitespace-nowrap text-muted">{formatDateTime(p.postedAt ?? p.createdAt)}</Td>
                     <Td>{p.kind === "opening" ? <span className="text-muted">Boshlangʻich qoldiq</span> : (p.supplier ?? "—")}</Td>
                     <Td className="text-muted">{[p.docNumber, formatDate(p.docDate)].filter((x) => x && x !== "—").join(" · ") || "—"}</Td>
@@ -431,7 +431,7 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
                 {draft.lines.map((l, i) => {
                   const markup = settings?.stock.defaultMarkupPct ?? 0;
                   const round = settings?.stock.priceRound || 100;
-                  const suggested = l.cost ? Math.ceil((l.cost * (1 + markup / 100)) / round) * round : 0;
+                  const suggested = l.cost ? Math.ceil((l.cost * (100 + markup)) / (100 * round)) * round : 0;
                   return (
                     <tr key={i}>
                       <Td className="min-w-44 font-medium">{l.product}</Td>
@@ -673,6 +673,7 @@ function PostModal({ id, total, opening, onClose, onPosted }: { id: number; tota
     <Modal
       open
       onClose={onClose}
+      busy={busy}
       title="Omborga oʻtkazish"
       footer={
         <>
@@ -681,6 +682,7 @@ function PostModal({ id, total, opening, onClose, onPosted }: { id: number; tota
           </Button>
           <Button
             busy={busy}
+            disabled={paid > total}
             onClick={async () => {
               setBusy(true);
               setError(null);
@@ -703,8 +705,8 @@ function PostModal({ id, total, opening, onClose, onPosted }: { id: number; tota
       </p>
       {!opening && (
         <div className="mt-4 flex flex-col gap-3">
-          <Field label="Hozir toʻlanadigan summa" hint={paid < total ? `Qolgan ${formatPrice(total - paid)} yetkazib beruvchi oldidagi qarzga yoziladi` : undefined}>
-            <MoneyInput autoFocus value={paid} onValue={(v) => setPaid(Math.min(v, total))} />
+          <Field label="Hozir toʻlanadigan summa" error={paid > total ? "Toʻlov kirim summasidan oshdi" : null} hint={paid < total ? `Qolgan ${formatPrice(total - paid)} yetkazib beruvchi oldidagi qarzga yoziladi` : undefined}>
+            <MoneyInput autoFocus value={paid} onValue={setPaid} />
           </Field>
           <div className="flex flex-wrap gap-2">
             <Button variant="soft" className="h-9" onClick={() => setPaid(0)}>

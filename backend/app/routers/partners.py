@@ -151,12 +151,12 @@ async def supplier_get(sid: int, session: Session):
     payments = await session.scalars(
         select(CashMovement).where(CashMovement.supplier_id == sid).order_by(CashMovement.id.desc()).limit(200)
     )
-    # Yetkazib beruvchiga qaytarilgan tovar — qarzimizni kamaytiradi (Dt 6010)
+    # Yetkazib beruvchiga qaytarilgan tovar — qarzimizni kamaytiradi yoki bo‘nakka o‘tadi (Dt 6010, 4310)
     returned = (
         await session.execute(
             select(Writeoff.id, Writeoff.number, Writeoff.created_at, func.sum(JournalLine.debit - JournalLine.credit))
             .join(JournalEntry, (JournalEntry.ref_type == "writeoff") & (JournalEntry.ref_id == Writeoff.id))
-            .join(JournalLine, (JournalLine.entry_id == JournalEntry.id) & (JournalLine.account == "6010"))
+            .join(JournalLine, (JournalLine.entry_id == JournalEntry.id) & (JournalLine.account.in_(("6010", "4310"))))
             .where(Writeoff.supplier_id == sid)
             .group_by(Writeoff.id, Writeoff.number, Writeoff.created_at)
             .order_by(Writeoff.id.desc())

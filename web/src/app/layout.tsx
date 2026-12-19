@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#eceae6" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#f4f7fb" };
 
 const themeScript = `(function(){try{var p=localStorage.getItem('aptekapos-theme')||'system';var d=p==='dark'||(p==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light'}catch(e){}})()`;
 

@@ -219,10 +219,12 @@ async def run_update(rid: int, data: RunLinesIn, session: Session, request: Requ
         raise HTTPException(409, "Faqat qoralamani o'zgartirish mumkin")
     tax = await store.tax_for(session, r.period)
     by_id = {x.id: x for x in r.lines}
+    if len({x.id for x in data.lines}) != len(data.lines):
+        raise HTTPException(422, "Vedomost qatori takrorlangan")
     for item in data.lines:
         line = by_id.get(item.id)
         if not line:
-            continue
+            raise HTTPException(422, "Vedomost qatori topilmadi")
         for key in ("bonus", "deduction", "vacation", "sick", "days_norm", "days_worked"):
             if (v := getattr(item, key)) is not None:
                 setattr(line, key, v)
@@ -232,6 +234,7 @@ async def run_update(rid: int, data: RunLinesIn, session: Session, request: Requ
             line.base = item.base
         elif item.days_worked is not None or item.days_norm is not None:
             line.base = prorate(line.salary or line.base, line.days_worked, line.days_norm)
+    for line in r.lines:
         _calc(line, tax)
     _totals(r)
     record(session, request, "payroll.update", r.period, {"gross": r.gross_total})
@@ -248,6 +251,13 @@ async def run_post(rid: int, session: Session, me: Me, request: Request):
         raise HTTPException(409, "Vedomost qoralama emas")
     if not r.lines:
         raise HTTPException(422, "Vedomostda xodim yo'q")
+    tax = await store.tax_for(session, r.period)
+    for line in r.lines:
+        saved = (line.pit, line.inps, line.social, line.net)
+        _calc(line, tax)
+        if saved != (line.pit, line.inps, line.social, line.net):
+            raise HTTPException(409, "Soliq sozlamalari o‘zgardi. Vedomostni qayta hisoblab, saqlang")
+    _totals(r)
     advances: list[tuple[Employee, int]] = []
     owed_back: list[tuple[Employee, int]] = []  # ushlanma xodim qarziga (4710) yopildi
     fines = 0  # qolgan ushlanma — jarima / zararni qoplash (9390)

@@ -128,7 +128,7 @@ function Customers() {
                 {list.data.items.map((c) => (
                   <tr key={c.id} onClick={() => setOpenId(c.id)} className="cursor-pointer hover:bg-sunken/60">
                     <Td className="font-medium">
-                      {c.name} {!c.isActive && <Badge>nofaol</Badge>}
+                      <button type="button" className="row-action">{c.name}</button> {!c.isActive && <Badge>nofaol</Badge>}
                     </Td>
                     <Td className="text-muted">{c.phone || "—"}</Td>
                     <Td className="max-w-56 truncate text-muted">{c.address || "—"}</Td>

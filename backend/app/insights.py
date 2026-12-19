@@ -194,7 +194,7 @@ async def _sales_core(session, d1: date, d2: date) -> dict:
         await session.execute(
             select(
                 Sale.id, Sale.created_at, Sale.user_id, Sale.customer_id, Sale.total, Sale.discount, Sale.cost_total,
-                Sale.paid_cash, Sale.paid_card, Sale.paid_transfer, Sale.paid_credit, Sale.subtotal,
+                Sale.paid_cash, Sale.paid_card, Sale.paid_transfer, Sale.paid_credit, Sale.subtotal, Sale.vat_total,
             ).where(Sale.created_at >= start, Sale.created_at < end)
         )
     ).all()  # fmt: skip
@@ -203,7 +203,7 @@ async def _sales_core(session, d1: date, d2: date) -> dict:
             select(
                 SaleReturn.created_at, SaleReturn.user_id, SaleReturn.total, SaleReturn.cost_total, SaleReturn.is_void,
                 SaleReturn.paid_cash, SaleReturn.paid_card, SaleReturn.paid_transfer, SaleReturn.paid_credit,
-                SaleReturn.reason, SaleReturn.number, Sale.number, Sale.customer_id,
+                SaleReturn.reason, SaleReturn.number, Sale.number, Sale.customer_id, SaleReturn.vat_total,
             )
             .join(Sale, Sale.id == SaleReturn.sale_id)
             .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
@@ -212,6 +212,7 @@ async def _sales_core(session, d1: date, d2: date) -> dict:
     revenue = sum(s.total for s in sales)
     back = sum(r.total for r in returns)
     cost = sum(s.cost_total for s in sales) - sum(r.cost_total for r in returns)
+    vat = sum(s.vat_total for s in sales) - sum(r.vat_total for r in returns)
     net = revenue - back
     return {
         "sales": sales,
@@ -222,7 +223,8 @@ async def _sales_core(session, d1: date, d2: date) -> dict:
         "discount": sum(s.discount for s in sales),
         "net": net,
         "cost": cost,
-        "profit": net - cost,
+        "profit": net - vat - cost,
+        "vat": vat,
     }
 
 
@@ -232,7 +234,7 @@ async def _lines(session, d1: date, d2: date) -> tuple[list, list]:
         await session.execute(
             select(
                 SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleLine.qty, SaleLine.total, SaleLine.cost,
-                SaleLine.discount, SaleLine.sale_id,
+                SaleLine.discount, SaleLine.sale_id, SaleLine.vat,
             )
             .join(Sale, Sale.id == SaleLine.sale_id)
             .where(Sale.created_at >= start, Sale.created_at < end)
@@ -240,7 +242,7 @@ async def _lines(session, d1: date, d2: date) -> tuple[list, list]:
     ).all()  # fmt: skip
     back = (
         await session.execute(
-            select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleReturnLine.qty, SaleReturnLine.total, SaleReturnLine.cost)
+            select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, SaleReturnLine.qty, SaleReturnLine.total, SaleReturnLine.cost, SaleReturnLine.vat)
             .join(SaleLine, SaleLine.id == SaleReturnLine.line_id)
             .join(SaleReturn, SaleReturn.id == SaleReturnLine.return_id)
             .where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
@@ -265,38 +267,40 @@ async def sales(session, d1: date, d2: date) -> dict:
     for s in cur["sales"]:
         d = s.created_at.date().isoformat()
         daily_net[d] += s.total
-        daily_profit[d] += s.total - s.cost_total
+        daily_profit[d] += s.total - s.vat_total - s.cost_total
     for r in cur["returns"]:
         d = r.created_at.date().isoformat()
         daily_net[d] -= r.total
-        daily_profit[d] -= r.total - r.cost_total
+        daily_profit[d] -= r.total - r.vat_total - r.cost_total
     prev_net: dict[str, float] = defaultdict(float)
     for s in old["sales"]:
         prev_net[s.created_at.date().isoformat()] += s.total
     for r in old["returns"]:
         prev_net[r.created_at.date().isoformat()] -= r.total
 
-    products: dict[int, dict] = {}
+    products: dict[tuple[int, str], dict] = {}
     by_cat: dict[str, float] = defaultdict(float)
     qty_total = 0
-    for pid, name, unit, qty, total, cost, _disc, _sid in sold:
-        p = products.setdefault(pid, {"name": f"{name} ({unit})", "qty": 0, "revenue": 0, "cost": 0, "lines": 0})
+    for pid, name, unit, qty, total, cost, _disc, _sid, vat in sold:
+        p = products.setdefault((pid, unit), {"name": f"{name} ({unit})", "vat": 0, "qty": 0, "revenue": 0, "cost": 0, "lines": 0})
         p["qty"] += qty
         p["revenue"] += total
         p["cost"] += cost
+        p["vat"] += vat
         p["lines"] += 1
         qty_total += qty
         by_cat[cats.get(prod_cat.get(pid) or 0, "Kategoriyasiz")] += total
-    for pid, name, unit, qty, total, cost in back:
-        p = products.setdefault(pid, {"name": f"{name} ({unit})", "qty": 0, "revenue": 0, "cost": 0, "lines": 0})
+    for pid, name, unit, qty, total, cost, vat in back:
+        p = products.setdefault((pid, unit), {"name": f"{name} ({unit})", "vat": 0, "qty": 0, "revenue": 0, "cost": 0, "lines": 0})
         p["qty"] -= qty
         p["revenue"] -= total
         p["cost"] -= cost
+        p["vat"] -= vat
         qty_total -= qty
         by_cat[cats.get(prod_cat.get(pid) or 0, "Kategoriyasiz")] -= total
     for p in products.values():
-        p["profit"] = p["revenue"] - p["cost"]
-        p["margin"] = pct(p["profit"], p["revenue"])
+        p["profit"] = p["revenue"] - p["vat"] - p["cost"]
+        p["margin"] = pct(p["profit"], p["revenue"] - p["vat"])
 
     by_pay: dict[str, float] = defaultdict(float)
     by_cashier: dict[str, float] = defaultdict(float)
@@ -321,7 +325,7 @@ async def sales(session, d1: date, d2: date) -> dict:
     kpis = [
         kpi("net", "Sof sotuv", net, prev=old["net"], hint="sotuv − qaytarish", spark="net"),
         kpi("profit", "Yalpi foyda", profit, prev=old["profit"], spark="profit"),
-        kpi("margin", "Marja", pct(profit, net), "pct", prev=pct(old["profit"], old["net"])),
+        kpi("margin", "Marja", pct(profit, net - cur["vat"]), "pct", prev=pct(old["profit"], old["net"] - old["vat"])),
         kpi("count", "Cheklar", n, "int", prev=old["count"]),
         kpi("avg", "O'rtacha chek", avg, prev=old_avg),
         kpi("qty", "Sotilgan miqdor", qty_total, "num", hint="barcha birliklarda"),
@@ -441,7 +445,7 @@ async def sales(session, d1: date, d2: date) -> dict:
                     cur["revenue"] - cur["returnsTotal"],
                     cur["cost"],
                     profit,
-                    pct(profit, net),
+                    pct(profit, net - cur["vat"]),
                     100.0,
                 ],
             ),

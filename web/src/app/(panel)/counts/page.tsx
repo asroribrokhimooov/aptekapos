@@ -120,7 +120,7 @@ export default function CountsPage() {
             <tbody>
               {list.data.map((c) => (
                 <tr key={c.id} onClick={() => c.status !== "cancelled" && setOpenId(c.id)} className={cn(c.status !== "cancelled" ? "cursor-pointer hover:bg-sunken/60" : "opacity-60")}>
-                  <Td className="text-price font-medium">{c.number}</Td>
+                  <Td className="text-price font-medium"><button type="button" className="row-action" disabled={c.status === "cancelled"}>{c.number}</button></Td>
                   <Td className="text-muted">{formatDateTime(c.createdAt)}</Td>
                   <Td>{c.scope}</Td>
                   <Td right>

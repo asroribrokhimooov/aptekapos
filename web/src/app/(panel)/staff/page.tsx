@@ -54,7 +54,7 @@ export default function StaffPage() {
               {list.data.map((u) => (
                 <tr key={u.id} onClick={() => setEdit(u)} className={cn("cursor-pointer hover:bg-sunken/60", !u.isActive && "opacity-50")}>
                   <Td className="font-medium">
-                    {u.fullName || u.username} {u.id === me?.id && <Badge>siz</Badge>} {!u.isActive && <Badge tone="bad">bloklangan</Badge>}
+                    <button type="button" className="row-action">{u.fullName || u.username}</button> {u.id === me?.id && <Badge>siz</Badge>} {!u.isActive && <Badge tone="bad">bloklangan</Badge>}
                     <span className="block text-[12px] font-normal text-muted">
                       @{u.username}
                       {u.phone && ` · ${u.phone}`}

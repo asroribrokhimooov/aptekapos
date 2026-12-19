@@ -110,7 +110,7 @@ function Runs() {
             <tbody>
               {runs.data.map((r) => (
                 <tr key={r.id} onClick={() => setOpen(r.id)} className="cursor-pointer hover:bg-sunken/60">
-                  <Td className="font-medium">{monthName(r.period)}</Td>
+                  <Td className="font-medium"><button type="button" className="row-action">{monthName(r.period)}</button></Td>
                   <Td right>{formatNumber(r.grossTotal)}</Td>
                   <Td right>{formatNumber(r.pitTotal)}</Td>
                   <Td right>{formatNumber(r.netTotal)}</Td>

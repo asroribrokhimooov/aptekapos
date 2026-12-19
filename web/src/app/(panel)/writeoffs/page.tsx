@@ -89,7 +89,7 @@ export default function WriteoffsPage() {
             <tbody>
               {list.data.map((w) => (
                 <tr key={w.id} onClick={() => setOpen(w)} className="cursor-pointer hover:bg-sunken/60">
-                  <Td className="text-price font-medium">{w.number}</Td>
+                  <Td className="text-price font-medium"><button type="button" className="row-action">{w.number}</button></Td>
                   <Td className="whitespace-nowrap text-muted">{formatDateTime(w.createdAt)}</Td>
                   <Td>
                     <Badge tone={w.reason === "supplier_return" ? "neutral" : "bad"}>{w.reasonLabel}</Badge>

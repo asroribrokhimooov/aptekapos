@@ -96,6 +96,8 @@ def purchase_out(p: Purchase, full: bool = True) -> dict:
 async def _lines(session, data: PurchaseIn) -> list[PurchaseLine]:
     if data.kind == "purchase" and data.supplier_id and not await session.get(Supplier, data.supplier_id):
         raise HTTPException(404, "Yetkazib beruvchi topilmadi")
+    if sum(line.qty * line.cost for line in data.lines) > ops.MAX_MONEY:
+        raise HTTPException(422, "Kirim jami ruxsat etilgan summadan oshdi")
     out = []
     for line in data.lines:
         product = await session.get(Product, line.product_id)
@@ -207,7 +209,8 @@ async def purchase_post(pid: int, data: PostIn, session: Session, me: Me, reques
     p = await _get(session, pid)
     await session.refresh(p, ["supplier"])
     await ops.post_purchase(session, p, me, paid_now=data.paid_now, pay_method=data.pay_method)
-    info = {"total": p.total, "paidNow": data.paid_now}
+    paid = p.total if p.kind == "purchase" and not p.supplier_id else data.paid_now
+    info = {"total": p.total, "paidNow": paid, "payMethod": data.pay_method}
     if getattr(p, "price_changes", None):
         info["changes"] = p.price_changes  # sotuv narxlari qanday o'zgargani
     record(session, request, "purchase.post", p.number, info)

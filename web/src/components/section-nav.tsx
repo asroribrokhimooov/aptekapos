@@ -21,13 +21,13 @@ export function SectionNav<T extends string>({ groups, value, onChange, label }:
             type="button"
             onClick={() => onChange(i.value)}
             aria-current={value === i.value ? "page" : undefined}
-            className={cn("h-9 shrink-0 cursor-pointer rounded-full px-3.5 text-[13px] whitespace-nowrap transition-colors", value === i.value ? "bg-ink font-medium text-inverse" : "text-muted hover:bg-sunken hover:text-ink")}
+            className={cn("h-9 shrink-0 cursor-pointer rounded-lg px-3.5 text-[13px] whitespace-nowrap transition-colors", value === i.value ? "control-primary font-medium" : "text-muted hover:bg-sunken hover:text-ink")}
           >
             {i.label}
           </button>
         ))}
       </nav>
-      <nav aria-label={label} className="hidden flex-col gap-5 lg:sticky lg:top-6 lg:flex">
+      <nav aria-label={label} className="neu hidden max-h-[calc(100dvh-3rem)] flex-col gap-4 overflow-y-auto rounded-2xl p-3 lg:sticky lg:top-6 lg:flex">
         {groups.map((g) => (
           <section key={g.group}>
             <h2 className="mb-1 px-3 text-[11.5px] font-medium tracking-[0.06em] text-muted uppercase">{g.group}</h2>
@@ -40,7 +40,7 @@ export function SectionNav<T extends string>({ groups, value, onChange, label }:
                       type="button"
                       onClick={() => onChange(i.value)}
                       aria-current={on ? "page" : undefined}
-                      className={cn("flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left text-[14px] transition-colors", on ? "bg-raised font-medium text-ink shadow-soft-sm" : "text-muted hover:bg-sunken hover:text-ink")}
+                      className={cn("flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left text-[14px] transition-colors", on ? "bg-brass/10 font-semibold text-brass" : "text-muted hover:bg-sunken hover:text-ink")}
                     >
                       <i.icon className={cn("size-[17px] shrink-0", on ? "text-brass" : "opacity-70")} strokeWidth={1.9} />
                       <span className="truncate">{i.label}</span>

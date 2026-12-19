@@ -59,9 +59,9 @@ export default function ProductsPage() {
         description="Dori va veterinariya mahsulotlari katalogi: birliklar, narxlar, shtrix-kodlar"
         actions={
           <>
-            <Button variant="soft" onClick={() => download("/api/products-export.xlsx", { q: dq, categoryId }, "tovarlar.xlsx").catch((e) => toast(e.message, "bad"))}>
+            {can("stock-docs") && <Button variant="soft" onClick={() => download("/api/products-export.xlsx", { q: dq, categoryId, filter, status }, "tovarlar.xlsx").catch((e) => toast(e.message, "bad"))}>
               <Download /> Excel
-            </Button>
+            </Button>}
             {write && (
               <>
                 <Button variant="soft" onClick={() => setCats(true)}>

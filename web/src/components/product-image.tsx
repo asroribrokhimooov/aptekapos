@@ -52,7 +52,7 @@ export function ProductThumb({ src, name, className }: { src?: string | null; na
     <span className={cn("relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-sunken text-muted ring-1 ring-line/70", className)}>
       {src ? (
         // eslint-disable-next-line @next/next/no-img-element -- data URL, optimizatsiya kerak emas
-        <img src={src} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
+        <img width={160} height={160} src={src} alt="" className="size-full object-cover" loading="lazy" decoding="async" />
       ) : (
         <span className="flex flex-col items-center leading-none">
           <Pill className="size-4 opacity-60" aria-hidden />
@@ -109,7 +109,7 @@ export function ImagePicker({ value, onChange, disabled, className }: { value: s
       >
         {value ? (
           // eslint-disable-next-line @next/next/no-img-element -- data URL
-          <img src={value} alt="Tovar rasmi" className="size-full object-cover" />
+          <img width={160} height={160} src={value} alt="Tovar rasmi" className="size-full object-cover" />
         ) : (
           <span className="flex flex-col items-center gap-1.5 px-3 text-center text-[12.5px]">
             <ImagePlus className="size-6" aria-hidden />

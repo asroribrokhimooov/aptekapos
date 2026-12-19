@@ -187,14 +187,16 @@ def _coerce(group: str, key: str, value):
         elif isinstance(default, int):
             if isinstance(value, bool) or value in (None, ""):
                 raise ValueError
-            out = int(round(float(value)))
+            if not float(value).is_integer():
+                raise ValueError
+            out = int(float(value))
             if not 0 <= out <= LIMITS.get((group, key), 1_000_000_000_000):
                 raise ValueError
         elif isinstance(default, float):
             if isinstance(value, bool) or value in (None, ""):
                 raise ValueError
             out = float(value)
-            if not 0 <= out <= 100:
+            if not 0 <= out <= 100 or (key == "dividendRate" and out == 100):
                 raise ValueError
         else:
             out = "" if value is None else str(value).strip()[:500]

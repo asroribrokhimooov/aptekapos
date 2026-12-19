@@ -25,6 +25,7 @@ from sqlalchemy import func, select
 from app import store
 from app.db import now, today
 from app.models import Employee, JournalEntry, JournalLine, PayrollRun, Setting, TaxAccrual
+from app.money import percent
 from app.reportdoc import MONTHS, Report, Stat, Stats, Table
 
 DONE_KEY = "statutory_done"  # topshirildi deb belgilanganlar (sozlamalar jadvalida, panelga alohida)
@@ -545,7 +546,7 @@ async def build_foyda(session, r: Report, p: Period) -> None:
     data, block = await _pnl_block(session, f"Yil boshidan {p.end:%d.%m.%Y} gacha", date(p.start.year, 1, 1), p.end)
     base = max(0, data["profitBeforeTax"])
     rate = float(tax["profitRate"])
-    block.items += [Stat("Soliq stavkasi", rate, "pct"), Stat("Hisoblangan foyda solig'i", round(base * rate / 100))]
+    block.items += [Stat("Soliq stavkasi", rate, "pct"), Stat("Hisoblangan foyda solig'i", percent(base, rate))]
     r.blocks.append(block)
 
 

@@ -102,7 +102,7 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
               <Button variant="soft" onClick={onClose}>
                 Bekor
               </Button>
-              <Button variant="danger" busy={busy} disabled={!total} onClick={submit}>
+              <Button variant="danger" busy={busy} disabled={!Object.values(qty).some((q) => q > 0)} onClick={submit}>
                 <RotateCcw /> {formatPrice(total)} qaytarish
               </Button>
             </>
@@ -222,7 +222,7 @@ export function ShiftSummary({ shift }: { shift: Shift }) {
     { key: "credit", label: "Nasiya", value: r.credit, color: "var(--series-4)" },
   ];
   const paid = pays.reduce((a, p) => a + Math.max(p.value, 0), 0);
-  const avg = r.salesCount ? Math.round(r.salesTotal / r.salesCount) : 0;
+  const avg = r.salesCount ? Math.round(r.net / r.salesCount) : 0;
   const expected = shift.expectedCash ?? r.expectedCash;
   const diff = shift.difference;
   return (
@@ -254,8 +254,14 @@ export function ShiftSummary({ shift }: { shift: Shift }) {
             </div>
           ))}
           <div className="mt-2 flex justify-between border-t border-line pt-2 text-[13px] text-muted">
-            <span>Sotuv (chegirma va qaytarishdan oldin)</span>
+            <span>Chegirmadan keyin, qaytarishdan oldin</span>
             <span className="text-price">{formatPrice(r.salesTotal)}</span>
+          </div>
+          <div className="flex justify-between gap-2 pt-1 text-[13px] text-muted">
+            <span>Chegirma</span><span className="text-price">{formatPrice(r.discount)}</span>
+          </div>
+          <div className="flex justify-between gap-2 pt-1 text-[13px] text-muted">
+            <span>Qaytarish</span><span className="text-price">{formatPrice(r.returnsTotal)}</span>
           </div>
         </div>
         <div className="neu-inset rounded-2xl p-4 text-[14px]">
@@ -304,5 +310,6 @@ function Tile({ label, value, hint, tone, strong }: { label: string; value: stri
 
 /** total ning part/whole ulushi, butun so'mga yaxlitlangan (backend ops._share bilan bir xil). */
 function share(total: number, part: number, whole: number) {
-  return whole ? Math.floor((2 * total * part + whole) / (2 * whole)) : 0;
+  const denominator = BigInt(whole);
+  return whole ? Number((BigInt(2) * BigInt(total) * BigInt(part) + denominator) / (BigInt(2) * denominator)) : 0;
 }

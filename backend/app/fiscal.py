@@ -150,7 +150,7 @@ def return_payload(ret: SaleReturn, sale: Sale, pharmacy: dict) -> dict:
                 r.total,
                 src.vat_rate if src else 0,
                 r.vat,
-                (src.marking_codes or [])[: r.qty] if src else [],
+                r.marking_codes if r.marking_codes is not None else (src.marking_codes or [])[: r.qty] if src else [],
             )  # fmt: skip
         )
     original = parse_ofd_qr(sale.fiscal_qr) if sale.fiscal_qr else None
@@ -160,7 +160,11 @@ def return_payload(ret: SaleReturn, sale: Sale, pharmacy: dict) -> dict:
         "time": ret.created_at.isoformat() if ret.created_at else None,
         "inn": pharmacy.get("inn", ""),
         "items": items,
-        "payments": {ret.method: ret.total},
+        "payments": {
+            method: amount
+            for method in ("cash", "card", "transfer", "credit")
+            if (amount := getattr(ret, f"paid_{method}", 0))
+        } or {ret.method: ret.total},
         "total": ret.total,
         "vatTotal": ret.vat_total,
         "refundOf": {

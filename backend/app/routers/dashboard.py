@@ -9,8 +9,9 @@ from app import ops, store
 from app.db import search_words, today
 from app.deps import FINANCE, Me, ServiceDep, Session, UserDep
 from app.models import Batch, CashMovement, Customer, Product, Sale, SaleLine, SaleReturn, SaleReturnLine, User
+from app.money import share
 from app.routers.cash import balances
-from app.routers.shifts import _strip, report, shift_out
+from app.routers.shifts import _strip, report, shift_out, shift_sales
 from app.schemas import check_day, iso
 from app.stock import levels, quantities
 
@@ -30,6 +31,7 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
                 func.coalesce(func.sum(Sale.paid_transfer), 0),
                 func.coalesce(func.sum(Sale.paid_credit), 0),
                 func.coalesce(func.sum(Sale.discount), 0),
+                func.coalesce(func.sum(Sale.vat_total), 0),
             ).where(Sale.created_at >= start, Sale.created_at < end)
         )
     ).one()
@@ -39,6 +41,7 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
                 func.count(),
                 func.coalesce(func.sum(SaleReturn.total), 0),
                 func.coalesce(func.sum(SaleReturn.cost_total), 0),
+                func.coalesce(func.sum(SaleReturn.vat_total), 0),
             ).where(SaleReturn.created_at >= start, SaleReturn.created_at < end)
         )
     ).one()
@@ -59,7 +62,8 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
         or 0
     )
     net = int(s[1]) - int(r[1])
-    profit = net - (int(s[2]) - int(r[2]))
+    vat = int(s[8]) - int(r[3])
+    profit = net - vat - (int(s[2]) - int(r[2]))
     return {
         "count": s[0],
         "revenue": int(s[1]),
@@ -67,6 +71,7 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
         "returnsCount": r[0],
         "net": net,
         "grossProfit": profit,
+        "vat": vat,
         "cash": int(s[3]),
         "card": int(s[4]),
         "transfer": int(s[5]),
@@ -74,7 +79,7 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
         "discount": int(s[7]),
         "expenses": expenses,
         "debtPaid": debt_paid,
-        "avgCheck": round(int(s[1]) / s[0]) if s[0] else 0,
+        "avgCheck": share(net, 1, s[0]),
     }
 
 
@@ -194,31 +199,31 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
     series_start = datetime.combine(t - timedelta(days=days - 1), datetime.min.time())
     rows = (
         await session.execute(
-            select(Sale.created_at, Sale.total, Sale.cost_total, Sale.returned_total).where(
+            select(Sale.created_at, Sale.total, Sale.cost_total, Sale.vat_total).where(
                 Sale.created_at >= series_start
             )
         )
     ).all()
     by_day = {(t - timedelta(days=i)).isoformat(): {"revenue": 0, "profit": 0, "count": 0} for i in range(days)}
-    for created, total, cost, _ in rows:
+    for created, total, cost, vat in rows:
         k = created.date().isoformat()
         if k in by_day:
             by_day[k]["revenue"] += total
-            by_day[k]["profit"] += total - cost
+            by_day[k]["profit"] += total - vat - cost
             by_day[k]["count"] += 1
     # Qaytarish/bekor qilish o'z kunida ayiriladi (yuqoridagi "sof" ko'rsatkich bilan bir xil hisob)
     back = (
         await session.execute(
-            select(SaleReturn.created_at, SaleReturn.total, SaleReturn.cost_total).where(
+            select(SaleReturn.created_at, SaleReturn.total, SaleReturn.cost_total, SaleReturn.vat_total).where(
                 SaleReturn.created_at >= series_start
             )
         )
     ).all()
-    for created, total, cost in back:
+    for created, total, cost, vat in back:
         k = created.date().isoformat()
         if k in by_day:
             by_day[k]["revenue"] -= total
-            by_day[k]["profit"] -= total - cost
+            by_day[k]["profit"] -= total - vat - cost
     # Oldingi xuddi shuncha kunlik davr — grafikda taqqoslash chizig'i
     prev_start = series_start - timedelta(days=days)
     prev = [0] * days
@@ -248,6 +253,11 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
             hours[created.hour]["count"] += 1
         else:
             hours[created.hour]["avg"] += total / max(1, days - 1)
+    for created, total, _cost, _vat in back:
+        if created.date() == t:
+            hours[created.hour]["today"] -= total
+        else:
+            hours[created.hour]["avg"] -= total / max(1, days - 1)
     for h in hours:
         h["avg"] = round(h["avg"])
     # O'tgan oyning xuddi shu kunigacha — oy natijasini taqqoslash
@@ -279,15 +289,8 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
     finance = me.role in FINANCE
     stock = None
     if finance:
-        value, items = (
-            await session.execute(
-                select(
-                    func.coalesce(func.sum(Batch.qty_left * Batch.unit_cost), 0),
-                    func.count(func.distinct(Batch.product_id)),
-                ).where(Batch.qty_left > 0)
-            )
-        ).one()
-        stock = {"value": int(value or 0), "products": int(items or 0)}
+        balances_by_product = await quantities(session)
+        stock = {"value": sum(item["value"] for item in balances_by_product.values()), "products": len(balances_by_product)}
     data = {
         "prevSeries": prev,
         "hours": hours,
@@ -447,26 +450,10 @@ async def service_shifts(session: Session, limit: int = Query(8, ge=1, le=30)):
     from app.models import Shift
 
     rows = list(await session.scalars(select(Shift).order_by(Shift.id.desc()).limit(limit)))
-    totals = dict(
-        (
-            await session.execute(
-                select(Sale.shift_id, func.sum(Sale.total - Sale.returned_total))
-                .where(Sale.shift_id.in_([s.id for s in rows]))
-                .group_by(Sale.shift_id)
-            )
-        ).all()
-    )
-    counts = dict(
-        (
-            await session.execute(
-                select(Sale.shift_id, func.count())
-                .where(Sale.shift_id.in_([s.id for s in rows]))
-                .group_by(Sale.shift_id)
-            )
-        ).all()
-    )
+    totals = await shift_sales(session, [s.id for s in rows])
     return [
-        {**shift_out(s), "salesNet": int(totals.get(s.id) or 0), "salesCount": int(counts.get(s.id) or 0)} for s in rows
+        {**shift_out(s), "salesNet": totals.get(s.id, (0, 0))[1], "salesCount": totals.get(s.id, (0, 0))[0]}
+        for s in rows
     ]
 
 

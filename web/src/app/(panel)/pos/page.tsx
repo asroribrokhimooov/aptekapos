@@ -9,6 +9,7 @@ import { useData, useDebounced } from "@/lib/use-data";
 import { cn, formatDate, formatNumber, formatPrice, formatTime, methodLabel, qtyWithPacks } from "@/lib/utils";
 import { anyModalOpen, Badge, Button, Confirm, DateInput, ErrorNote, Field, Input, Modal, MoneyInput, Segmented, Textarea, useToast } from "@/components/ui";
 import { CustomerPicker, useApproval } from "@/components/pickers";
+import { ProductThumb } from "@/components/product-image";
 import { PrintArea, SaleReceipt, ShiftReceipt } from "@/components/receipt";
 import { ReturnModal, ShiftSummary } from "@/components/sale-tools";
 import { EraGuide, FiscalAttach, FiscalScanPicker, fixLayout, isFiscalQr } from "@/components/fiscal";
@@ -23,7 +24,10 @@ const DRAFT_TTL = 12 * 3600 * 1000;
 
 /** Saqlangan tovarlarni serverdan qayta yuklaydi: narx, qoldiq yoki birlik o'zgargan bo'lishi mumkin. */
 async function refreshItems(list: CartItem[]) {
-  const fresh = await Promise.all(list.map((i) => api.get<Product>(`/api/products/${i.product.id}`).catch(() => null)));
+  const fresh = await Promise.all(list.map((i) => api.get<Product>(`/api/products/${i.product.id}`).catch((e) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  })));
   const restored: CartItem[] = [];
   const dropped: string[] = [];
   list.forEach((i, n) => {
@@ -45,6 +49,8 @@ export default function PosPage() {
   const toast = useToast();
   const approval = useApproval();
 
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [shift, setShift] = useState<Shift | null | undefined>(undefined);
   const [items, setItems] = useState<CartItem[]>([]);
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -62,12 +68,13 @@ export default function PosPage() {
   const [fiscalScan, setFiscalScan] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const loadShift = useCallback(() => api.get<Shift | null>("/api/shifts/current").then(setShift, () => setShift(null)), []);
+  const loadShift = useCallback(() => api.get<Shift | null>("/api/shifts/current").then((s) => { setShift(s); setLoadError(""); }, (e: Error) => setLoadError(e.message)), []);
   useEffect(() => {
     loadShift();
   }, [loadShift]);
 
   // Ochiq chekni saqlash va sahifa qayta ochilganda tiklash (har xodimning o'z savati)
+  const [draftError, setDraftError] = useState("");
   const [draftReady, setDraftReady] = useState(false);
   const meId = me?.id;
   useEffect(() => {
@@ -78,7 +85,7 @@ export default function PosPage() {
     } catch {
       raw = null;
     }
-    if (!raw || !raw.items?.length || Date.now() - (raw.savedAt || 0) > DRAFT_TTL) {
+    if (!raw || !Array.isArray(raw.items) || !raw.items.length || raw.items.some((i) => !i?.product?.id) || Date.now() - (raw.savedAt || 0) > DRAFT_TTL) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setDraftReady(true);
       return;
@@ -93,7 +100,7 @@ export default function PosPage() {
       setDraftReady(true);
       if (restored.length) toast(`Yakunlanmagan chek tiklandi (${restored.length} xil tovar)`, "info");
       if (dropped.length) toast(`Olib tashlandi (oʻchirilgan yoki oʻzgargan): ${dropped.join(", ")}`, "bad");
-    });
+    }).catch(() => setDraftError("Savatni tiklab boʻlmadi. Saqlangan chek oʻchirilmagan."));
   }, [meId, draftReady, toast]);
   useEffect(() => {
     if (!meId || !draftReady) return;
@@ -108,8 +115,15 @@ export default function PosPage() {
   const subtotal = items.reduce((a, i) => a + lineGross(i), 0);
   const lineDiscounts = items.reduce((a, i) => a + Math.min(i.discount, lineGross(i)), 0);
   const afterLines = subtotal - lineDiscounts;
-  const extra = Math.min(afterLines, discount + Math.round((afterLines * discountPct) / 100));
-  const total = afterLines - extra;
+  const extra = discount + Math.round((afterLines * Math.round(discountPct * 100)) / 10000);
+  const requested = new Map<number, number>();
+  for (const item of items) requested.set(item.product.id, (requested.get(item.product.id) ?? 0) + item.qty * unitOf(item).factor);
+  const short = items.find((i) => (requested.get(i.product.id) ?? 0) > i.product.stock.sellable);
+  const issue = subtotal > 1e12 ? "Chek summasi juda katta" :
+    extra > afterLines || items.some(i => i.discount > lineGross(i)) ? "Chegirmani qayta kiriting. U jami summadan oshdi" :
+    short ? short.product.name + " uchun ombor qoldigʻi yetarli emas" :
+    items.some(i => !priceOf(i)) ? "Narxi yoʻq tovarni tekshiring" : "";
+  const total = Math.max(0, afterLines - extra);
 
   const focusSearch = () => window.setTimeout(() => search.current?.focus(), 30);
 
@@ -117,7 +131,12 @@ export default function PosPage() {
     (product: Product, unitId?: number | null, markingCode?: string | null) => {
       const uid = unitId ?? product.units.find((u) => u.isDefault)?.id ?? product.units[0]?.id;
       if (!uid) return;
+      if (markingCode && items.some(item => item.codes.includes(markingCode))) {
+        toast("Bu markirovka kodi savatda bor", "bad");
+        return;
+      }
       setItems((list) => {
+        if (markingCode && list.some(item => item.codes.includes(markingCode))) return list;
         const idx = list.findIndex((i) => i.product.id === product.id && i.unitId === uid && i.price === null && i.discount === 0);
         if (idx >= 0) {
           const next = [...list];
@@ -135,7 +154,7 @@ export default function PosPage() {
       else if (product.prescription) toast(`«${product.name}» — retsept boʻyicha beriladi`, "info");
       else if (quarantine) toast(`«${product.name}»: karantin — ${quarantine}. Mijozga ayting`, "info");
     },
-    [toast],
+    [items, toast],
   );
 
   const update = (key: string, patch: Partial<CartItem>) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...patch } : i)));
@@ -180,7 +199,8 @@ export default function PosPage() {
         search.current?.focus();
       } else if (e.key === "F4" && items.length && shift) {
         e.preventDefault();
-        setModal("pay");
+        if (issue) toast(issue, "bad");
+        else setModal("pay");
       } else if (e.key === "F8") {
         e.preventDefault();
         hold();
@@ -193,7 +213,9 @@ export default function PosPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (shift === undefined) return <p className="p-6 text-muted">Yuklanmoqda…</p>;
+  if (draftError) return <div className="mx-auto mt-10 max-w-lg"><ErrorNote message={draftError} /><Button className="mt-4" onClick={() => window.location.reload()}>Qayta urinish</Button></div>;
+  if (loadError && !shift) return <div className="mx-auto mt-10 max-w-lg"><ErrorNote message={loadError} /><Button className="mt-4" onClick={loadShift}>Qayta urinish</Button></div>;
+  if (shift === undefined || !draftReady) return <p className="p-6 text-muted">Yuklanmoqda…</p>;
   if (shift === null) return <OpenShift onOpened={(s) => setShift(s)} />;
 
   const width = settings?.pos.receiptWidth ?? 80;
@@ -201,9 +223,12 @@ export default function PosPage() {
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100dvh-2rem)]">
       <h1 className="sr-only">Kassa</h1>
+      <ErrorNote message={loadError} />
+      <Confirm open={confirmClear} title="Savat tozalansinmi?" text="Joriy tovarlar, mijoz va chegirma olib tashlanadi." danger confirmLabel="Savatni tozalash"
+        onCancel={() => setConfirmClear(false)} onConfirm={() => { setConfirmClear(false); clear(); }} />
       {/* Yuqori panel */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="neu flex h-11 min-w-0 items-center gap-2 rounded-full px-4 text-[13px]">
+        <div className="neu flex h-11 min-w-0 items-center gap-2 rounded-xl px-4 text-[13px]">
           <span className="size-2 shrink-0 rounded-full bg-ok" aria-hidden />
           <span className="truncate">
             Smena #{shift.number} · {shift.cashier}
@@ -227,17 +252,11 @@ export default function PosPage() {
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
         {/* Chap: qidiruv va savat */}
-        <section className="neu flex min-h-[420px] min-w-0 flex-col rounded-[24px] p-3 md:p-4">
+        <section className="neu flex min-h-72 min-w-0 flex-col rounded-2xl p-3 md:p-4">
           <ScanBox inputRef={search} onAdd={add} onFiscal={setFiscalScan} />
           <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
             {items.length === 0 ? (
-              <div className="grid h-full min-h-60 place-items-center text-center text-muted">
-                <div>
-                  <ScanLine className="mx-auto size-10 opacity-50" />
-                  <p className="mt-3 text-[15px]">Shtrix-kodni skanerlang yoki nomini yozing</p>
-                  <p className="mt-1 text-[12px]">F2 — qidiruv · F4 — toʻlov · F8 — kechiktirish</p>
-                </div>
-              </div>
+              <QuickProducts add={add} />
             ) : (
               <ul className="flex flex-col gap-1.5">
                 {items.map((it, idx) => (
@@ -263,8 +282,10 @@ export default function PosPage() {
         </section>
 
         {/* O'ng: jami va to'lov */}
-        <aside className="neu flex flex-col gap-3 rounded-[24px] p-4">
-          <button type="button" onClick={() => setModal("customer")} className="neu-press flex min-h-14 cursor-pointer items-center gap-3 rounded-2xl px-4 text-left">
+        <aside className="neu flex min-h-0 flex-col gap-3 rounded-2xl p-4 lg:overflow-y-auto">
+          <div className="flex items-center justify-between"><h2 className="text-title text-lg">Joriy chek</h2><Badge tone="accent">{items.length} xil tovar</Badge></div>
+          <div className="flex items-center gap-1">
+          <button type="button" onClick={() => setModal("customer")} className="neu-press flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-2xl px-4 text-left">
             <UserRound className="size-5 text-muted" />
             {customer ? (
               <span className="min-w-0 flex-1">
@@ -278,23 +299,11 @@ export default function PosPage() {
             ) : (
               <span className="flex-1 text-[14px] text-muted">Mijoz (ixtiyoriy, nasiya uchun shart)</span>
             )}
-            {customer && (
-              <span
-                role="button"
-                tabIndex={0}
-                aria-label="Mijozni olib tashlash"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  pickCustomer(null);
-                }}
-                className="grid size-8 place-items-center rounded-full hover:bg-sunken"
-              >
-                <X className="size-4" />
-              </span>
-            )}
-          </button>
+            </button>
+            {customer && <Button variant="ghost" aria-label="Mijozni olib tashlash" onClick={() => pickCustomer(null)}><X /></Button>}
+          </div>
 
-          <div className="neu-inset flex flex-col gap-2 rounded-2xl p-4 text-[14px]">
+          <div className="sale-totals flex flex-col gap-2 rounded-xl p-4 text-[14px]">
             <div className="flex justify-between">
               <span className="text-muted">Tovarlar ({items.reduce((a, i) => a + i.qty, 0)})</span>
               <span className="text-price">{formatPrice(subtotal)}</span>
@@ -307,7 +316,7 @@ export default function PosPage() {
             </button>
             <div className="mt-1 flex items-end justify-between border-t border-line pt-3">
               <span className="text-[15px] font-medium">Jami</span>
-              <span className="text-price text-display text-[34px]">{formatNumber(total)}</span>
+              <span className="text-price text-display text-[clamp(21px,2.2vw,32px)] text-brass">{formatNumber(total)}</span>
             </div>
           </div>
 
@@ -344,11 +353,12 @@ export default function PosPage() {
             <Button variant="soft" onClick={hold} disabled={!items.length}>
               <PauseCircle /> Kechiktirish
             </Button>
-            <Button variant="danger" onClick={clear} disabled={!items.length && !customer}>
+            <Button variant="danger" onClick={() => setConfirmClear(true)} disabled={!items.length && !customer}>
               <Trash2 /> Tozalash
             </Button>
           </div>
-          <Button className="h-16 text-[17px]" disabled={!items.length} title={!items.length ? "Avval tovar qoʻshing" : "F4"} onClick={() => setModal("pay")}>
+          <ErrorNote message={issue} />
+          <Button className="h-14 shrink-0 text-[17px]" disabled={!items.length || !!issue} title={!items.length ? "Avval tovar qoʻshing" : "F4"} onClick={() => setModal("pay")}>
             Toʻlash · {formatPrice(total)}
           </Button>
           {items.length > 0 && <p className="hidden text-center text-[11.5px] text-muted lg:block">F4 — toʻlov · F8 — kechiktirish · F2 — qidiruv</p>}
@@ -363,7 +373,7 @@ export default function PosPage() {
               <p className="text-[11.5px] text-muted">{items.reduce((a, i) => a + i.qty, 0)} ta tovar · jami</p>
               <p className="text-price truncate text-[20px] font-semibold">{formatPrice(total)}</p>
             </div>
-            <Button className="h-12 px-6 text-[15px]" onClick={() => setModal("pay")}>
+            <Button className="h-12 px-6 text-[15px]" onClick={() => issue ? toast(issue, "bad") : setModal("pay")}>
               Toʻlash
             </Button>
           </div>
@@ -415,7 +425,7 @@ export default function PosPage() {
           }}
           onPay={async (payments, note, clientRef, prescription) => {
             const body = (pin?: string) => ({
-              lines: items.map((i) => ({ productId: i.product.id, unitId: i.unitId, qty: i.qty, price: i.price ?? undefined, discount: i.discount, markingCodes: i.codes })),
+              lines: items.map((i) => ({ productId: i.product.id, unitId: i.unitId, qty: i.qty, expectedPrice: unitOf(i).price, price: i.price ?? undefined, discount: i.discount, markingCodes: i.codes })),
               payments,
               customerId: customer?.id ?? null,
               discount,
@@ -451,7 +461,9 @@ export default function PosPage() {
             return;
           }
           // Kechiktirilgan paytdan beri narx, qoldiq yoki birlik o'zgargan bo'lishi mumkin — tovarlar qayta yuklanadi
-          const { restored, dropped } = await refreshItems(h.payload.items);
+          const result = await refreshItems(h.payload.items).catch(() => null);
+          if (!result) return toast("Chekni yuklab boʻlmadi. Qayta urinib koʻring.", "bad");
+          const { restored, dropped } = result;
           setItems(restored);
           setCustomer(h.payload.customer);
           setDiscountPct(h.payload.discountPct || 0);
@@ -561,12 +573,12 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
           setHi(0);
         }
       },
-      () => {},
+      (e: Error) => { if (alive) toast(e.message, "bad"); },
     );
     return () => {
       alive = false;
     };
-  }, [dq]);
+  }, [dq, toast]);
 
   const pick = async (p: Product, unitId?: number | null, code?: string | null) => {
     setQ("");
@@ -574,6 +586,8 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
     if (p.stock.sellable <= 0) {
       const items = await api.get<Product[]>(`/api/pos/analogs/${p.id}`).catch(() => []);
       if (items.length) setAnalogs({ of: p, items });
+      else toast("Bu tovar omborda qolmagan", "bad");
+      return;
     }
     onAdd(p, unitId, code);
     inputRef.current?.focus();
@@ -592,12 +606,17 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
       onFiscal(fixLayout(term));
       return;
     }
-    if (results.length && !/^\d{6,}$/.test(term) && term.length < 40) return pick(results[hi] ?? results[0]);
+    const codeLike = /^\d{6,}$/.test(term) || term.length >= 40 || term.startsWith("01") && term.length > 16;
+    if (!codeLike && results.length && term === dq.trim()) return pick(results[hi] ?? results[0]);
     try {
       const r = await api.get<{ product: Product; unitId: number | null; markingCode: string | null }>("/api/pos/scan", { code: term });
       pick(r.product, r.unitId, r.markingCode);
     } catch (e) {
-      if (results.length) return pick(results[0]);
+      if (!codeLike && e instanceof ApiError && e.status === 404) {
+        const matches = await api.get<Product[]>("/api/pos/search", { q: term }).catch(() => []);
+        if (matches.length === 1) return pick(matches[0]);
+        if (matches.length) { setResults(matches); setHi(0); return; }
+      }
       toast(e instanceof ApiError ? e.message : "Topilmadi", "bad");
       setQ("");
     }
@@ -610,7 +629,7 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
         ref={inputRef}
         autoFocus
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => { setResults([]); setQ(e.target.value); }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -624,10 +643,10 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
           } else if (e.key === "Escape") setQ("");
         }}
         placeholder="Skanerlang yoki nom / modda / kod yozing (F2)"
-        className="neu-inset h-14 w-full rounded-2xl pr-4 pl-12 text-[16px] outline-none focus-visible:outline-2 focus-visible:outline-ink"
+        className="input-control h-14 w-full rounded-xl pr-4 pl-12 text-[16px] outline-none focus-visible:outline-2 focus-visible:outline-ink"
         aria-label="Tovar qidirish"
       />
-      {results.length > 0 && (
+      {q.trim() === dq.trim() && results.length > 0 && (
         <ul className="neu-lg absolute inset-x-0 top-full z-30 mt-2 max-h-[60vh] overflow-y-auto rounded-2xl p-1.5">
           {results.map((p, i) => (
             <li key={p.id}>
@@ -712,7 +731,7 @@ function CartRow({
   const need = item.qty * unit.factor;
   const short = need > item.product.stock.sellable;
   const biggest = Math.max(...item.product.units.map((u) => u.factor));
-  const codesNeeded = item.product.marked ? (unit.factor === biggest ? item.qty : 1) : 0;
+  const codesNeeded = item.product.marked ? Math.ceil(need / biggest) : 0;
   const [editPrice, setEditPrice] = useState(false);
 
   return (
@@ -725,7 +744,7 @@ function CartRow({
             {item.product.prescription && <Badge tone="warn">Retsept</Badge>}
             {item.product.marked && (
               <button type="button" onClick={onMarking} className="cursor-pointer">
-                <Badge tone={item.codes.length >= codesNeeded || !markingRequired ? "ok" : "bad"}>
+                <Badge tone={item.codes.length === codesNeeded || !markingRequired ? "ok" : "bad"}>
                   <QrCode className="mr-1 size-3" /> {item.codes.length}/{codesNeeded}
                 </Badge>
               </button>
@@ -858,11 +877,13 @@ function OpenShift({ onOpened }: { onOpened: (s: Shift) => void }) {
 
 function DiscountModal({ open, onClose, pct, sum, max, onApply }: { open: boolean; onClose: () => void; pct: number; sum: number; max: number; onApply: (pct: number, sum: number) => void }) {
   const [mode, setMode] = useState<"pct" | "sum">(sum ? "sum" : "pct");
-  const [p, setP] = useState(pct);
+  const [rawPct, setRawPct] = useState(String(pct || ""));
+  const p = Number(rawPct.replace(",", "."));
+
   const [s, setS] = useState(sum);
   useEffect(() => {
     if (open) {
-      setP(pct); // eslint-disable-line react-hooks/set-state-in-effect
+      setRawPct(String(pct || "")); // eslint-disable-line react-hooks/set-state-in-effect
       setS(sum);
     }
   }, [open, pct, sum]);
@@ -876,7 +897,7 @@ function DiscountModal({ open, onClose, pct, sum, max, onApply }: { open: boolea
           <Button variant="soft" onClick={() => onApply(0, 0)}>
             Olib tashlash
           </Button>
-          <Button onClick={() => (mode === "pct" ? onApply(p, 0) : onApply(0, Math.min(s, max)))}>Qoʻllash</Button>
+          <Button disabled={mode === "pct" ? p > 100 : s > max} onClick={() => (mode === "pct" ? onApply(p, 0) : onApply(0, s))}>Qoʻllash</Button>
         </>
       }
     >
@@ -894,13 +915,13 @@ function DiscountModal({ open, onClose, pct, sum, max, onApply }: { open: boolea
           <>
             <div className="grid grid-cols-5 gap-2">
               {[3, 5, 10, 15, 20].map((v) => (
-                <button key={v} type="button" onClick={() => setP(v)} className={cn("neu-press h-12 cursor-pointer rounded-2xl text-[15px] font-medium", p === v && "bg-ink text-inverse")}>
+                <button key={v} type="button" onClick={() => setRawPct(String(v))} className={cn("neu-press h-12 cursor-pointer rounded-2xl text-[15px] font-medium", p === v && "bg-ink text-inverse")}>
                   {v}%
                 </button>
               ))}
             </div>
             <Field label="Yoki oʻzingiz kiriting (%)" className="mt-3">
-              <Input inputMode="decimal" value={p || ""} onChange={(e) => setP(Math.min(100, Number(e.target.value.replace(",", ".")) || 0))} />
+              <Input inputMode="decimal" value={rawPct} onChange={(e) => { if (/^\d{0,3}([,.]\d{0,2})?$/.test(e.target.value)) setRawPct(e.target.value); }} />
             </Field>
           </>
         ) : (
@@ -908,6 +929,7 @@ function DiscountModal({ open, onClose, pct, sum, max, onApply }: { open: boolea
             <MoneyInput autoFocus value={s} onValue={setS} />
           </Field>
         )}
+        <ErrorNote message={(mode === "pct" ? p > 100 : s > max) ? "Chegirma chek summasidan oshdi" : null} />
         <p className="mt-3 text-[12px] text-muted">Kassir uchun chegirma limiti sozlamalarda. Undan oshsa — ega yoki menejer PIN kodi soʻraladi.</p>
       </div>
     </Modal>
@@ -1017,10 +1039,11 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
       open={open}
       onClose={onClose}
       title="Toʻlov"
+      busy={busy}
       wide
       footer={
         <>
-          <Button variant="soft" onClick={onClose}>
+          <Button variant="soft" disabled={busy} onClick={onClose}>
             Bekor
           </Button>
           <Button className="h-12 min-w-44 text-[16px]" disabled={!valid} busy={busy} title={!rxOk ? "Retsept maʼlumotini kiriting" : undefined} onClick={submit}>
@@ -1595,4 +1618,37 @@ function CloseShiftModal({ open, shift, onClose, onClosed }: { open: boolean; sh
 function newRef() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function QuickProducts({ add }: { add: (product: Product, unitId: number) => void }) {
+  const { data, error } = useData(() => api.get<Paged<Product>>("/api/products", { filter: "instock", size: 12 }), []);
+  return (
+    <div className="pt-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-title text-base">Tez tanlash</h2>
+        <span className="text-xs text-muted">F2 · Qidirish</span>
+      </div>
+      <ErrorNote message={error} />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        {data?.items.map(product => {
+          const unit = product.units.find(u => u.isDefault && u.price && u.factor <= product.stock.sellable)
+            ?? product.units.find(u => u.price && u.factor <= product.stock.sellable);
+          if (!unit) return null;
+          return <button key={product.id} type="button" onClick={() => add(product, unit.id)}
+            className="group flex min-w-0 cursor-pointer flex-col items-start gap-2 rounded-xl border border-line p-3 text-left transition-colors hover:border-brass hover:bg-brass/5">
+            <span className="flex w-full items-center justify-between">
+              <ProductThumb src={product.thumb} name={product.name} />
+              <Plus className="size-7 rounded-lg bg-brass/10 p-1 text-brass" />
+            </span>
+            <span className="text-sm font-semibold wrap-anywhere">{product.name}</span>
+            <span className="text-price mt-auto text-sm font-semibold text-brass">{formatPrice(unit.price)}</span>
+            <span className="text-xs text-muted">1 {unit.name} · {Math.floor(product.stock.sellable / unit.factor)} ta bor</span>
+          </button>;
+        })}
+      </div>
+      <div className="mt-6 flex items-center justify-center gap-2 text-sm text-muted">
+        <ScanLine className="size-5 shrink-0" /> Boshqa tovarni skanerlang yoki nomini yozing
+      </div>
+    </div>
+  );
 }

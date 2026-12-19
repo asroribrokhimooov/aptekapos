@@ -191,7 +191,7 @@ function SalesContent() {
                   <tbody>
                     {sales.data.items.map((s) => (
                       <tr key={s.id} onClick={() => setOpenId(s.id)} className="cursor-pointer hover:bg-sunken/60">
-                        <Td className="text-price font-medium">{s.number}</Td>
+                        <Td className="text-price font-medium"><button type="button" className="row-action">{s.number}</button></Td>
                         <Td className="whitespace-nowrap text-muted">{formatDateTime(s.createdAt)}</Td>
                         <Td>{s.cashier}</Td>
                         <Td>{s.customer ?? <span className="text-muted">—</span>}</Td>
@@ -238,7 +238,7 @@ function SalesContent() {
                 {returns.data.map((r) => (
                   <tr key={r.id} onClick={() => setOpenId(r.saleId)} className="cursor-pointer hover:bg-sunken/60">
                     <Td className="text-price">
-                      {r.number} {r.isVoid && <Badge tone="bad">bekor</Badge>}
+                      <button type="button" className="row-action">{r.number}</button> {r.isVoid && <Badge tone="bad">bekor</Badge>}
                     </Td>
                     <Td className="whitespace-nowrap text-muted">{formatDateTime(r.createdAt)}</Td>
                     <Td className="text-price">{r.saleNumber}</Td>
@@ -333,7 +333,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
                 <Button variant="soft" onClick={() => setReturning(true)}>
                   <RotateCcw /> Qaytarish
                 </Button>
-                {!sale.returnedTotal && (
+                {sale.status === "completed" && !sale.returnedTotal && (
                   <Button variant="danger" onClick={() => setVoiding(true)}>
                     <Ban /> Bekor qilish
                   </Button>
@@ -391,7 +391,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
               {sale.discount > 0 && <Row k="Chegirma" v={`−${formatPrice(sale.discount)}`} />}
               <Row k="Jami" v={formatPrice(sale.total)} bold />
               {sale.vatTotal > 0 && <Row k="shu jumladan QQS" v={formatPrice(sale.vatTotal)} />}
-              {can("reports") && <Row k="Yalpi foyda" v={formatPrice(sale.profit)} />}
+              {can("reports") && <Row k={sale.returnedTotal ? "Qaytarishdan keyingi yalpi foyda" : "Yalpi foyda"} v={formatPrice(sale.profit)} />}
               {sale.returnedTotal > 0 && <Row k="Qaytarilgan" v={`−${formatPrice(sale.returnedTotal)}`} />}
             </div>
             <div className="neu-inset rounded-2xl p-4 text-[14px]">
