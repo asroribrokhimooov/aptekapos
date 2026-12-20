@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from app import bookkeeping, ledger, ops, reportdoc, store, xlsx
 from app.audit import record
+from app.config import get_settings
 from app.db import today
 from app.deps import Me, Session, UserDep
 from app.ledger import ACCOUNTS, ASSET_ACCOUNTS, EXPENSE_ACCOUNTS
@@ -59,11 +60,13 @@ async def overview(session: Session):
     prepaid = int(
         await session.scalar(select(func.coalesce(func.sum(-Supplier.debt), 0)).where(Supplier.debt < 0)) or 0
     )
-    emp = (
-        await session.execute(
-            select(func.coalesce(func.sum(Employee.advance), 0), func.coalesce(func.sum(Employee.owed), 0))
-        )
-    ).one()
+    emp = (0, 0)
+    if get_settings().payroll_enabled:
+        emp = (
+            await session.execute(
+                select(func.coalesce(func.sum(Employee.advance), 0), func.coalesce(func.sum(Employee.owed), 0))
+            )
+        ).one()
     return {
         "settings": cfg,
         "goodsAccount": await ledger.goods_account(session),

@@ -22,7 +22,6 @@ const GROUPS = [
   { value: "product", label: "Tovarlar (narx, nom…)" },
   { value: "stock", label: "Qoldiq oʻzgarishi va tez kirim" },
   { value: "cash", label: "Pul operatsiyalari" },
-  { value: "payroll", label: "Ish haqi" },
   { value: "tax", label: "Soliq" },
   { value: "staff", label: "Xodimlar" },
   { value: "settings", label: "Sozlamalar" },

@@ -18,12 +18,12 @@ export default function TelegramCallback() {
     if (once.current) return;
     once.current = true;
     completeRedirect().then(
-      ({ result, mode, back }) => {
+      ({ result, mode, back, remember }) => {
         if (mode === "link") {
           router.replace(back.startsWith("/") && !back.startsWith("//") && !back.includes("\\") ? back : "/settings");
           return;
         }
-        router.replace(finishSignIn(result, "telegram"));
+        router.replace(finishSignIn(result, "telegram", remember));
       },
       (e: Error) => setError(e.message),
     );

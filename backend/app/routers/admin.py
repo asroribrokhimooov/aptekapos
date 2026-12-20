@@ -1,5 +1,6 @@
 """Xodimlar (foydalanuvchilar), sozlamalar, jurnal, zaxira nusxa."""
 
+import secrets
 from datetime import date
 from typing import Annotated, Literal
 
@@ -29,7 +30,7 @@ TelegramId = Annotated[int, Field(gt=0, le=2**52)]
 
 class StaffIn(In):
     username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9_.-]+$")
-    password: str = Field(min_length=MIN_PASSWORD, max_length=200)
+    password: str | None = Field(default=None, min_length=MIN_PASSWORD, max_length=200)
     full_name: str = Field(default="", max_length=120)
     role: Role = "cashier"
     phone: str = Field(default="", max_length=30)
@@ -89,13 +90,20 @@ async def staff_list(session: Session):
 
 @router.post("/staff", status_code=201)
 async def staff_create(data: StaffIn, session: Session, request: Request):
+    if not data.password:
+        if not data.telegram_id or data.pin:
+            raise HTTPException(422, "Avval Telegram ID kiriting. PIN kodni ro‘yxatdan o‘tgach belgilang")
+        from app.routers.telegram_auth import credentials
+
+        if not all(await credentials(session)):
+            raise HTTPException(409, "Avval Sozlamalarda Telegram orqali kirishni ulang")
     _check_password(data.password)
     if data.password and data.password.lower() == data.username.lower():
         raise HTTPException(422, "Parol login bilan bir xil bo‘lmasin")
     if data.pin:
         check_pin(data.pin, data.role)
     await session.commit()  # xeshlash paytida baza qulfi bo'sh
-    password_hash = await hash_async(data.password)
+    password_hash = await hash_async(data.password or secrets.token_urlsafe(48))
     pin_hash = await hash_async(data.pin) if data.pin else None
     await revalidate(session, request.state.user)
     if await session.scalar(select(User.id).where(func.lower(User.username) == data.username.lower())):

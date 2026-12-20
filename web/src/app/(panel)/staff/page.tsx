@@ -95,6 +95,7 @@ export default function StaffPage() {
 
 function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: boolean; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const [invite, setInvite] = useState(false);
   const [f, setF] = useState({
     username: user?.username ?? "",
     fullName: user?.fullName ?? "",
@@ -127,7 +128,7 @@ function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: 
           isActive: f.isActive,
         });
       } else {
-        await api.post("/api/staff", { username: f.username, password: f.password, fullName: f.fullName, role: f.role, phone: f.phone, pin: f.pin || null, telegramId: tg });
+        await api.post("/api/staff", { username: f.username, password: invite ? undefined : f.password, fullName: f.fullName, role: f.role, phone: f.phone, pin: invite ? null : f.pin || null, telegramId: tg });
       }
       toast("Saqlandi");
       onSaved();
@@ -147,7 +148,7 @@ function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: 
           <Button variant="soft" onClick={onClose}>
             Bekor
           </Button>
-          <Button busy={busy} disabled={!user && (f.username.length < 3 || f.password.length < 8)} onClick={save}>
+          <Button busy={busy} disabled={!user && (f.username.length < 3 || (invite ? !f.telegramId : f.password.length < 8))} onClick={save}>
             Saqlash
           </Button>
         </>
@@ -171,14 +172,15 @@ function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: 
             ))}
           </select>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={user ? "Yangi parol (ixtiyoriy)" : "Parol"} hint="kamida 6 belgi">
+        {!user && <Toggle checked={invite} onChange={setInvite} label="Parolni xodim Telegram orqali yaratsin" hint="Telegram ID majburiy. Xodim tasdiqlangandan keyin loginni tanlab, parolini oʻzi yaratadi." />}
+        {!invite && <div className="grid grid-cols-2 gap-3">
+          <Field label={user ? "Yangi parol (ixtiyoriy)" : "Parol"} hint="Kamida 8 belgi">
             <Input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" />
           </Field>
           <Field label={user?.hasPin ? "Yangi PIN (ixtiyoriy)" : "PIN kod"} hint="4–8 raqam, kassada tez kirish va ruxsat uchun">
             <Input inputMode="numeric" type="password" value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, "").slice(0, 8) })} autoComplete="off" />
           </Field>
-        </div>
+        </div>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Telefon">
             <Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />

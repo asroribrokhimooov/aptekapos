@@ -43,7 +43,9 @@ async def test_supplier_prepayment_and_offset(client, owner):
     await integrity_ok(client, owner)
 
 
-async def test_advance_offset_by_payroll(client, owner):
+async def test_advance_offset_by_payroll(client, owner, payroll_enabled):
+    groups = (await client.get("/api/accounting/groups", headers=owner)).json()["groups"]
+    assert [g["key"] for g in groups] == ["goods", "staff", "partners", "taxes", "losses"]
     await fund(client, owner)
     emp = (
         await client.post("/api/payroll/employees", json={"fullName": "Ali", "salary": 3_000_000}, headers=owner)
@@ -65,7 +67,7 @@ async def test_advance_offset_by_payroll(client, owner):
     await integrity_ok(client, owner)
 
 
-async def test_shortage_flow(client, owner):
+async def test_shortage_flow(client, owner, payroll_enabled):
     await fund(client, owner)
     p = await make_product(client, owner)
     await receive(client, owner, p, 4, 40_000)
@@ -144,7 +146,7 @@ async def test_assets_depreciation_and_close(client, owner):
     assert await balance(client, owner, "0130") == 0
     await integrity_ok(client, owner)
     groups = (await client.get("/api/accounting/groups", headers=owner)).json()["groups"]
-    assert [g["key"] for g in groups] == ["goods", "staff", "partners", "taxes", "losses"]
+    assert [g["key"] for g in groups] == ["goods", "partners", "taxes", "losses"]
     ov = (await client.get("/api/accounting/overview", headers=owner)).json()
     assert ov["previousClosed"] is True
 
@@ -235,7 +237,9 @@ async def test_telegram_remembers_account(client, owner, monkeypatch):
         return {"id": 222, "name": "Kassir TG"}
 
     monkeypatch.setattr(telegram_auth, "_exchange", as_222)
-    r = await client.post("/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]})
+    r = await client.post(
+        "/api/auth/telegram/finish", json={"code": "c0de", "state": start["state"]}, headers=cashier
+    )
     assert r.status_code == 200 and r.json()["linked"] is True
     # Birinchi Telegram kirishi: login/parolni hali o'zi yaratmagan — avval yaratadi (30 daqiqalik cheklangan token)
     start = (await client.post("/api/auth/telegram/start", json={})).json()
@@ -277,7 +281,7 @@ async def test_telegram_remembers_account(client, owner, monkeypatch):
     assert claims["rem"] is False and claims["exp"] - claims["iat"] <= 15 * 3600
 
 
-async def test_payroll_deduction_after_tax(client, owner):
+async def test_payroll_deduction_after_tax(client, owner, payroll_enabled):
     """Ushlanma yalpi ish haqini va soliq bazasini kamaytirmaydi: qo'lga beriladigan summadan ayriladi."""
     await fund(client, owner)
     emp = (
@@ -306,7 +310,7 @@ async def test_payroll_deduction_after_tax(client, owner):
     await integrity_ok(client, owner)
 
 
-async def test_payroll_expense_account_by_role(client, owner):
+async def test_payroll_expense_account_by_role(client, owner, payroll_enabled):
     """Savdo xodimining ish haqi 9410 ga, ma'muriy xodimniki 9420 ga yoziladi."""
     await fund(client, owner)
     seller = {"fullName": "Sotuvchi", "salary": 1_000_000, "expenseAccount": "9410"}

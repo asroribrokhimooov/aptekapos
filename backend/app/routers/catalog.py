@@ -15,7 +15,7 @@ from sqlalchemy.orm import selectinload
 from app import ops, store, tabular, xlsx
 from app.audit import record
 from app.db import search_words
-from app.deps import COSTS, Me, Session, UserDep
+from app.deps import COSTS, Me, Session, UserDep, revalidate
 from app.models import (
     AuditLog,
     Barcode,
@@ -545,18 +545,35 @@ async def products(
     filter: str | None = None,  # low|expired|out|instock
     page: int = Query(1, ge=1, le=1_000_000),
     size: int = Query(50, ge=1, le=500),
-    images: str = Query("thumb", pattern="^(thumb|full)$"),
+    images: str = Query("thumb", pattern="^(thumb|full|none)$"),
+    sort: str = Query("name", pattern="^(name|new|stock|cheap|expensive)$"),
 ):
     stmt = _filtered_products(q, category_id, animal, status, filter)
+    order = [Product.search_text, Product.id]
+    if sort == "new":
+        order = [Product.id.desc()]
+    if filter == "quick":
+        # Narxi bor, sotishga yetadigan birlikni aynan kassadagi tartibda tanlaymiz.
+        lv = levels()
+        stmt = stmt.join(lv, lv.c.product_id == Product.id).where(Product.is_active.is_(True))
+        price = (
+            select(ProductUnit.price)
+            .where(ProductUnit.product_id == Product.id, ProductUnit.price > 0, ProductUnit.factor <= lv.c.sellable)
+            .order_by(ProductUnit.is_default.desc(), ProductUnit.factor, ProductUnit.id)
+            .correlate(Product, lv).limit(1).scalar_subquery()
+        )
+        stmt = stmt.where(price.is_not(None))
+        if sort == "stock":
+            order.insert(0, lv.c.sellable.desc())
+        if sort in ("cheap", "expensive"):
+            order.insert(0, price.desc() if sort == "expensive" else price)
     total = await session.scalar(select(func.count()).select_from(stmt.with_only_columns(Product.id).subquery()))
-    rows = list(
-        await session.scalars(stmt.order_by(Product.search_text, Product.id).offset((page - 1) * size).limit(size))
-    )
+    rows = list(await session.scalars(stmt.order_by(*order).offset((page - 1) * size).limit(size)))
     ids = [p.id for p in rows]
     stock = await quantities(session, ids)
     show = me.role in COSTS
     costs = await _last_costs(session, ids) if show else {}
-    thumbs = await _thumbs(session, ids, full=images == "full")
+    thumbs = {} if images == "none" else await _thumbs(session, ids, full=images == "full")
     return {
         "total": total,
         "items": [
@@ -802,11 +819,19 @@ IMPORT_COLUMNS = [
     "Nomi", "Kod", "Shtrix-kod", "Kategoriya", "Ishlab chiqaruvchi", "Ta'sir qiluvchi modda", "Hayvonlar",
     "Asosiy birlik", "Narx (asosiy birlik)", "Qadoq nomi", "Qadoqdagi soni", "Narx (qadoq)",
     "IKPU", "Qadoq kodi", "QQS %", "Min qoldiq", "Qoldiq", "Kirim narxi (asosiy birlik)", "Yaroqlilik muddati", "Partiya",
+    "Mamlakat", "Dori shakli", "Guvohnoma", "Saqlash", "Minimal harorat", "Maksimal harorat",
+    "Go‘sht kutish kunlari", "Sut kutish kunlari", "Markirovka", "Retsept", "Qaytarilmaydi", "Izoh", "Faol",
+    "Standart birlik", "Qo‘shimcha birliklar", "Shtrix-kod birliklari",
 ]  # fmt: skip
 
 # Shablonda namunaviy qator yo'q (adashib bazaga import bo'lib qolmasin) — format sarlavha izohlarida yoziladi
 IMPORT_NOTES = {
     "Nomi": "Majburiy ustun.",
+    "Shtrix-kod": "Matn formatida. Bir nechta kodni nuqtali vergul bilan ajrating.",
+    "Standart birlik": "Kassada birinchi tanlanadigan birlik nomi.",
+    "Markirovka": "Ha yoki yo‘q. Retsept, Qaytarilmaydi va Faol ustunlari ham shu shaklda.",
+    "Qo‘shimcha birliklar": 'JSON ro‘yxati, masalan [{"name":"blok","factor":100,"price":50000}].',
+    "Shtrix-kod birliklari": 'JSON lug‘ati, masalan {"00123":"quti"}.',
     "Hayvonlar": "Vergul bilan: qoramol, qo'y, parranda.",
     "Asosiy birlik": "Eng kichik sotiladigan birlik: dona, ml, tabletka.",
     "Narx (asosiy birlik)": "Bitta asosiy birlikning sotish narxi, so'm.",
@@ -836,16 +861,16 @@ COLUMN_SYNONYMS: dict[str, tuple[str, ...]] = {
                               "composition"),
     "hayvonlar": ("hayvonlar", "hayvon", "животные", "вид животных", "animals", "species"),
     "asosiy birlik": ("asosiy birlik", "birlik", "o'lchov birligi", "o'lchov", "ед. изм.", "ед.изм.", "ед изм",
-                      "единица", "единица измерения", "ед", "unit", "uom", "measure"),
+                      "единица", "единица измерения", "ед", "base unit", "unit", "uom", "measure"),
     "narx (asosiy birlik)": ("narx (asosiy birlik)", "narx", "narxi", "sotish narxi", "sotuv narxi", "chakana narx",
                              "chakana narxi", "цена", "цена продажи", "розничная цена", "продажная цена",
                              "цена розн", "price", "sale price", "retail price", "selling price"),
     "qadoq nomi": ("qadoq nomi", "qadoq", "упаковка", "pack", "package"),
     "qadoqdagi soni": ("qadoqdagi soni", "qadoqda", "в упаковке", "кол-во в упаковке", "pack size", "per pack"),
     "narx (qadoq)": ("narx (qadoq)", "qadoq narxi", "цена упаковки", "pack price"),
-    "ikpu": ("ikpu", "mxik", "ikpu kodi", "mxik kodi", "ikpu (mxik)", "икпу", "мхик"),
+    "ikpu": ("ikpu", "mxik", "ikpu code", "ikpu kodi", "mxik kodi", "ikpu (mxik)", "икпу", "мхик"),
     "qadoq kodi": ("qadoq kodi", "код упаковки", "package code"),
-    "qqs %": ("qqs %", "qqs", "ндс", "ндс %", "vat", "vat %"),
+    "qqs %": ("qqs %", "qqs", "vat rate", "ндс", "ндс %", "vat", "vat %"),
     "min qoldiq": ("min qoldiq", "minimal qoldiq", "мин остаток", "минимальный остаток", "min stock"),
     "qoldiq": ("qoldiq", "miqdor", "miqdori", "soni", "количество", "остаток", "кол-во", "qty", "quantity",
                "stock", "on hand"),
@@ -855,14 +880,30 @@ COLUMN_SYNONYMS: dict[str, tuple[str, ...]] = {
                                     "buy price"),
     "yaroqlilik muddati": ("yaroqlilik muddati", "muddati", "yaroqlilik", "amal qilish muddati", "срок годности",
                            "годен до", "срок", "expiry", "expiry date", "exp", "exp date", "best before"),
-    "partiya": ("partiya", "seriya", "партия", "серия", "batch", "lot", "series"),
+    "partiya": ("partiya", "partiya raqami", "seriya", "партия", "серия", "batch", "lot", "series", "batch no"),
+    "mamlakat": ("davlat", "ishlab chiqarilgan mamlakat", "country", "страна", "страна производства"),
+    "dori shakli": ("shakli", "dosage form", "лекарственная форма", "форма выпуска"),
+    "guvohnoma": ("ro'yxat raqami", "sertifikat", "registration no", "регистрационный номер"),
+    "saqlash": ("saqlash sharoiti", "storage", "условия хранения"),
+    "minimal harorat": ("min harorat", "storage min", "мин температура"),
+    "maksimal harorat": ("max harorat", "storage max", "макс температура"),
+    "go‘sht kutish kunlari": ("go'sht", "withdrawal meat", "go'sht uchun kutish muddati"),
+    "sut kutish kunlari": ("sut", "withdrawal milk", "sut uchun kutish muddati"),
+    "markirovka": ("marked", "маркировка"),
+    "retsept": ("retsept bilan", "prescription", "рецепт", "по рецепту"),
+    "qaytarilmaydi": ("non returnable", "невозвратный"),
+    "izoh": ("eslatma", "note", "notes", "примечание"),
+    "faol": ("active", "is active", "активный"),
+    "standart birlik": ("default unit", "основная единица"),
+    "qo‘shimcha birliklar": ("units", "extra units"),
+    "shtrix-kod birliklari": ("barcode units",),
 }  # fmt: skip
 _SYNONYMS: dict[str, list[str]] = {}  # _norm_header dan o'tgan ko'rinishi (pastda to'ldiriladi)
 TOTAL_ROWS = {"jami", "итого", "всего", "total", "jami:", "итого:"}
 
 
 def _norm_header(v) -> str:
-    s = str(v or "").lower()
+    s = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(v or "")).lower()
     for ch in "ʻʼ`’‘":
         s = s.replace(ch, "'")
     s = s.replace("*", " ").replace("№", " ").replace("_", " ")
@@ -884,7 +925,7 @@ def _header_score(header: str, key: str) -> int:
     return best
 
 
-_SYNONYMS.update({k: [_norm_header(x) for x in v] for k, v in COLUMN_SYNONYMS.items()})
+_SYNONYMS.update({k: [_norm_header(x) for x in (k, *v)] for k, v in COLUMN_SYNONYMS.items()})
 
 
 def _map_columns(header: list) -> dict[int, str]:
@@ -921,70 +962,59 @@ def _filled(v) -> bool:
 def read_import(data: bytes, filename: str) -> tuple[list[dict], dict[str, str], list[str]]:
     """Istalgan jadval faylidan tovar qatorlari. Sarlavha qatorini va ustunlarni o'zi topadi.
     Qaytaradi: qatorlar ({"#": qator raqami, "nomi": ..., ...}), tanilgan ustunlar, e'tiborsiz qolgan ustunlar."""
-    best = None  # (ball, varaq, sarlavha qatori indeksi, ustunlar)
-    for sheet in tabular.read(data, filename):
-        if not any(any(_filled(v) for v in r) for r in sheet):
+    sheets = tabular.read(data, filename)
+    labels = {k.lower(): k for k in IMPORT_COLUMNS}
+    out, mapping, ignored = [], {}, []
+    for sn, sheet in enumerate(sheets, 1):
+        nonempty = [(i, r) for i, r in enumerate(sheet) if any(_filled(v) for v in r)]
+        if not nonempty:
             continue
-        for idx, row in enumerate(sheet[:30]):
+        prefix = f"{sn}-varaq · " if len(sheets) > 1 else ""
+        candidates = []
+        for idx, row in nonempty[:30]:
             cols = _map_columns(row)
-            score = len(cols) * 10 + (50 if "nomi" in cols.values() else 0)
-            if cols and (best is None or score > best[0]):
-                best = (score, sheet, idx, cols)
-        if best is None or "nomi" not in best[3].values():
-            # Sarlavhasiz ro'yxat: matnli birinchi ustun — nom, yagona sonli ustun — narx
-            body = [r for r in sheet if any(_filled(v) for v in r)][:200]
-            width = max((len(r) for r in body), default=0)
-            text_cols = [
-                c
-                for c in range(width)
-                if sum(1 for r in body if c < len(r) and _filled(r[c]) and not _is_num(r[c])) >= len(body) * 0.6
-            ]
-            num_cols = [
-                c for c in range(width) if sum(1 for r in body if c < len(r) and _is_num(r[c])) >= len(body) * 0.6
-            ]
-            if text_cols and (best is None or best[0] < 50):
-                cols = {text_cols[0]: "nomi"}
-                if len(num_cols) == 1:
-                    cols[num_cols[0]] = "narx (asosiy birlik)"
-                best = (
-                    (1, sheet, -1, cols)
-                    if best is None
-                    else (
-                        best[0],
-                        sheet,
-                        -1,
-                        {**cols, **{k: v for k, v in best[3].items() if v != "nomi" and k not in cols}},
-                    )
-                )
-    if best is None:
-        return [], {}, []
-    _score, sheet, hidx, cols = best
-    header = sheet[hidx] if hidx >= 0 else []
-    if "nomi" not in cols.values():
-        body = [r for r in sheet[hidx + 1 :] if any(_filled(v) for v in r)][:200]
-        free = [c for c in range(max((len(r) for r in body), default=0)) if c not in cols]
-        for c in free:
-            if sum(1 for r in body if c < len(r) and _filled(r[c]) and not _is_num(r[c])) >= max(1, len(body) // 2):
-                cols[c] = "nomi"
-                break
-    label = {k.lower(): k for k in IMPORT_COLUMNS}
-    mapping = {
-        label[k]: (str(header[i]).strip() if i < len(header) and _filled(header[i]) else f"{i + 1}-ustun")
-        for i, k in sorted(cols.items())
-    }
-    ignored = [str(h).strip() for i, h in enumerate(header) if i not in cols and _filled(h)]
-    head_names = {_norm_header(h) for h in header if _filled(h)}
-    out = []
-    for n, row in enumerate(sheet[hidx + 1 :], start=hidx + 2):
-        if not row or not any(_filled(v) for v in row):
+            exact = sum(_norm_header(row[i]) in _SYNONYMS[k] for i, k in cols.items())
+            if "nomi" in cols.values() and (exact or len(cols) >= 2):
+                candidates.append((exact, len(cols), -idx, cols))
+        hidx = -1
+        if candidates:
+            _, _, neg, cols = max(candidates)
+            hidx = -neg
+        elif len(sheets) == 1:
+            body = [r for _, r in nonempty[:200]]
+            width = max(map(len, body))
+            text_cols = [i for i in range(width) if sum(
+                i < len(r) and _filled(r[i]) and not _is_num(r[i]) for r in body
+            ) >= len(body) * 0.6]
+            nums = [i for i in range(width) if sum(
+                i < len(r) and _is_num(r[i]) for r in body
+            ) >= len(body) * 0.6]
+            if not text_cols:
+                continue
+            cols = {text_cols[0]: "nomi"}
+            if len(nums) == 1:
+                cols[nums[0]] = "narx (asosiy birlik)"
+        else:
+            ignored.append(prefix + "Nomi ustuni topilmadi, varaq olinmadi")
             continue
-        rec = {"#": n, **{key: row[i] for i, key in cols.items() if i < len(row)}}
-        name = _norm_header(rec.get("nomi"))
-        if name in TOTAL_ROWS or (name and name in head_names):
-            continue  # «Jami» qatori yoki har sahifada takrorlangan sarlavha
-        out.append(rec)
-        if len(out) > xlsx.MAX_IMPORT_ROWS:
-            raise xlsx.BadFile(f"Bitta faylda {xlsx.MAX_IMPORT_ROWS} tadan koʻp qator boʻlmasin")
+        header = sheet[hidx] if hidx >= 0 else []
+        for i, k in sorted(cols.items()):
+            mapping[prefix + labels[k]] = str(header[i]).strip() if i < len(header) else f"{i + 1}-ustun"
+        width = max(len(r) for _, r in nonempty)
+        for i in range(width):
+            if i not in cols and any(n >= hidx and i < len(r) and _filled(r[i]) for n, r in nonempty):
+                ignored.append(prefix + (str(header[i]) if i < len(header) and _filled(header[i]) else f"{i+1}-ustun"))
+        for idx, row in nonempty:
+            if idx <= hidx:
+                continue
+            rec = {"#": (prefix + str(idx + 1) if prefix else idx + 1), **{k: row[i] for i, k in cols.items() if i < len(row)}}
+            if _norm_header(rec.get("nomi")) in TOTAL_ROWS:
+                continue
+            if header and all(i < len(row) and _norm_header(row[i]) == _norm_header(header[i]) for i in cols):
+                continue
+            out.append(rec)
+            if len(out) > xlsx.MAX_IMPORT_ROWS:
+                raise xlsx.BadFile(f"Bitta faylda {xlsx.MAX_IMPORT_ROWS} tadan koʻp qator boʻlmasin")
     return out, mapping, ignored
 
 
@@ -994,7 +1024,7 @@ class RowError(ValueError):
 
 def _text(v) -> str:
     """Katak matni. Excel sonlari (1503.0) butun ko'rinishda, NBSP va ortiqcha bo'shliqlarsiz."""
-    if v is None or isinstance(v, bool):
+    if v is None:
         return ""
     if isinstance(v, float) and v.is_integer() and abs(v) < 1e18:
         v = int(v)
@@ -1003,18 +1033,27 @@ def _text(v) -> str:
 
 def _num(v, label: str) -> float | None:
     """Son (bo'sh katak — None). Yozilgan, lekin son bo'lmagan qiymat jim 0 ga aylanmaydi — xato sifatida chiqadi."""
-    if v is None or isinstance(v, bool):
+    if v is None:
         return None
+    if isinstance(v, bool):
+        raise RowError(f"«{label}» son bo‘lishi kerak")
     if isinstance(v, int | float):
         out = float(v)
     else:
-        s = "".join(str(v).split()).replace("'", "")
-        for tail in ("so'm", "som", "soʻm", "сум", "%"):
+        s = "".join(str(v).lower().split()).translate(APOSTROPHES).replace("ʻ", "")
+        for tail in ("som", "сум", "uzs", "%"):
             s = s.removesuffix(tail.replace("'", ""))
         if not s:
             return None
-        if "," in s and "." in s:  # 1,234.50 yoki 1.234,50 — oxirgi belgi kasr ajratuvchisi
-            s = s.replace("." if s.rindex(",") > s.rindex(".") else ",", "")
+        if re.fullmatch(r"[+-]?[1-9]\d{0,2}[.,]\d{3}", s):
+            raise RowError(f"«{label}» noaniq ({s}). Minglikni bo‘sh joy bilan yozing yoki sonni ajratmang")
+        if "," in s and "." in s:  # 1,234.50 yoki 1.234,50
+            group, decimal = (".", ",") if s.rindex(",") > s.rindex(".") else (",", ".")
+            if not re.fullmatch(rf"[+-]?\d{{1,3}}(?:{re.escape(group)}\d{{3}})+{re.escape(decimal)}\d+", s):
+                raise RowError(f"«{label}» son formati noto‘g‘ri")
+            s = s.replace(group, "")
+        elif re.fullmatch(r"[+-]?\d{1,3}([.,])\d{3}(?:\1\d{3})+", s):
+            s = s.replace(".", "").replace(",", "")
         try:
             out = float(s.replace(",", "."))
         except ValueError as e:
@@ -1026,7 +1065,33 @@ def _num(v, label: str) -> float | None:
 
 def _int(v, label: str) -> int | None:
     n = _num(v, label)
-    return None if n is None else round(n)
+    if n is not None and not n.is_integer():
+        raise RowError(f"«{label}» butun son bo‘lishi kerak. Qiymatni asosiy birlikda kiriting")
+    return None if n is None else int(n)
+
+
+def _flag(v, old, label):
+    if v is None:
+        return bool(old)
+    text = _norm_header(v)
+    if v == 1 or text in {"ha", "1", "да", "yes", "true", "+"}:
+        return True
+    if text in {"yo'q", "yoq", "нет", "no", "false", "-"} or v == 0 or text == "0":
+        return False
+    raise RowError(f"«{label}» uchun ha yoki yo‘q yozing")
+
+
+def _structured(value, kind, label):
+    if value is None:
+        return kind()
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError as exc:
+            raise RowError(f"«{label}» JSON shaklida emas") from exc
+    if not isinstance(value, kind):
+        raise RowError(f"«{label}» formati noto‘g‘ri")
+    return value
 
 
 def _date(v, label: str = "Yaroqlilik muddati") -> date | None:
@@ -1076,6 +1141,13 @@ def _import_units(product: Product | None, g) -> list[UnitIn]:
         base.name = base_name
     if base_price is not None:
         base.price = base_price
+    if pack_n is None and (pack_name or pack_price is not None):
+        matches = [u for u in units if u.factor > 1 and (not pack_name or u.name.lower() == pack_name.lower())]
+        if len(matches) != 1:
+            raise RowError("Qadoqdagi sonini yozing")
+        pack_n = matches[0].factor
+    if pack_n is not None and pack_n <= 1:
+        raise RowError("Qadoqdagi soni 1 dan katta bo‘lsin")
     if pack_n and pack_n > 1:
         pack = next((u for u in units if u.factor == pack_n), None)
         if pack is None:
@@ -1087,30 +1159,56 @@ def _import_units(product: Product | None, g) -> list[UnitIn]:
             pack.name = pack_name
         if pack_price is not None:
             pack.price = pack_price
+    for item in _structured(g("qo‘shimcha birliklar"), list, "Qo‘shimcha birliklar"):
+        unit = UnitIn.model_validate(item)
+        if unit.factor == 1 or unit.factor == pack_n:
+            raise RowError("Qo‘shimcha birlik koeffitsiyenti takrorlangan")
+        current = next((u for u in units if u.factor == unit.factor), None)
+        if current:
+            current.name, current.price = unit.name, unit.price
+        else:
+            unit.id = None
+            units.append(unit)
+    default = _text(g("standart birlik")).lower()
+    if default:
+        for u in units:
+            u.is_default = u.name.lower() == default
+        if not any(u.is_default for u in units):
+            raise RowError("Standart birlik ro‘yxatda yo‘q")
     return [UnitIn.model_validate(u.model_dump()) for u in units]  # chegaralar qayta tekshiriladi
 
 
-async def _find_product(session, name: str, code: str, barcode: str) -> Product | None:
-    product = None
-    if barcode:
-        product = await session.scalar(select(Product).join(Barcode).where(Barcode.code == barcode))
-    if product is None and code:
-        product = await session.scalar(select(Product).where(func.lower(Product.code) == code.lower()))
-    if product is None:
-        product = await session.scalar(
-            select(Product)
-            .where(func.lower(Product.name) == name.lower())
-            .order_by(Product.is_active.desc(), Product.id)
-            .limit(1)
-        )
-    return product
+async def _find_product(session, name: str, code: str, codes: list[str]) -> Product | None:
+    # Kuchli identifikatorlar bir-biriga zid bo‘lsa, boshqa tovarni qayta yozmaymiz.
+    ids = set(await session.scalars(select(Barcode.product_id).where(Barcode.code.in_(codes)))) if codes else set()
+    if code:
+        ids.update(await session.scalars(select(Product.id).where(func.lower(Product.code) == code.lower())))
+    if len(ids) > 1:
+        raise RowError("Kod va shtrix-kodlar boshqa-boshqa tovarlarga tegishli")
+    if ids:
+        product = await session.get(Product, ids.pop())
+        if code and product.code and product.code.lower() != code.lower():
+            raise RowError("Shtrix-kod boshqa ichki kodga tegishli")
+        return product
+    matches = list(await session.scalars(select(Product).where(func.lower(Product.name) == name.lower())))
+    if code:
+        matches = [p for p in matches if not p.code]
+    if codes:
+        matches = [p for p in matches if not p.barcodes]
+    if len(matches) > 1:
+        raise RowError("Bir nomda bir nechta tovar bor. Kod yoki shtrix-kodni ko‘rsating")
+    return matches[0] if matches else None
 
 
+@router.post("/products/import/preview")
 @router.post("/products/import")
-async def products_import(session: Session, request: Request, me: Me, file: UploadFile = File(...)):
+async def products_import(
+    session: Session, request: Request, me: Me, file: UploadFile = File(...), preview: bool = False,
+):
     """Excel'dan tovarlar. Mavjud tovarda faqat to'ldirilgan kataklar yangilanadi; qoldiq faqat omborga hali
     kirmagan tovarga boshlang'ich qoldiq bo'lib yoziladi (eksport qilingan fayl qayta yuklansa, ombor ikki barobar
     bo'lib ketmaydi)."""
+    preview = preview or request.url.path.rstrip("/").endswith("/preview")
     data = await file.read(MAX_IMPORT_FILE + 1)
     if len(data) > MAX_IMPORT_FILE:
         raise HTTPException(413, "Fayl 10 MB dan katta")
@@ -1121,6 +1219,7 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
         raise HTTPException(422, str(e)) from e
     if not rows:
         raise HTTPException(422, "Faylda tovarlar roʻyxati topilmadi: tovar nomlari yozilgan ustun boʻlsin")
+    me = await revalidate(session, me)
     cfg = await store.get(session, "tax")
     default_vat = int(cfg["vatRate"]) if cfg["regime"] in ("vat", "vat_simple") else 0
     cats = {c.name.lower(): c for c in await session.scalars(select(Category))}
@@ -1128,6 +1227,9 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
     created = updated = skipped_stock = 0
     errors: list[str] = []
     opening: list[dict] = []
+    pending_base: dict[int, str] = {}
+    warnings = []
+    seen_batches = set()
     for r in rows:
         i = r["#"]
         g = _cells(r)
@@ -1136,16 +1238,27 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
             errors.append(f"{i}-qator: nomi yo'q")
             continue
         try:
-            code, barcode = _text(g("kod")), _text(g("shtrix-kod", "barcode"))
-            product = await _find_product(session, name, code, barcode)
+            code = _text(g("kod"))
+            codes = [c.strip() for c in re.split(r"[,;|]", _text(g("shtrix-kod"))) if c.strip()]
+            if len(codes) > 100:
+                raise RowError("Bitta tovarda 100 tadan ko‘p shtrix-kod bor")
+            product = await _find_product(session, name, code, codes)
             qty = _int(g("qoldiq"), "Qoldiq") or 0
-            cost = _int(g("kirim narxi (asosiy birlik)", "kirim narxi"), "Kirim narxi") or 0
+            cost_cell = g("kirim narxi (asosiy birlik)")
+            cost = _num(cost_cell, "Kirim narxi") or 0
+            batch_no = _text(g("partiya"))
+            if len(batch_no) > 60:
+                raise RowError("Partiya raqami 60 belgidan uzun")
+            if qty and (not product or product.id not in stocked) and cost != int(cost):
+                raise RowError("Boshlang‘ich kirim narxini butun so‘mda kiriting")
             expiry = _date(g("yaroqlilik muddati", "muddati"))
             if qty < 0 or cost < 0:
                 raise RowError("Qoldiq va kirim narxi manfiy bo'lmasin")
             if qty > 100_000_000 or cost > MAX_PRICE:
                 raise RowError("Qoldiq yoki kirim narxi juda katta")
 
+            if qty * cost > ops.MAX_MONEY:
+                raise RowError("Qoldiq qiymati ruxsat etilgan summadan oshdi")
             async with session.begin_nested():
                 is_new = product is None
                 if product is None:
@@ -1154,10 +1267,16 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
                     await session.flush()
                 await session.refresh(product, ["units", "barcodes", "category"])
                 units = _import_units(None if is_new else product, g)
-                unit_names = {u.id: u.name for u in product.units}
-                barcodes = [BarcodeIn(code=b.code, unit=unit_names.get(b.unit_id)) for b in product.barcodes]
-                if barcode and barcode not in {b.code for b in barcodes}:
-                    barcodes.append(BarcodeIn(code=barcode))
+                unit_names = {u.id: u.name for u in units if u.id}
+                by_code = {b.code: unit_names.get(b.unit_id) for b in product.barcodes}
+                links = _structured(g("shtrix-kod birliklari"), dict, "Shtrix-kod birliklari")
+                for barcode in codes:
+                    by_code.setdefault(barcode, None)
+                for barcode, unit in links.items():
+                    if barcode not in by_code or unit not in {u.name for u in units}:
+                        raise RowError("Shtrix-kod yoki unga biriktirilgan birlik topilmadi")
+                    by_code[barcode] = unit
+                barcodes = [BarcodeIn(code=b, unit=u) for b, u in by_code.items()]
                 cat_name, category_id = _text(g("kategoriya")), product.category_id
                 if cat_name:
                     cat = cats.get(cat_name.lower())
@@ -1170,8 +1289,12 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
                 def keep(value, old):
                     return old if value in (None, "") else value
 
-                animals = [a.strip() for a in _text(g("hayvonlar")).split(",") if a.strip()]
+                animals = g("hayvonlar")
+                if not isinstance(animals, list):
+                    animals = [a.strip() for a in re.split(r"[,;|]", _text(animals)) if a.strip()]
                 ikpu = _text(g("ikpu"))
+                if isinstance(g("ikpu"), (float, int)) and len(ikpu) > 15:
+                    raise RowError("IKPU raqamini aniqlik yo‘qolmasligi uchun Excelda matn shaklida kiriting")
                 if ikpu.isdigit() and 15 <= len(ikpu) < 17:  # Excel boshidagi nollarni tashlab yuborgan
                     ikpu = ikpu.zfill(17)
                 vat = _int(g("qqs %"), "QQS %")
@@ -1189,25 +1312,29 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
                     ikpu_code=keep(ikpu, product.ikpu_code or ""),
                     package_code=keep(_text(g("qadoq kodi")), product.package_code or ""),
                     vat_rate=vat if vat is not None else (default_vat if is_new else product.vat_rate),
-                    marked=bool(product.marked),
-                    prescription=bool(product.prescription),
-                    storage=product.storage or "",
+                    marked=_flag(g("markirovka"), product.marked, "Markirovka"),
+                    prescription=_flag(g("retsept"), product.prescription, "Retsept"),
+                    storage=keep(_text(g("saqlash")), product.storage or ""),
                     min_stock=keep(_int(g("min qoldiq"), "Min qoldiq"), product.min_stock or 0),
-                    note=product.note or "",
-                    is_active=True if is_new else product.is_active,
-                    # Excel'da ustuni yo'q maydonlar — tovarda borligicha qoladi
-                    registration_no=product.registration_no or "",
-                    country=product.country or "",
-                    dosage_form=product.dosage_form or "",
-                    storage_min=product.storage_min,
-                    storage_max=product.storage_max,
-                    withdrawal_meat=product.withdrawal_meat,
-                    withdrawal_milk=product.withdrawal_milk,
-                    non_returnable=bool(product.non_returnable),
+                    note=keep(_text(g("izoh")), product.note or ""),
+                    is_active=_flag(g("faol"), True if is_new else product.is_active, "Faol"),
+                    registration_no=keep(_text(g("guvohnoma")), product.registration_no or ""),
+                    country=keep(_text(g("mamlakat")), product.country or ""),
+                    dosage_form=keep(_text(g("dori shakli")), product.dosage_form or ""),
+                    storage_min=keep(_int(g("minimal harorat"), "Minimal harorat"), product.storage_min),
+                    storage_max=keep(_int(g("maksimal harorat"), "Maksimal harorat"), product.storage_max),
+                    withdrawal_meat=keep(_int(g("go‘sht kutish kunlari"), "Go‘sht"), product.withdrawal_meat),
+                    withdrawal_milk=keep(_int(g("sut kutish kunlari"), "Sut"), product.withdrawal_milk),
+                    non_returnable=_flag(g("qaytarilmaydi"), product.non_returnable, "Qaytarilmaydi"),
                     allow_duplicate=True,  # import nom bo'yicha mavjud tovarni topadi; topilmasa — yangi
                     units=units,
                     barcodes=barcodes,
                 )
+                if product.id in pending_base and pending_base[product.id] != payload.base_unit:
+                    raise RowError("Avvalgi qatordan asosiy birlik farq qiladi")
+                batch_key = (product.id, batch_no, expiry, qty, cost)
+                if qty and batch_key in seen_batches:
+                    raise RowError("Aynan shu qoldiq takrorlangan. Partiya raqami va miqdorini tekshiring")
                 await _apply(session, product, payload, creating=is_new)
                 await session.flush()
             if cat_name:
@@ -1224,20 +1351,29 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
             field = ".".join(str(x) for x in first["loc"])
             errors.append(f"{i}-qator ({name[:60]}): {field} — {first['msg']}")
             continue
+        if is_new and not any(u.price for u in units):
+            warnings.append(f"{i}-qator · {name}: sotish narxi 0. Kassada sotishdan oldin narxni tekshiring")
         if qty > 0 and product.id in stocked:
             skipped_stock += 1
+            warnings.append(f"{i}-qator · {name}: ombor tarixi bor, qoldiq o‘zgarmadi. Yangi partiyani Kirimlar orqali kiriting")
         elif qty > 0:
+            seen_batches.add(batch_key)
+            pending_base[product.id] = payload.base_unit
+            if cost_cell is None:
+                warnings.append(f"{i}-qator · {name}: kirim narxi yo‘q, tannarx 0 bo‘ladi")
             opening.append(
                 {
                     "product_id": product.id,
                     "unit_name": payload.base_unit,
                     "factor": 1,
                     "qty": qty,
-                    "cost": cost,
+                    "cost": int(cost),
                     "expiry": expiry,
-                    "batch_no": _text(g("partiya"))[:60],
+                    "batch_no": batch_no,
                 }
             )
+        elif cost_cell is not None or expiry or batch_no:
+            warnings.append(f"{i}-qator · {name}: qoldiqsiz partiya, muddat va kirim narxi saqlanmaydi")
     purchase_number = None
     if opening:
         p = await ops.create_opening_purchase(session, opening, me, note=f"Excel import: {file.filename}"[:300])
@@ -1249,16 +1385,23 @@ async def products_import(session: Session, request: Request, me: Me, file: Uplo
         (file.filename or "Excel")[:120],
         {"created": created, "updated": updated, "errors": len(errors), "doc": purchase_number},
     )
-    await session.commit()
+    if preview:
+        await session.rollback()
+    else:
+        await session.commit()
     return {
+        "preview": preview,
+        "rows": len(rows),
+        "stockRows": len(opening),
+        "warnings": warnings,
         "created": created,
         "updated": updated,
-        "errors": errors[:50],
+        "errors": errors,
         "errorsTotal": len(errors),
         "openingPurchase": purchase_number,
         "stockSkipped": skipped_stock,
         "columns": mapping,
-        "ignored": ignored[:30],
+        "ignored": ignored,
     }
 
 
@@ -1285,11 +1428,18 @@ async def products_export(
         s = stock.get(p.id, {"sellable": 0, "nearestExpiry": None})
         out.append(
             [
-                p.name, p.code or "", p.barcodes[0].code if p.barcodes else "", p.category.name if p.category else "",
+                p.name, p.code or "", "; ".join(b.code for b in p.barcodes), p.category.name if p.category else "",
                 p.manufacturer, p.active_substance, ", ".join(p.animals or []), p.base_unit, base.price if base else 0,
                 pack.name if pack else "", pack.factor if pack else "", pack.price if pack else "",
                 p.ikpu_code, p.package_code, p.vat_rate, p.min_stock, s["sellable"], round(costs.get(p.id, 0), 2),
                 s["nearestExpiry"], "",
+                p.country, p.dosage_form, p.registration_no, p.storage, p.storage_min, p.storage_max,
+                p.withdrawal_meat, p.withdrawal_milk, int(p.marked), int(p.prescription), int(p.non_returnable), p.note,
+                int(p.is_active), next((u.name for u in p.units if u.is_default), p.base_unit),
+                json.dumps([{"name": u.name, "factor": u.factor, "price": u.price}
+                            for u in p.units if u.factor > 1 and u != pack], ensure_ascii=False) if len(p.units) > 2 else "",
+                json.dumps({b.code: u.name for b in p.barcodes for u in p.units if b.unit_id == u.id},
+                           ensure_ascii=False) if any(b.unit_id for b in p.barcodes) else "",
             ]
         )  # fmt: skip
     return await xlsx.download("tovarlar.xlsx", "Tovarlar", IMPORT_COLUMNS, out)

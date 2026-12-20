@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     debug: bool = False
     # /docs, /redoc va /openapi.json (API tuzilmasi) — faqat ishlab chiquvchi uchun, ataylab yoqilganda
     api_docs: bool = False
+    # Ta’sischi yolg‘iz ishlaydigan aptekada maosh vedomosti va unga bog‘liq hisobotlar yuritilmaydi.
+    payroll_enabled: bool = False
     # Bitta apteka uchun SQLite yetarli va ishonchli (server apteka kompyuterida ishlaydi).
     # Xohlasa: DATABASE_URL=postgresql+asyncpg://user:pass@localhost/aptekapos
     database_url: str = "sqlite+aiosqlite:///./aptekapos.db"

@@ -1,0 +1,76 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ubox POS 2.4.0 · Tekshiruv</title>
+<style>
+*{box-sizing:border-box;overflow-wrap:anywhere}body{background:#f5f6f8;color:#172235;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0}main{max-width:1040px;margin:auto;padding:32px 20px 80px}header{background:#133660;color:white;padding:clamp(22px,4vw,44px);border-radius:22px}h1,h2{letter-spacing:-.025em;line-height:1.2;margin:0 0 16px}h1{font-size:clamp(28px,4vw,44px)}h2{font-size:clamp(21px,3vw,26px)}section{background:white;border:1px solid #e3e7ed;border-radius:20px;padding:clamp(20px,3vw,34px);margin-top:20px}p:last-child{margin-bottom:0}a{color:#075eb9}header a{color:#b6e4ff}figure{margin:22px 0 0}figcaption{font-size:14px;padding-top:5px;color:#505f74}img{width:100%;display:block;border:1px solid #d4dae2;border-radius:10px}b{font-weight:600}nav{display:flex;flex-wrap:wrap;gap:5px 20px;margin:20px 0;font-size:14px}nav a{text-decoration:none}section:target{border-color:#2673c9}@media print{main{padding:0}section{break-inside:avoid}nav{display:none}}
+</style></head><body><main><header>
+<h1>Ubox POS 2.4.0 · Tekshiruv hisoboti</h1>
+<p>2026-yil 20-dekabr · Veterinariya aptekasi · Windows x64</p>
+<p>2.4.0 versiyasiga <a href="docs/UBOX-2.3.0.md">Telegram orqali kirish, shaxsiy parol va 36 ustunli import</a> ham kiradi. <a href="AUDIT-2026-12-19.md">Oldingi auditdagi 73 ta band</a> alohida saqlangan. Ushbu hisobot keyingi 13 ta talab va qayta tekshiruvda topilgan muammolarni qamrab oladi.</p>
+</header><nav><a href="#p1">01 · Komissiya va chek</a><a href="#p2">02 · Kassa ko‘rinishi</a><a href="#p3">03 · Bosh sahifa</a><a href="#p4">04 · Smena oynasi va chop etish</a><a href="#p5">05 · Yetkazib beruvchilar va inventarizatsiya</a><a href="#p6">06 · Pul va xarajatlar</a><a href="#p7">07 · Hisobotlar va solishtirish</a><a href="#p8">08 · Ta’sischi rejimi</a><a href="#p9">09 · Hujjatlarni ko‘rish</a><a href="#p10">10 · Zaxira va tiklash</a><a href="#p11">11 · Kirim, chiqim va qaytarish</a><a href="#p12">12 · Qayta tekshiruv</a><a href="#p13">13 · Joylashuv va foydalanish</a><a href="#p14">O‘rnatishdan oldin</a><a href="#p15">Windows paketi</a></nav>
+<section id="p1"><h2>01 · Komissiya va chek</h2>
+<p>Avval karta va o‘tkazma komissiyasi asosan bankka topshirish paytida hisoblangan. Endi to‘lov oynasida stavka, ushlanma va bankka tushishi kutilayotgan summa ko‘rinadi. Chekda savdo paytidagi stavka saqlanadi. Qayta chop etilganda keyingi sozlamalar uni o‘zgartirmaydi. Apteka komissiyasi xaridordan olinadigan summani oshirmaydi.</p>
+<p>Tekshiruvda 25 000 so‘m karta savdosiga 1,5% qo‘llandi. Komissiya 375 so‘m, bankka kutilgan tushum 24 625 so‘m chiqdi. Aralash to‘lovda 20 000 so‘mning 1,25 foizi va 21 900 so‘mning 2,5 foizi alohida yaxlitlandi. Jami kutilgan ushlanma 798 so‘m bo‘ldi. Bank ko‘chirmasi bo‘yicha 797 so‘m kiritilganda xarajatga 797 so‘m bir marta yozildi.</p>
+<figure><a href="docs/ubox-2.4.0/fee.png"><img loading="lazy" alt="To‘lov" src="docs/ubox-2.4.0/fee.png"></a><figcaption>To‘lov</figcaption></figure> <figure><a href="docs/ubox-2.4.0/fee-receipt.png"><img loading="lazy" alt="Chek" src="docs/ubox-2.4.0/fee-receipt.png"></a><figcaption>Chek</figcaption></figure>
+</section>
+<section id="p2"><h2>02 · Kassa ko‘rinishi</h2>
+<p><b>Sozlamalar → Kassa → Tovarlarni tez tanlash</b> orqali avtomatik ko‘rinish, ro‘yxat yoki 2–6 ustun tanlanadi. Bir sahifada 12, 24, 48 yoki 96 ta tovar chiqarish mumkin. Rasmni o‘chirsa bo‘ladi. Kassada guruh, nom, yangilik, qoldiq va narx bo‘yicha tanlash bor. Tor oynada ustunlar soni kamayadi. Qoldiq va narx sotish uchun yetarli birlik bo‘yicha tekshiriladi.</p>
+<figure><a href="docs/ubox-2.4.0/pos-settings.png"><img loading="lazy" alt="Sozlamalar" src="docs/ubox-2.4.0/pos-settings.png"></a><figcaption>Sozlamalar</figcaption></figure> <figure><a href="docs/ubox-2.4.0/pos-two.png"><img loading="lazy" alt="Ikki ustun" src="docs/ubox-2.4.0/pos-two.png"></a><figcaption>Ikki ustun</figcaption></figure> <figure><a href="docs/ubox-2.4.0/pos-list.png"><img loading="lazy" alt="Ro‘yxat" src="docs/ubox-2.4.0/pos-list.png"></a><figcaption>Ro‘yxat</figcaption></figure>
+</section>
+<section id="p3"><h2>03 · Bosh sahifa</h2>
+<p>Pul qoldig‘i kartasi bevosita grafik ostiga o‘tdi. Ochiq smena va oy ko‘rsatkichlari yonma-yon ustunda joylashdi. Naqd pul, bank va tranzit alohida ko‘rsatiladi. 5710 hisobidagi pul hali bank hisobiga tushmagan.</p>
+<figure><a href="docs/ubox-2.4.0/dashboard-balances.png"><img loading="lazy" alt="Grafik va pul qoldig‘i" src="docs/ubox-2.4.0/dashboard-balances.png"></a><figcaption>Grafik va pul qoldig‘i</figcaption></figure>
+</section>
+<section id="p4"><h2>04 · Smena oynasi va chop etish</h2>
+<p>X yoki Z hisobot, to‘liq hisobot, tovarlar va barcha cheklar uchun alohida ko‘rish oynasi ochiladi. Undan PDF saqlash va printerga yuborish mumkin. Printer topilmasa sabab chiqadi. 500 tadan ko‘p chek bo‘lsa keyingi sahifalar ham so‘raladi. Qaytarilgan yoki bekor qilingan chek nusxasida holat yoziladi.</p>
+<p>To‘rtta tugma sinovda to‘rtta turli mazmun ochdi. Chrome orqali to‘rtta PDF yaratildi. Elektron printer ko‘prigining muvaffaqiyatli saqlash va printer yo‘q holatlari taqlid qilindi. Qog‘ozga chiqarish haqiqiy printerda tekshirilmadi.</p>
+<figure><a href="docs/ubox-2.4.0/shift-full.png"><img loading="lazy" alt="To‘liq hisobot" src="docs/ubox-2.4.0/shift-full.png"></a><figcaption>To‘liq hisobot</figcaption></figure> <figure><a href="docs/ubox-2.4.0/shift-receipts.png"><img loading="lazy" alt="Cheklar" src="docs/ubox-2.4.0/shift-receipts.png"></a><figcaption>Cheklar</figcaption></figure>
+</section>
+<section id="p5"><h2>05 · Yetkazib beruvchilar va inventarizatsiya</h2>
+<p>Yetkazib beruvchining boshlang‘ich qarzi, kirimi, bekor qilingan amallari, to‘lovi, qaytarimi va bo‘nagi ajratildi. Tarixdagi avvalgi qator chegaralari olib tashlandi. Sanoqda tahrir boshlangan vaqtdagi qoldiq saqlanadi. Shu orada sotuv bo‘lsa, tizim qayta sanashni so‘raydi. Kasr miqdorni tasodifan o‘n baravar oshirib yuborish bartaraf etildi.</p>
+<p>Yetti partiya sanaldi va hujjat yopildi. Ochiq sanoqdagi partiyani bekor qilish hamda bekor qilingan kirimdan QQSni ikkinchi marta yechish holatlari uchun testlar qo‘shildi.</p>
+<figure><a href="docs/ubox-2.4.0/supplier.png"><img loading="lazy" alt="Yetkazib beruvchi" src="docs/ubox-2.4.0/supplier.png"></a><figcaption>Yetkazib beruvchi</figcaption></figure> <figure><a href="docs/ubox-2.4.0/closed-count.png"><img loading="lazy" alt="Yopilgan sanoq" src="docs/ubox-2.4.0/closed-count.png"></a><figcaption>Yopilgan sanoq</figcaption></figure>
+</section>
+<section id="p6"><h2>06 · Pul va xarajatlar</h2>
+<p>Amallarga sabab va asos hujjati raqamini yozish, shu ma’lumotlar bo‘yicha qidirish, kirim va chiqim tafsilotlarini ko‘rish mumkin. Takroriy so‘rovlarni tanish qo‘shildi. Kassir o‘z smenasi qutisida mavjud naqd puldan ortiq xarajat kirita olmaydi. Asos hujjati raqami ixtiyoriy. Tashqi dalilni foydalanuvchi kiritadi.</p>
+<p>Sinovda 20 000 so‘m kirim va 3 500 so‘m chiqimdan keyin ham naqd pul, ham smena qoldig‘i 16 500 so‘mga ko‘paydi. Xarajat CH-24-01 raqami orqali topildi.</p>
+<figure><a href="docs/ubox-2.4.0/cash-proof.png"><img loading="lazy" alt="Hujjat bo‘yicha qidirish" src="docs/ubox-2.4.0/cash-proof.png"></a><figcaption>Hujjat bo‘yicha qidirish</figcaption></figure>
+</section>
+<section id="p7"><h2>07 · Hisobotlar va solishtirish</h2>
+<p>Kassa, bank va tranzit orasidagi ichki o‘tkazmalar tashqi daromad yoki xarajatga ikki marta yozilmaydi. Komissiya, bo‘nak, mijoz qaytarimi va hisobdan chiqarilgan qarzlar bo‘yicha jamlar tekshirildi. Muddati o‘tgan tovarlar sotiladigan qoldiqdan ajratildi. Inventarizatsiya holatlari, xarid qaytarimi va eksportdagi tannarx yaxlitlashi tuzatildi.</p>
+<p>Ikki partiyaning har birida 2,50 so‘mlik bitta birlik qolganda, ombor qiymati va eksport bir xil partiya qoidasi bilan hisoblanadi. 201 ta chek va 201 ta to‘lov bo‘lgan mijoz uchun ham tarixning to‘liq jamlari tekshirildi. PDF yaratuvchida bir jadvalga 5 000 qator chegarasi bor. Kattaroq tarix uchun to‘liq eksportdan foydalaning.</p>
+</section>
+<section id="p8"><h2>08 · Ta’sischi rejimi</h2>
+<p>Ish haqi menyusi va yangi maosh, avans, xodim qarzi, ish haqiga oid soliq hamda hujjat amallari standart rejimda o‘chirildi. Mavjud tarixiy yozuvlar va qoldiqlar saqlandi. Xodimlar bo‘limi tizimga kirish huquqlarini boshqarish uchun qolgan. Ta’sischining shaxsiy amallari va dividendlar alohida yuritiladi.</p>
+</section>
+<section id="p9"><h2>09 · Hujjatlarni ko‘rish</h2>
+<p>Ko‘z belgisi orqali hujjat ilovaning o‘zida ochiladi. X yoki Escape uni yopadi. Rasm va PDF asl ko‘rinishda, Word va ODT matn sifatida, Excel jadval sifatida, ZIP tarkibidagi fayllar ro‘yxat sifatida ko‘rsatiladi. Excel formulalari matn bo‘lib ko‘rinadi. Murakkab, eski yoki parol bilan himoyalangan fayllarda asl joylashuvni to‘liq tiklash kafolatlanmaydi. Asl faylni yuklab olish tugmasi saqlangan.</p>
+<figure><a href="docs/ubox-2.4.0/doc-popup.png"><img loading="lazy" alt="Hujjat oynasi" src="docs/ubox-2.4.0/doc-popup.png"></a><figcaption>Hujjat oynasi</figcaption></figure>
+</section>
+<section id="p10"><h2>10 · Zaxira va tiklash</h2>
+<p><b>Sozlamalar → Zaxira va tiklash</b> bo‘limida nusxa olish, mahalliy tarixni ko‘rish, hujjatlar bilan ZIP yuklash va faylni avval tekshirish mumkin. Windows menyusi ham shu tekshiruvdan o‘tadi. Baza tuzilishi, faol ega, bog‘lanishlar, nazorat yig‘indisi va biriktirilgan hujjatlar tekshiriladi. Tiklashda boshqa API amallari vaqtincha cheklanadi. Oldingi baza alohida saqlanadi.</p>
+<p>Sinovlar buzilgan arxiv va hujjatni rad etish, bir xil o‘lchamdagi shikastlangan faylni tiklash, ruxsatsiz foydalanuvchini cheklash va sxemani yangilash uzilganda oldingi bazaga qaytishni qamradi. Yangi kompyuterga <b>to‘liq ZIP</b> olib o‘ting. Yolg‘iz DB fayli bilan hujjatlar yetishmasligi mumkin.</p>
+<figure><a href="docs/ubox-2.4.0/backup-verify.png"><img loading="lazy" alt="Tiklashdan oldingi tekshiruv" src="docs/ubox-2.4.0/backup-verify.png"></a><figcaption>Tiklashdan oldingi tekshiruv</figcaption></figure>
+</section>
+<section id="p11"><h2>11 · Kirim, chiqim va qaytarish</h2>
+<p>Qabul qilingan tovar, bekor qilingan kirim, qaytarish, xarajat QQS va partiya bo‘yicha qiymat bog‘liqligi tekshirildi. Amaldagi pul maydonlari butun so‘mda ishlaydi. Kasrli tannarx partiya qiymati o‘zgarishi orqali hisoblanadi. Ilovaga kasrli pul kiritish imkoniyati qo‘shilmadi.</p>
+</section>
+<section id="p12"><h2>12 · Qayta tekshiruv</h2>
+<p>• Backendda 144 ta va botda 47 ta avtomatik test o‘tdi. Jami 191 ta.</p>
+<p>• TypeScript, ESLint, Ruff va Windows uchun statik panel yig‘ilishi tekshirildi.</p>
+<p>• Chrome’da 1440 va 375 piksel kengliklarda 48 ta sahifa va oyna holati sinovdan o‘tdi. Keyin smena, xarajat, to‘lov, hujjat, yetkazib beruvchi, inventarizatsiya va tiklash bo‘yicha alohida amallar bajarildi.</p>
+<p>• Uchta mustaqil qayta tekshiruvda topilgan xatolar bo‘yicha kod va regressiya testlari yangilandi.</p>
+<p>• Sinov ma’lumotlari alohida SQLite bazalariga yozildi. Ishchi bazaga savdo kiritilmadi va undan tiklash sinovi uchun foydalanilmadi.</p>
+</section>
+<section id="p13"><h2>13 · Joylashuv va foydalanish</h2>
+<p>Asosiy qiymat, sarlavha va izoh alohida o‘lchamlarda ko‘rsatiladi. Uzun summalar va izohlar sig‘magan joyda yangi qatorga tushadi. Modal oynalarning pastki qismidagi amallar va xato xabarlari klaviatura bilan ham tekshirildi. Avtomatik tekshiruvlar barcha ekran va qurilmalarda xatolik bo‘lmasligini kafolatlamaydi.</p>
+</section>
+<section id="p14"><h2>O‘rnatishdan oldin</h2>
+<p>To‘liq ZIP zaxira oling. Ishchi smenadagi amallarni yakunlang va ilovani yoping. Yangilashdan so‘ng kassa, bank, tranzit, ombor va qarzlar qoldig‘ini tekshiring. Eski cheklarda stavka saqlanmagan bo‘lsa tarixiy komissiya o‘ylab topilmaydi. Avvalgi versiyadan qolgan ochiq tranzitga amaldagi stavka qo‘llanishi mumkin. Bank ko‘chirmasi bilan solishtiring.</p>
+<p>Telegram tasdig‘i sinov javobi bilan tekshirildi. Asl muammoli import fayli berilmaganligi sababli sun’iy Excel va CSV ishlatildi. Tashqi bank, fiskal qurilma, Telegram akkaunti va jismoniy printer bilan jonli sinov o‘tkazilmadi.</p>
+</section>
+<section id="p15"><h2>Windows paketi</h2>
+<p>UboxPOS-Setup-2.4.0.exe · Windows x64 · 177 728 522 bayt. O‘rnatuvchi va yuklash papkasidagi nusxa solishtirildi. Yuklash xizmati 2.4.0 versiyasini qaytardi. Sertifikat sozlanmagani sababli o‘rnatuvchi raqamli imzosiz. Windows ogohlantirishi mumkin.</p>
+<p>SHA-256 · 16906746F0609CA6388A5F408EE1999F8B31439580B5473AEB48D7A07427EA45</p>
+<p>Paketdagi server va panel alohida bazada ishga tushirildi. Kirish, bosh sahifa, kassa, hisobot, hujjat, sozlama va pul sahifalari Chrome’da tekshirildi. Bosh sahifa, kassa va hisobotlarda uzun summalar 320, 375, 768, 1024 va 1440 pikselda sinovdan o‘tdi.</p>
+<p>Ikki qatorli CSV faylni avval ko‘rishda baza o‘zgarmadi. Tasdiqlangach bitta tovar qoldiq bilan qo‘shildi. Noaniq narxli ikkinchi qator uchun xato ko‘rsatildi. 36 ustunli Excel shabloni ochildi. Savdo takror yuborilganda chek takrorlanmadi. Stavka o‘zgargach, oldingi chekdagi komissiya o‘zgarmadi. ZIP tekshiruvida 8 ta tovar, 8 ta savdo, 1 ta mijoz va 1 ta hujjat qaytdi. Yakuniy hisob tekshiruvi tafovut topmadi.</p>
+<p>Sinov uchun kompyuterdagi amaldagi dastur almashtirilmadi. Windows o‘rnatuvchisining o‘zi ishga tushirilmadi.</p>
+</section></main></body></html>

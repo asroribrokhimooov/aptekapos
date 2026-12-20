@@ -134,13 +134,14 @@ async def purchases(
     lines: bool = False,  # PDF/chek uchun: qatorlari bilan
 ):
     start, end, _, _ = period(date_from, date_to, 90)
-    stmt = select(Purchase).where(Purchase.created_at >= start, Purchase.created_at < end)
+    effective = func.coalesce(Purchase.posted_at, Purchase.created_at)
+    stmt = select(Purchase).where(effective >= start, effective < end)
     if supplier_id:
         stmt = stmt.where(Purchase.supplier_id == supplier_id)
     if status:
         stmt = stmt.where(Purchase.status == status)
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
-    rows = await session.scalars(stmt.order_by(Purchase.id.desc()).offset((page - 1) * size).limit(size))
+    rows = await session.scalars(stmt.order_by(effective.desc(), Purchase.id.desc()).offset((page - 1) * size).limit(size))
     return {"total": total, "items": [purchase_out(p, full=lines) for p in rows]}
 
 

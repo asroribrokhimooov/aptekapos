@@ -269,7 +269,6 @@ const REF_TYPES: Record<string, string> = {
   return: "Qaytarish",
   purchase: "Kirim",
   cash: "Pul",
-  payroll: "Ish haqi",
   tax: "Soliq",
   writeoff: "Hisobdan chiqarish",
   count: "Inventarizatsiya",

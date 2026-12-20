@@ -41,7 +41,7 @@ def verify(path: Path) -> str:
 
 
 async def make(prefix: str = MANUAL) -> Path:
-    dest = folder() / f"{prefix}-{now():%Y%m%d-%H%M%S}.db"
+    dest = folder() / f"{prefix}-{now():%Y%m%d-%H%M%S}-{time.time_ns()}.db"
     # Avval vaqtinchalik nomga: yarim yozilgan fayl (disk to'lsa, kompyuter o'chsa) nusxa bo'lib ko'rinmasin
     tmp = dest.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
@@ -52,24 +52,22 @@ async def make(prefix: str = MANUAL) -> Path:
             await conn.exec_driver_sql("VACUUM INTO ?", (tmp.as_posix(),))
         result = await asyncio.to_thread(verify, tmp)
         if result != "ok":
-            log.error("Zaxira nusxa tekshiruvi: %s — bazaning o'zi shikastlangan bo'lishi mumkin", result)
+            raise RuntimeError(f"Zaxira nusxa yaxlitligi tekshiruvdan o‘tmadi: {result}")
+        from app import docstore, restore
+
+        await asyncio.to_thread(docstore.mirror)
+        await asyncio.to_thread(restore.check_files, tmp, tmp)
         os.replace(tmp, dest)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    try:
-        from app import docstore
-
-        await asyncio.to_thread(docstore.mirror)  # hujjat fayllari ham zaxira papkasiga
-    except Exception:
-        log.exception("Hujjat fayllarini zaxira papkasiga ko'chirib bo'lmadi")
     return dest
 
 
 def referenced_docs(db: Path) -> list[str]:
     """Zaxira bazasidagi hujjatlar ishlatadigan fayl xeshlari."""
     try:
-        with closing(sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)) as c:
+        with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as c:
             return [r[0] for r in c.execute("SELECT DISTINCT sha256 FROM documents WHERE sha256 <> ''")]
     except sqlite3.DatabaseError:
         return []

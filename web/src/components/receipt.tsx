@@ -20,9 +20,9 @@ export function PrintArea({ children, width = 80 }: { children: React.ReactNode;
 }
 
 const Row = ({ left, right, bold }: { left: React.ReactNode; right: React.ReactNode; bold?: boolean }) => (
-  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontWeight: bold ? 700 : 400 }}>
-    <span>{left}</span>
-    <span style={{ whiteSpace: "nowrap" }}>{right}</span>
+  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", columnGap: 8, fontWeight: bold ? 700 : 400 }}>
+    <span style={{ overflowWrap: "anywhere" }}>{left}</span>
+    <span style={{ marginLeft: "auto", textAlign: "right", overflowWrap: "anywhere" }}>{right}</span>
   </div>
 );
 
@@ -32,6 +32,7 @@ const Dots = () => <div style={{ borderTop: "1px dotted #000", margin: "7px 0" }
 
 export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Settings | null; copy?: boolean }) {
   const ph = settings?.pharmacy;
+  const status = receiptStatus(sale);
   const paid = [
     sale.receivedCash > 0 && (["Naqd", sale.receivedCash] as const),
     sale.paidCard > 0 && (["Karta", sale.paidCard] as const),
@@ -41,6 +42,7 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
   return (
     <div style={{ letterSpacing: "0.02em" }}>
       {copy && <div style={{ textAlign: "center", fontSize: "0.9em" }}>— NUSXA —</div>}
+      {status && <div style={{ textAlign: "center", fontWeight: 700, textTransform: "uppercase" }}>{status}</div>}
       <div style={{ textAlign: "center", fontWeight: 700, fontSize: "1.3em", letterSpacing: "0.06em", textTransform: "uppercase", marginTop: 2 }}>{ph?.name || "Veterinariya aptekasi"}</div>
       <div style={{ textAlign: "center", fontSize: "0.92em", marginTop: 2 }}>
         {[ph?.address, `#${sale.number}`].filter(Boolean).join(", ")}
@@ -76,10 +78,29 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
       {sale.change > 0 && <Row left="Qaytim" right={formatNumber(sale.change)} />}
       {sale.paidCredit > 0 && sale.customerDebt !== null && <Row left="Umumiy qarzingiz" right={formatNumber(sale.customerDebt)} />}
       <div style={{ height: 8 }} />
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 14, fontWeight: 700, fontSize: "1.2em" }}>
-        <span>Jami</span>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", columnGap: 14, fontWeight: 700, fontSize: "1.2em" }}>
+        <span>{status ? "Dastlabki jami" : "Jami"}</span>
         <span>{formatNumber(sale.total)} so&apos;m</span>
       </div>
+      {status && (
+        <>
+          <Row left={sale.status === "void" ? "Bekor qilingan" : "Qaytarilgan"} right={formatNumber(sale.returnedTotal)} />
+          <Row left="Sof savdo" right={formatNumber(sale.total - sale.returnedTotal) + " soʻm"} bold />
+        </>
+      )}
+      {sale.acquiring?.some((row) => row.rate > 0) && (
+        <div style={{ fontSize: "0.9em", overflowWrap: "anywhere" }}>
+          <Dots />
+          <div>Bank komissiyasi · apteka hisobidan</div>
+          {sale.acquiring.map((row) => (
+            <Row key={row.method} left={(row.method === "card" ? "Karta " : "Click/Payme ") + row.rate + "%"} right={formatNumber(row.fee)} />
+          ))}
+          {sale.acquiring.length > 1 && (
+            <Row left="Jami komissiya" right={formatNumber(sale.acquiring.reduce((n, row) => n + row.fee, 0))} />
+          )}
+          <Row left={status ? "Sotuv paytidagi bank tushumi (taxmin)" : "Kutilgan bank tushumi"} right={formatNumber(sale.acquiring.reduce((n, row) => n + row.amount - row.fee, 0))} />
+        </div>
+      )}
       <Dots />
       <div style={{ textAlign: "center", fontSize: "0.85em" }}>
         {formatDateTime(sale.createdAt)}
@@ -178,6 +199,13 @@ export function ReceiptsBatch({ sales, settings }: { sales: Sale[]; settings: Se
     </div>
   );
 }
+
+export const receiptStatus = (s: Sale) => {
+  if (s.status === "void") return "Bekor qilingan";
+  if (s.status === "returned") return "Toʻliq qaytarilgan";
+  if (s.status === "partial_return") return "Qisman qaytarilgan";
+  return "";
+};
 
 export const paymentSummary = (s: Sale) =>
   (["paidCash", "paidCard", "paidTransfer", "paidCredit"] as const)

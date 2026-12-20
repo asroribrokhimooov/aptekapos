@@ -2,15 +2,15 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronDown, ListOrdered, Printer, ReceiptText, ScrollText } from "lucide-react";
+import { ChevronDown, FileDown, ListOrdered, Printer, ReceiptText, ScrollText } from "lucide-react";
 import { api, type Paged, type Sale, type Shift } from "@/lib/api";
-import { printPage } from "@/lib/print";
+import { desktop, printError, printPage, savePdf } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { useData } from "@/lib/use-data";
 import { cn, formatDateTime, formatNumber, formatPrice, formatTime } from "@/lib/utils";
 import { Badge, Button, Card, Empty, ErrorNote, Loading, Modal, MoneyInput, PageHeader, Pager, Segmented, Stat, Table, Td, Th } from "@/components/ui";
 import { ShiftSummary } from "@/components/sale-tools";
-import { PrintArea, ReceiptsBatch, SaleReceipt, ShiftReceipt, paymentSummary } from "@/components/receipt";
+import { PrintArea, ReceiptsBatch, SaleReceipt, ShiftReceipt, paymentSummary, receiptStatus } from "@/components/receipt";
 
 export default function ShiftsPage() {
   return (
@@ -122,7 +122,20 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const { settings, can } = useSession();
   const finance = can("reports");
   const shift = useData(() => api.get<Shift>(`/api/shifts/${id}`), [id]);
-  const sales = useData(() => api.get<Paged<Sale>>("/api/sales", { shiftId: id, size: 500, lines: true }), [id]);
+  const sales = useData(async () => {
+    const items: Sale[] = [];
+    for (let page = 1; ; page++) {
+      const batch = await api.get<Paged<Sale>>("/api/sales", { shiftId: id, page, size: 500, lines: true });
+      items.push(...batch.items);
+      if (items.length >= batch.total) {
+        if (new Set(items.map(item => item.id)).size !== batch.total || items.length !== batch.total) {
+          throw new Error("Cheklar yangilandi. Smenani qayta oching.");
+        }
+        return { total: batch.total, items };
+      }
+      if (!batch.items.length) throw new Error("Barcha cheklar yuklanmadi. Smenani qayta oching.");
+    }
+  }, [id]);
   const [tab, setTab] = useState<"products" | "receipts">("products");
   const [job, setJob] = useState<PrintJob>(null);
   const [open, setOpen] = useState<number | null>(null);
@@ -130,10 +143,44 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
   const products = (s?.report?.products ?? []).filter((p) => p.netQty || p.returnedQty);
   const width = settings?.pos.receiptWidth ?? 80;
 
+  const [pending, setPending] = useState<"print" | "pdf" | null>(null);
+  const [notice, setNotice] = useState("");
+  const [failure, setFailure] = useState("");
   const print = (next: PrintJob) => {
+    setNotice("");
+    setFailure("");
     setJob(next);
-    window.setTimeout(printPage, 200);
   };
+  const title = job?.kind === "all" ? "Barcha cheklar" : job?.kind === "products" ? "Tovarlar roʻyxati" :
+    job?.kind === "full" ? "Toʻliq hisobot" : job?.kind === "sale" ? "Chek " + job.sale.number :
+    s?.status === "closed" ? "Z-hisobot" : "X-hisobot";
+  const output = async (action: "print" | "pdf") => {
+    if (pending || !s || !job) return;
+    setPending(action);
+    setNotice("");
+    setFailure("");
+    try {
+      if (action === "pdf") {
+        const saved = await savePdf("Smena-" + s.number + "-" + title);
+        if (saved && desktop()?.savePdf) setNotice("PDF saqlandi");
+        if (!saved) setNotice("Saqlash bekor qilindi");
+      } else {
+        const result = await printPage();
+        const message = printError(result);
+        if (message) setFailure(message);
+        else if (result.printer) setNotice("Printerga yuborildi · " + result.printer);
+      }
+    } catch {
+      setFailure("Faylni saqlab yoki chop etib bo‘lmadi. Printerni va jildni tekshiring.");
+    } finally {
+      setPending(null);
+    }
+  };
+  const content = !s || !job ? null : job.kind === "sale" ? (
+    <SaleReceipt sale={job.sale} settings={settings} copy />
+  ) : job.kind === "all" ? (
+    <ReceiptsBatch sales={[...(sales.data?.items ?? [])].reverse()} settings={settings} />
+  ) : <ShiftReceipt shift={s} settings={settings} mode={job.kind} />;
 
   return (
     <Modal
@@ -144,7 +191,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
       footer={
         s && (
           <>
-            <span className="mr-auto self-center text-[12px] text-muted">Chop etish:</span>
+            <span className="mr-auto self-center text-[12px] text-muted">Oldindan ko‘rish</span>
             <Button variant="soft" onClick={() => print({ kind: "summary" })}>
               <Printer /> {s.status === "closed" ? "Z-hisobot" : "X-hisobot"}
             </Button>
@@ -161,7 +208,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
         )
       }
     >
-      <ErrorNote message={shift.error} />
+      <ErrorNote message={shift.error || sales.error} />
       {!s ? (
         <Loading />
       ) : (
@@ -243,7 +290,7 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
                         {x.customer ? `${x.customer} · ` : ""}
                         {paymentSummary(x)}
                       </span>
-                      {x.status !== "completed" && <Badge tone="bad">{x.status === "void" ? "bekor" : "qaytarilgan"}</Badge>}
+                      {x.status !== "completed" && <Badge tone="bad">{receiptStatus(x)}</Badge>}
                     </button>
                     <span className="text-price text-[15px] font-medium">
                       {formatPrice(x.total)}
@@ -275,15 +322,21 @@ function ShiftDetail({ id, onClose }: { id: number; onClose: () => void }) {
           ) : (
             <Empty>Chek yoʻq</Empty>
           )}
-          <PrintArea width={width}>
-            {!job || job.kind === "summary" || job.kind === "full" || job.kind === "products" ? (
-              <ShiftReceipt shift={s} settings={settings} mode={job && job.kind !== "summary" ? job.kind : "summary"} />
-            ) : job.kind === "sale" ? (
-              <SaleReceipt sale={job.sale} settings={settings} copy />
-            ) : (
-              <ReceiptsBatch sales={[...(sales.data?.items ?? [])].reverse()} settings={settings} />
-            )}
-          </PrintArea>
+          {job && (
+            <Modal open onClose={() => setJob(null)} title={title + " · Smena #" + s.number} busy={!!pending}
+              footer={<>
+                {failure && <div className="w-full"><ErrorNote message={failure} /></div>}
+                {notice && <p className="w-full text-sm text-ok" role="status">{notice}</p>}
+                <Button variant="soft" disabled={!!pending} onClick={() => setJob(null)}>Orqaga</Button>
+                <Button variant="soft" disabled={!!pending} busy={pending === "pdf"} onClick={() => output("pdf")}><FileDown /> PDF</Button>
+                <Button busy={pending === "print"} disabled={!!pending} onClick={() => output("print")}><Printer /> Chop etish</Button>
+              </>}>
+              <div className="rounded-2xl bg-sunken p-4">
+                <div className="mx-auto max-w-full bg-white p-3 font-mono text-xs leading-snug wrap-anywhere text-black" style={{width: width + "mm"}}>{content}</div>
+              </div>
+              <PrintArea width={width}>{content}</PrintArea>
+            </Modal>
+          )}
         </>
       )}
     </Modal>

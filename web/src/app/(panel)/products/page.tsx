@@ -178,7 +178,15 @@ export default function ProductsPage() {
         />
       )}
       <CategoriesModal open={cats} onClose={() => setCats(false)} onChanged={categories.reload} items={categories.data ?? []} />
-      <ImportModal open={importing} onClose={() => setImporting(false)} onDone={() => list.reload()} />
+      {importing && <ImportModal open onClose={() => setImporting(false)} onDone={() => {
+        setPage(1);
+        setQ("");
+        setCategoryId("");
+        setFilter("");
+        setStatus("all");
+        categories.reload();
+        list.reload();
+      }} />}
     </>
   );
 }
@@ -664,28 +672,32 @@ function CategoriesModal({ open, onClose, onChanged, items }: { open: boolean; o
   );
 }
 
-type ImportResult = { created: number; updated: number; errors: string[]; errorsTotal?: number; openingPurchase: string | null; stockSkipped?: number; columns?: Record<string, string>; ignored?: string[] };
+type ImportResult = { preview: boolean; rows: number; warnings: string[]; stockRows: number; created: number; updated: number; errors: string[]; errorsTotal?: number; openingPurchase: string | null; stockSkipped?: number; columns?: Record<string, string>; ignored?: string[] };
 
 function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const file = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
-  const [name, setName] = useState("");
+  const [pending, setPending] = useState<File | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const upload = async (f: File) => {
+  const upload = async (f: File, confirm = false) => {
+    if (busy) return;
     setBusy(true);
     setError(null);
-    setResult(null);
-    setName(f.name);
+    if (!confirm) setResult(null);
+    setPending(f);
     const fd = new FormData();
     fd.append("file", f);
     try {
-      const r = await api.post<ImportResult>("/api/products/import", fd);
+      const r = await api.post<ImportResult>(confirm ? "/api/products/import" : "/api/products/import/preview", fd);
       setResult(r);
-      onDone();
+      if (confirm) {
+        setPending(null);
+        onDone();
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -695,15 +707,25 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
   };
 
   return (
-    <Modal open={open} onClose={onClose} wide title="Tovarlarni fayldan import qilish">
-      <p className="text-[14px] text-muted">
-        Istalgan fayldagi roʻyxatni yuklang: <b className="text-ink">Excel (.xlsx, .xls), CSV, TXT, Word (.docx), OpenDocument (.ods), HTML yoki JSON</b>. Shablon shart emas — tizim sarlavhalarni oʻzi taniydi
-        (oʻzbekcha, ruscha, inglizcha: «Nomi», «Наименование», «Name», «Narx», «Цена», «Qoldiq», «Кол-во», «Shtrix-kod» va h.k.). Sarlavha boʻlmasa — matnli birinchi ustun tovar nomi deb olinadi.
+    <Modal open={open} onClose={onClose} busy={busy} wide title="Tovarlarni import qilish"
+      footer={
+        <>
+          <Button variant="soft" disabled={busy} onClick={onClose}>{result && !result.preview ? "Tayyor" : "Yopish"}</Button>
+          {pending && result?.preview && (
+            <Button busy={busy} disabled={result.created + result.updated === 0} onClick={() => upload(pending, true)}>
+              {result.errors.length ? "Toʻgʻri qatorlarni saqlash" : "Importni tasdiqlash"}
+            </Button>
+          )}
+        </>
+      }>
+      <p className="text-[15px] leading-relaxed text-muted">
+        Avval faylni tekshiring. Tasdiqlaganingizdan keyin tovarlar va boshlangʻich qoldiqlar saqlanadi.
       </p>
       <div
         role="button"
-        tabIndex={0}
-        onClick={() => file.current?.click()}
+        tabIndex={busy ? -1 : 0}
+        aria-disabled={busy}
+        onClick={() => !busy && file.current?.click()}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), file.current?.click())}
         onDragOver={(e) => (e.preventDefault(), setDrag(true))}
         onDragLeave={() => setDrag(false)}
@@ -716,57 +738,48 @@ function ImportModal({ open, onClose, onDone }: { open: boolean; onClose: () => 
         className={cn("mt-4 flex cursor-pointer flex-col items-center gap-2 rounded-3xl border-2 border-dashed border-line px-6 py-8 text-center transition-colors hover:border-ink/40", drag && "border-brass bg-brass/10", busy && "animate-pulse")}
       >
         <FileUp className="size-8 text-muted" />
-        <span className="text-[15px] font-medium">{busy ? `«${name}» oʻqilmoqda…` : "Faylni shu yerga tashlang yoki bosib tanlang"}</span>
-        <span className="text-[12.5px] text-muted">10 MB gacha · 20 000 qatorgacha</span>
+        <span className="text-[16px] font-semibold break-all" role="status">{busy ? "Fayl tekshirilmoqda…" : pending?.name || "Faylni tashlang yoki tanlang"}</span>
+        <span className="text-[13px] text-muted">Excel, CSV, TXT, DOCX, ODS, HTML, JSON · 10 MB · 20 000 qator</span>
       </div>
-      <input ref={file} type="file" accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.ods,.docx,.html,.htm,.json" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-      <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
-        <li>Mavjud tovar (shtrix-kod, kod yoki nom boʻyicha) yangilanadi — faqat toʻldirilgan kataklar, yangisi qoʻshiladi.</li>
-        <li>«Qoldiq» va «Kirim narxi» ustunlari boʻlsa — boshlangʻich qoldiq kirimi avtomatik yaratiladi.</li>
-        <li>
-          Barcha ustunlar bilan tayyor shablon kerak boʻlsa:{" "}
-          <button type="button" className="cursor-pointer text-brass underline" onClick={() => download("/api/products-template.xlsx", undefined, "tovarlar-shablon.xlsx").catch((e) => toast(e.message, "bad"))}>
-            shablonni yuklab olish
-          </button>
-        </li>
-      </ul>
+      <input ref={file} type="file" disabled={busy} accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.ods,.docx,.html,.htm,.json" hidden onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-3 text-sm">
+        <p className="min-w-52 flex-1 text-muted">Har varaqda «Nomi» ustuni bo‘lsin. Narxni 12 000 yoki 12000 shaklida yozing.</p>
+        <button type="button" className="cursor-pointer font-semibold text-brass hover:underline" onClick={() => download("/api/products-template.xlsx", undefined, "tovarlar-shablon.xlsx").catch((e) => toast(e.message, "bad"))}>
+          Shablonni yuklab olish
+        </button>
+      </div>
       <div className="mt-4">
         <ErrorNote message={error} />
       </div>
       {result && (
-        <div className="neu-inset mt-4 flex flex-col gap-3 rounded-2xl p-4 text-[14px]">
-          <p className="text-[15px]">
-            ✓ Yangi: <b>{result.created}</b> · yangilandi: <b>{result.updated}</b>
-            {!!result.errorsTotal && (
-              <>
-                {" "}
-                · xato: <b className="text-sale">{result.errorsTotal}</b>
-              </>
-            )}
-          </p>
-          {result.columns && Object.keys(result.columns).length > 0 && (
-            <div>
-              <p className="mb-1.5 text-[12px] text-muted">Tanilgan ustunlar</p>
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(result.columns).map(([k, v]) => (
-                  <span key={k} className="rounded-full bg-raised px-2.5 py-1 text-[12px] shadow-soft-sm">
-                    {v === k ? k : `${v} → ${k}`}
-                  </span>
-                ))}
+        <section className="mt-5 space-y-5 text-[14px]">
+          <h3 className="text-title text-xl" role="status">
+            {result.preview ? "Hali saqlanmadi" : result.created + result.updated ? "Import yakunlandi" : "Hech narsa saqlanmadi"} · {result.rows} qator
+          </h3>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Object.entries({ "Yangi": result.created, "Yangilash": result.updated, "Qoldiq qatorlari": result.stockRows, "Xato": result.errors.length }).map(([label, count]) => (
+              <div key={label} className="rounded-2xl bg-sunken p-4">
+                <p className="text-[13px] text-muted">{label}</p>
+                <strong className={cn("mt-2 block text-2xl tabular-nums", label === "Xato" && count > 0 && "text-sale")}>{count}</strong>
               </div>
-            </div>
-          )}
-          {!!result.ignored?.length && <p className="text-[12px] text-muted">Eʼtiborsiz qoldirildi: {result.ignored.join(", ")}</p>}
-          {result.openingPurchase && <p className="text-muted">Boshlangʻich qoldiq kirimi: № {result.openingPurchase} — omborga qoʻshildi</p>}
-          {!!result.stockSkipped && <p className="text-[12px] text-muted">{result.stockSkipped} ta tovar omborda allaqachon bor — qoldigʻi oʻzgartirilmadi.</p>}
-          {result.errors.length > 0 && (
-            <ul className="max-h-40 overflow-y-auto text-[12px] text-sale">
-              {result.errors.map((e, i) => (
-                <li key={i}>{e}</li>
-              ))}
-            </ul>
-          )}
-        </div>
+            ))}
+          </div>
+          {result.errors.length > 0 && <p className="text-sale">Xatoli qatorlar saqlanmaydi. Barchasini kiritish uchun faylni tuzatib qayta tanlang.</p>}
+          {!result.preview && result.openingPurchase && <p>Boshlangʻich qoldiq kirimi № {result.openingPurchase}</p>}
+          {[
+            { label: "Qator xatolari", rows: result.errors },
+            { label: "Narx va qoldiq boʻyicha ogohlantirishlar", rows: result.warnings },
+            { label: "Olinmaydigan ustun va varaqlar", rows: result.ignored ?? [] },
+            { label: "Tanilgan ustunlar", rows: Object.entries(result.columns ?? {}).map(([k, v]) => v === k ? k : v + " → " + k) },
+          ].map(({ label, rows }, i) => rows.length > 0 && (
+            <details key={label} open={i < 3}>
+              <summary className={cn("cursor-pointer font-semibold", i === 0 && "text-sale", (i === 1 || i === 2) && "text-warn")}>{label} ({rows.length})</summary>
+              <ul tabIndex={0} className="mt-3 max-h-48 space-y-2 overflow-auto rounded-xl bg-sunken p-4 wrap-anywhere">
+                {rows.map((message, idx) => <li key={idx}>{message}</li>)}
+              </ul>
+            </details>
+          ))}
+        </section>
       )}
     </Modal>
   );

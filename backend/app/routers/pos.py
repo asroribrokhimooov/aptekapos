@@ -147,10 +147,22 @@ class PrescriptionIn(In):
     animal: str = Field(default="", max_length=120)
 
 
+class AcquiringRates(In):
+    card_fee: float = Field(ge=0, le=100)
+    transfer_fee: float = Field(ge=0, le=100)
+
+
+@router.get("/acquiring")
+async def acquiring_rates(session: Session):
+    cfg = await store.get(session, "acquiring")
+    return {key: cfg[key] for key in ("cardFee", "transferFee")}
+
+
 class SaleIn(In):
     lines: list[CartLineIn] = Field(max_length=MAX_LINES)
     prescription: PrescriptionIn | None = None
     payments: PaymentsIn
+    expected_acquiring: AcquiringRates | None = None
     customer_id: Id | None = None
     discount: Money = 0
     # Berilmasa (null) — mijozning doimiy chegirmasi qo'llanadi; 0 — chegirmasiz
@@ -186,6 +198,7 @@ def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner
         "change": s.change,
         "paidCard": s.paid_card,
         "paidTransfer": s.paid_transfer,
+        "acquiring": s.acquiring,
         "paidCredit": s.paid_credit,
         "returnedTotal": s.returned_total,
         "note": s.note,
@@ -253,7 +266,7 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
     fingerprint = None
     if data.client_ref:
         # PIN saqlanmaydi. Qayta urinish aynan shu chek uchun bo‘lishi kerak.
-        payload = data.model_dump(mode="json", exclude={"approve_pin"})
+        payload = data.model_dump(mode="json", exclude={"approve_pin", "expected_acquiring"})
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         done = await session.scalar(select(Sale).where(Sale.client_ref == data.client_ref))
         if done:
@@ -261,6 +274,12 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
                 raise HTTPException(409, "Bu so‘rov raqami boshqa chek uchun ishlatilgan. Cheklar jurnalini tekshiring")
             await _visible(session, me, done.created_at)
             return sale_out(done, await _user_names(session), role=me.role)
+    if expected := data.expected_acquiring:
+        rates = await acquiring_rates(session)
+        if (data.payments.card and rates["cardFee"] != expected.card_fee) or (
+            data.payments.transfer and rates["transferFee"] != expected.transfer_fee
+        ):
+            raise HTTPException(409, "Komissiya foizi o‘zgardi. Yangi hisobni tekshirib, qayta tasdiqlang")
     if data.held_id and not await session.get(HeldCart, data.held_id):
         raise HTTPException(409, "Kechiktirilgan chek allaqachon ishlangan. Cheklar jurnalini tekshiring")
     rx = list(

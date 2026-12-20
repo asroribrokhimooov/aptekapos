@@ -46,7 +46,7 @@ async def statutory_calendar(session: Session, year: int = Year):
 @router.post("/done")
 async def statutory_done(data: DoneIn, session: Session, request: Request):
     """Hisobotni «topshirildi» deb belgilash (yoki belgini olib tashlash)."""
-    if data.key not in statutory.KINDS:
+    if not statutory.enabled(data.key):
         raise HTTPException(422, "Hisobot turi noto'g'ri")
     try:
         statutory.parse_period(data.period)

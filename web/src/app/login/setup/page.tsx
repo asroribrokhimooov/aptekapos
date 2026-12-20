@@ -42,12 +42,12 @@ export default function SetupCredentials() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ready) return;
+    if (!ready || busy || !me) return;
     setBusy(true);
     setError(null);
     try {
       const r = await api.post<TokenOut>("/api/auth/setup", { username: login.trim(), password });
-      router.replace(finishSignIn(r, "telegram"));
+      router.replace(finishSignIn(r, "telegram", sessionStorage.getItem("aptekapos-setup-remember") === "1"));
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -55,6 +55,7 @@ export default function SetupCredentials() {
   };
 
   const leave = () => {
+    sessionStorage.removeItem("aptekapos-setup-remember");
     auth.clear();
     router.replace("/login");
   };
@@ -70,10 +71,10 @@ export default function SetupCredentials() {
             <CheckCircle2 className="size-4" /> Telegram tasdiqlandi
           </p>
         </div>
-        <h1 className="text-title mt-5 text-[23px]">{me ? `Salom, ${(me.fullName || me.username).split(" ")[0]}!` : "Salom!"}</h1>
-        <p className="mt-1.5 text-[14px] text-muted">Oxirgi qadam: oʻzingizga login va parol yarating. Keyingi safar xohlaganingizcha — Telegram bilan yoki login-parol bilan kirasiz.</p>
+        <h1 className="text-display mt-6 text-[30px]">{me ? `Salom, ${(me.fullName || me.username).split(" ")[0]}!` : "Salom!"}</h1>
+        <p className="mt-3 text-[15px] leading-relaxed text-muted">Loginni tekshiring va shaxsiy parol yarating. Keyingi safar Telegram yoki shu parol bilan kirasiz. Parolni Sozlamalar → Profil orqali oʻzgartirasiz.</p>
 
-        <div className="mt-6 flex flex-col gap-4">
+        <div className="mt-7 flex flex-col gap-5">
           <Field label="Login" hint="Lotin harflari, raqam, nuqta, chiziqcha — kamida 3 belgi" error={loginBad ? "Faqat lotin harflari, raqam va . _ - belgilari" : null}>
             <Input value={login} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={!me} />
           </Field>
@@ -85,7 +86,7 @@ export default function SetupCredentials() {
             <Input type="password" value={repeat} onChange={(e) => setRepeat(e.target.value)} autoComplete="new-password" required disabled={!me} />
           </Field>
           <ErrorNote message={error} />
-          <Button type="submit" busy={busy} disabled={!ready || !me} className="h-12 w-full">
+          <Button type="submit" busy={busy} disabled={!ready || !me} className="h-12 w-full rounded-full">
             {!busy && <KeyRound />}
             {busy ? "Saqlanmoqda…" : "Saqlash va davom etish"}
           </Button>

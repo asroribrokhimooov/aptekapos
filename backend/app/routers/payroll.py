@@ -4,12 +4,13 @@ from collections import defaultdict
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 from sqlalchemy import select
 
 from app import ledger, store, xlsx
 from app.audit import record
+from app.config import get_settings
 from app.db import now
 from app.deps import Me, Session, UserDep
 from app.models import CashMovement, Employee, PayrollLine, PayrollRun, User
@@ -17,7 +18,13 @@ from app.ops import percent
 from app.schemas import Day, Id, In, Money, Phone, iso, month_bounds
 from app.statutory import work_days
 
-router = APIRouter(prefix="/api/payroll", tags=["payroll"], dependencies=[UserDep])
+
+def require_payroll():
+    if not get_settings().payroll_enabled:
+        raise HTTPException(404, "Ish haqi moduli o‘chirilgan")
+
+
+router = APIRouter(prefix="/api/payroll", tags=["payroll"], dependencies=[UserDep, Depends(require_payroll)])
 
 
 class EmployeeIn(In):

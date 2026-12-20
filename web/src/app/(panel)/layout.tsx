@@ -15,7 +15,6 @@ import {
   Ellipsis,
   FileClock,
   FolderOpen,
-  HandCoins,
   IdCardLanyard,
   LayoutDashboard,
   Lock,
@@ -73,7 +72,6 @@ const groups: { title: string; items: NavItem[] }[] = [
       { href: "/reports", label: "Hisobotlar", icon: ChartColumnIncreasing, area: "reports" },
       { href: "/accounting", label: "Buxgalteriya", icon: Calculator, area: "accounting" },
       { href: "/taxes", label: "Soliqlar", icon: BadgePercent, area: "taxes" },
-      { href: "/payroll", label: "Ish haqi", icon: HandCoins, area: "payroll" },
     ],
   },
   {

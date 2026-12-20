@@ -174,7 +174,7 @@ def token_out(
     if setup:
         extra = {"sid": sid} if sid else {}
         token = create_token(
-            str(u.id), SETUP_TTL, typ="user", ver=u.token_version, setup=True, iat=int(now_ts()), **extra
+            str(u.id), SETUP_TTL, typ="user", ver=u.token_version, setup=True, rem=remember, iat=int(now_ts()), **extra
         )
         return {
             "accessToken": token,
@@ -358,6 +358,9 @@ async def setup_credentials(data: SetupIn, user: Me, session: Session, request: 
     if await session.scalar(taken):
         raise HTTPException(409, "Bu login band — boshqasini tanlang")
     await _release(session)
+    default = get_settings().admin_password_hash
+    if default and await verify_async(data.password, default):
+        raise HTTPException(422, "Standart parolni tanlamang")
     stored = await hash_async(data.password)
     user = await revalidate(session, user)
     if await session.scalar(taken):
@@ -368,9 +371,10 @@ async def setup_credentials(data: SetupIn, user: Me, session: Session, request: 
     user.credentials_set = True
     user.token_version += 1  # 30 daqiqalik «birinchi kirish» tokeni endi ishlamaydi
     record(session, request, "profile.setup", user.username, {"oldUsername": old}, user=user)
-    sid = open_session(session, request, user, remember=True, kind="telegram")
+    remember = bool(payload.get("rem"))
+    sid = open_session(session, request, user, remember=remember, kind="telegram")
     await session.commit()
-    return token_out(user, remember=True, sid=sid)
+    return token_out(user, remember=remember, sid=sid)
 
 
 @router.post("/refresh")

@@ -94,11 +94,11 @@ export default function DocumentsPage() {
       </div>
       <Validity d={d} />
       <div className="flex gap-1.5">
-        {viewable(d.mime) && (
+        <>
           <Button variant={big ? "primary" : "soft"} className="h-9 px-3" onClick={() => setView(d)} aria-label={"Koʻrsatish · " + d.fileName}>
             <Eye /> {big && "Koʻrsatish"}
           </Button>
-        )}
+        </>
         <Button variant="soft" className="h-9 px-3" onClick={() => download(`/api/documents/${d.id}/file`, undefined, d.fileName).catch((e) => toast((e as Error).message, "bad"))} aria-label={"Yuklab olish · " + d.fileName}>
           <Download />
         </Button>
@@ -225,7 +225,6 @@ export default function DocumentsPage() {
           }}
         />
       )}
-      {view && <Viewer doc={view} onClose={() => setView(null)} />}
       {inspection && (
         <Modal open wide="xl" onClose={() => setInspection(false)} title="Tekshiruv uchun hujjatlar">
           <p className="mb-4 text-[13px] text-muted">Kerakli hujjatni «Koʻrsatish» tugmasi bilan toʻliq ekranda oching. Hammasini bitta faylda berish uchun — «Hammasi (ZIP)».</p>
@@ -239,6 +238,7 @@ export default function DocumentsPage() {
           </div>
         </Modal>
       )}
+      {view && <Viewer key={view.id} doc={view} onClose={() => setView(null)} />}
       <Confirm
         open={!!remove}
         danger
@@ -300,14 +300,27 @@ function FolderIcon({ count }: { count: number }) {
   );
 }
 
+type Preview = { formulas?: boolean; text?: string; rows?: string[][]; sheets?: {name: string; rows: string[][]}[]; limited?: boolean };
+
 function Viewer({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [sheet, setSheet] = useState(0);
+  const rows = preview?.sheets?.[sheet]?.rows ?? preview?.rows;
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
+    if (!viewable(doc.mime)) {
+      api.get<Preview>("/api/documents/" + doc.id + "/preview").then(
+        data => { if (alive) setPreview(data); },
+        (e: Error) => { if (alive) setError(e.message); },
+      );
+      return () => { alive = false; };
+    }
     let made: string | null = null;
     fetchFile(`/api/documents/${doc.id}/file`, { inline: true }, doc.fileName).then(
       ({ blob }) => {
+        if (!alive) return;
         made = URL.createObjectURL(new Blob([blob], { type: doc.mime }));
         if (alive) setUrl(made);
       },
@@ -319,14 +332,31 @@ function Viewer({ doc, onClose }: { doc: Doc; onClose: () => void }) {
     };
   }, [doc]);
   return (
-    <Modal open wide="xl" onClose={onClose} title={doc.title} className="max-w-[min(1200px,96vw)]">
+    <Modal open wide="xl" onClose={onClose} title={doc.title} className="max-w-[min(1200px,96vw)]"
+      footer={<>
+        <Button variant="soft" onClick={onClose}>Yopish</Button>
+        <Button onClick={() => download("/api/documents/" + doc.id + "/file", undefined, doc.fileName).catch((e: Error) => setError(e.message))}><Download /> Asl fayl</Button>
+      </>}>
+      <p className="mb-3 text-sm text-muted wrap-anywhere">{doc.fileName} · {kb(doc.size)}</p>
       <ErrorNote message={error} />
-      {!url && !error && <Loading />}
+      {!url && !preview && !error && <Loading />}
+      {preview?.formulas && <p className="mb-3 text-sm text-muted">Formulalar matn sifatida ko‘rsatiladi. Hisoblangan natijalarni asl faylda tekshiring.</p>}
+      {preview?.limited && <p className="mb-3 text-sm text-warn">Hujjatning bir qismi ko‘rsatilmoqda. To‘liq tarkib asl faylda.</p>}
+      {preview?.text !== undefined && <div className="mx-auto max-w-3xl rounded-2xl border border-line p-6 leading-relaxed whitespace-pre-wrap wrap-anywhere">{preview.text || "Hujjatda o‘qiladigan matn topilmadi."}</div>}
+      {preview?.sheets && <Select className="mb-4" aria-label="Jadval varag‘i" value={sheet} onChange={e => setSheet(Number(e.target.value))}>
+        {preview.sheets.map((s,i) => <option value={i} key={i}>{s.name}</option>)}
+      </Select>}
+      {rows && (rows.length ? <div className="overflow-auto rounded-xl border border-line" tabIndex={0}>
+        <table className="w-full text-left text-sm"><tbody>
+          {rows.map((row,i) => <tr key={i} className="odd:bg-sunken">{row.map((cell,j) =>
+            <td key={j} className="min-w-24 border-r border-line px-3 py-2 wrap-anywhere">{cell}</td>)}</tr>)}
+        </tbody></table>
+      </div> : <Empty>Ko‘rsatiladigan yozuv topilmadi.</Empty>)}
       {url && doc.mime.startsWith("image/") && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt={doc.title} className="mx-auto max-h-[78vh] rounded-xl object-contain" />
+        <img src={url} alt={doc.title} className="mx-auto max-h-[65vh] rounded-xl object-contain" />
       )}
-      {url && doc.mime === "application/pdf" && <iframe src={url} title={doc.title} className="h-[78vh] w-full rounded-xl border border-line bg-white" />}
+      {url && doc.mime === "application/pdf" && <iframe src={url} title={doc.title} className="h-[65vh] w-full rounded-xl border border-line bg-white" />}
     </Modal>
   );
 }

@@ -54,8 +54,14 @@ export function printError(r: PrintResult): string | null {
 export async function savePdf(name: string): Promise<boolean> {
   const d = desktop();
   if (d?.savePdf) {
-    const r = await d.savePdf(name);
-    return r.ok;
+    try {
+      const r = await d.savePdf(name);
+      if (!r.ok && !r.canceled) window.alert("PDF saqlanmadi. Boshqa jildni tanlang.");
+      return r.ok;
+    } catch {
+      window.alert("PDF saqlanmadi. Fayl ochiq bo‘lsa, uni yoping va qayta urining.");
+      return false;
+    }
   }
   window.print();
   return true;

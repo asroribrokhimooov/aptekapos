@@ -1,6 +1,11 @@
 # Ubox POS
 
-Bitta veterinariya aptekasi uchun to'liq kassa va boshqaruv tizimi: sotuv (POS), ombor (partiya va muddat), kirim, mijozlar nasiyasi, pul va xarajatlar, ish haqi, **avtomatik buxgalteriya** (ikki tomonlama provodka, balans, moliyaviy natijalar) va **soliq hisob-kitobi**, Telegram orqali xabarlar.
+[Ubox POS 2.4.0 · Yangilanishlar, sinovlar va foydalanish bo‘yicha hisobot](docs/UBOX-2.4.0.md)
+
+Bu aptekada ish haqi moduli o‘chirilgan. Eski operatsiyalar saqlanadi. Yangi maosh hisoblanmaydi. Tovarlarning kassada chiqish tartibini **Sozlamalar → Kassa** orqali tanlang.
+
+
+Bitta veterinariya aptekasi uchun to'liq kassa va boshqaruv tizimi: sotuv (POS), ombor (partiya va muddat), kirim, mijozlar nasiyasi, pul va xarajatlar, **avtomatik buxgalteriya** (ikki tomonlama provodka, balans, moliyaviy natijalar) va **soliq hisob-kitobi**, Telegram orqali xabarlar.
 
 ```
 backend/   FastAPI + SQLAlchemy (SQLite yoki Postgres) — barcha hisob-kitob shu yerda
@@ -52,7 +57,7 @@ Bot o'zi yuboradi (vaqtlari: Sozlamalar → Telegram bot va hisobotlar):
 
 Bot faqat hisobot beradi va hammasi **inline tugmalar** orqali (buyruq yozish shart emas — istalgan xabarga menyu ochiladi):
 
-1. **Bo'lim** — Umumiy, Kassa va savdo, Buxgalteriya, Soliqlar, Ombor qoldiqlari, Tovarlar savdosi, Kirim, Xarajat va ish haqi, Qarzlar, Smenalar.
+1. **Bo'lim** — Umumiy, Kassa va savdo, Buxgalteriya, Soliqlar, Ombor qoldiqlari, Tovarlar savdosi, Kirim, Xarajatlar, Qarzlar, Smenalar.
 2. **Davr** — Bugun, Kecha, 7 kun, Oylik, Choraklik, Yillik (joriy, o'tganlari yoki oxirgi 30 kun / 3 oy / 12 oy) va **Maxsus**: kalendardan tanlanadi yoki yozib yuboriladi (`01.11.2026 - 15.11.2026`).
 3. **Hisobot** matn bo'lib chiqadi, ostidagi **PDF** va **Excel** tugmalari aynan o'sha hisobotni fayl qilib beradi.
 
@@ -156,7 +161,7 @@ Skript maxfiy kalitlarni va ega parolini o'zi yaratadi (parol oxirida bir marta 
 
 ## Hisob-kitob aniqligi
 
-Har bir operatsiya ikki joyga yoziladi: operatsiyaning o'zi (pul harakati, partiya qoldig'i, qarz) va buxgalteriya provodkasi. **Buxgalteriya → Tekshiruv** (va bosh sahifadagi belgi) kassa, bank, ombor qiymati, mijoz va yetkazib beruvchi qarzlari, ish haqi qarzini jurnal bilan tiyinigacha solishtiradi. Tannarx kasr bo'lsa ham farq chiqmaydi: har bir harakat qiymati "oldingi qoldiq qiymati − keyingi qoldiq qiymati" sifatida hisoblanadi. Qoldiqni qo'lda o'zgartirish faqat sabab bilan bo'ladi va jurnalga "kim, qachon, nechtadan nechtaga" bo'lib yoziladi.
+Har bir operatsiya ikki joyga yoziladi: operatsiyaning o'zi (pul harakati, partiya qoldig'i, qarz) va buxgalteriya provodkasi. **Buxgalteriya → Tekshiruv** (va bosh sahifadagi belgi) kassa, bank, ombor qiymati, mijoz va yetkazib beruvchi qarzlarini jurnal bilan solishtiradi. Tannarx kasr bo'lsa ham farq chiqmaydi: har bir harakat qiymati "oldingi qoldiq qiymati − keyingi qoldiq qiymati" sifatida hisoblanadi. Qoldiqni qo'lda o'zgartirish faqat sabab bilan bo'ladi va jurnalga "kim, qachon, nechtadan nechtaga" bo'lib yoziladi.
 
 ## Fiskal apparat: PAX A930 + ERA
 
@@ -186,7 +191,7 @@ Har bir tovarda **MXIK (IKPU) kodi** va o'lchov birligi kodi to'ldirilgan bo'lis
 
 ## Zaxira: yuklab olish va tiklash
 
-Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BACKUP_DIR` ni boshqa diskka yoki Google Drive/OneDrive papkasiga yo'naltiring.
+Sozlamalarda **Zaxira va tiklash** orqali qo‘lda nusxa oling, mahalliy nusxalar tarixini ko‘ring va ZIP faylni boshqa qurilmaga saqlang. Tiklashdan oldin faol amallarni tugating. Server har kuni avtomatik zaxira nusxa oladi (`BACKUP_DIR`, oxirgi 30 kun). `BACKUP_DIR` ni boshqa diskka yoki Google Drive/OneDrive papkasiga yo'naltiring.
 
 **Sozlamalar → Zaxira** (faqat ega):
 - **«To'liq zaxirani yuklab olish»** — bitta tugma: barcha bo'limlar (Kassa, Klientlar, Ombor, Hisobotlar, Hujjatlar) Excel, PDF va CSV ko'rinishida + bazaning to'liq nusxasi (`baza/uboxpos.db`) — bitta ZIP paketda.
@@ -197,23 +202,26 @@ API: `GET /api/backup/export?sections=kassa,ombor&formats=xlsx,pdf&db=true`, `PO
 
 ## Telegram orqali kirish
 
-Kirish sahifasida **«Telegram orqali kirish»** tugmasi: Telegram sahifasi ochiladi, telefoningizdagi Telegram'da «Kirishga ruxsat berasizmi?» so'rovi chiqadi — tasdiqlaysiz va panelga parolsiz kirasiz. Login/parol bilan kirish ham qoladi.
+**Telegram orqali kirish** tugmasi bilan birinchi marta kirayotgan xodim Telegram’da shaxsini tasdiqlaydi. Hali shaxsiy paroli yo‘q bo‘lsa, login tanlab, parol yaratadi. Keyin Telegram yoki login va parol bilan kira oladi. Parolni o‘zgartirish uchun **Sozlamalar → Profil va xavfsizlik → Parolni almashtirish** bo‘limiga o‘ting.
 
 1. @BotFather → botingiz → **Bot Settings → Login Widget**: *Client ID* va *Client Secret* ni oling, **Allowed URLs** ga panel manzili va qaytish manzilini qo'shing:
    `https://aptekapos.<akkaunt>.workers.dev` va `https://aptekapos.<akkaunt>.workers.dev/login/telegram/`.
 2. Kalitlarni serverga yozing: `.env` da `TELEGRAM_CLIENT_ID` / `TELEGRAM_CLIENT_SECRET` (Railway → Variables; Windows ilovasida *Fayl → Sozlamalar faylini ochish*) yoki ega sifatida **Sozlamalar → Telegram orqali kirish**. Secret hech qachon `.exe` ichiga kirmaydi.
-3. Har bir foydalanuvchi bir marta **Sozlamalar → Profil → «Telegram'ni ulash»** bosadi. `OWNER_TELEGRAM_ID` dagi akkaunt egaga o'zi biriktiriladi.
+3. **Xodimlar** bo‘limida yangi xodimning Telegram ID raqamini kiriting va **Parolni xodim Telegram orqali yaratsin** tugmasini yoqing. Mavjud xodim **Sozlamalar → Profil** orqali Telegram akkauntini o‘zi ham ulashi mumkin. _OWNER_TELEGRAM_ID_ egaga tegishli. Tizim faqat faol, oldindan ruxsat berilgan hisoblarni qabul qiladi.
 
 Windows ilovasida Telegram sahifasi ilova ichidagi alohida oynada ochiladi (panel ma'lumotlari unga berilmaydi), Telegram ilovasi tashqarida ochiladi.
 
+## Tovarlar importi
+
+**Tovarlar → Import → Shablonni yuklab olish** orqali 36 ustunli Excel namunasini oling. Har bir mahsulot varag‘ida **Nomi** ustuni bo‘lsin. Faylni tanlagach, yangi tovarlar, yangilanadigan qatorlar, qoldiqlar va xatolarni tekshiring. Faqat tasdiqlanganidan keyin yozuvlar saqlanadi. [2.3.0 qo‘llanmasi va tekshiruv natijalari](docs/UBOX-2.3.0.md) import formatlari va qoldiq hisobini tushuntiradi.
+
 ## Buxgalteriya (buxgaltersiz)
 
-Har bir amal (sotuv, kirim, qaytarish, to'lov, oylik, soliq, hisobdan chiqarish, inventarizatsiya, smena farqi) o'zi ikki tomonlama provodka bo'ladi. **Buxgalteriya → Ish stoli** — hisob guruhlari bo'yicha qoldiq va aylanmalar:
+Har bir amal (sotuv, kirim, qaytarish, to'lov, soliq, hisobdan chiqarish, inventarizatsiya, smena farqi) o'zi ikki tomonlama provodka bo'ladi. **Buxgalteriya → Ish stoli** — hisob guruhlari bo'yicha qoldiq va aylanmalar:
 
 | Guruh | Hisoblar |
 |---|---|
 | Tovar va materiallar | 2920 (chakana savdodagi tovar; Sozlamada 2810 ombor), 1010 materiallar, 1080 inventar |
-| Xodimlar | 4210 avanslar (oylikdan o'zi ushlanadi), 4710 xodim qarzi / kamomad, 6710 ish haqi |
 | Yetkazib beruvchilar va qarzdorlik | 6010 qarz, 4310 bo'nak (keyingi kirimda yopiladi), 4810, 4860 kamomad undirish, 4910 shubhali qarz rezervi |
 | Soliq | 6410 soliqlar, 6520 ijtimoiy soliq |
 | Xarajat va yo'qotishlar | 5910 kamomad (qaror kutilmoqda), 9430 boshqa xarajatlar, 0200 eskirish |
@@ -225,7 +233,7 @@ Har bir amal (sotuv, kirim, qaytarish, to'lov, oylik, soliq, hisobdan chiqarish,
 
 ## Hujjatlar (tekshiruv uchun)
 
-**Boshqaruv → Hujjatlar**: korxona ustavi, ta'sischilar hujjatlari, davlat ro'yxatidan o'tganlik guvohnomasi, litsenziyalar, shartnomalar, xodimlar hujjatlari, sanitariya/veterinariya xulosalari, sertifikatlar. Fayllar (PDF, rasm, Word, Excel, 25 MB gacha) bazada saqlanadi — zaxira paketiga ham kiradi. Amal qilish muddati tugashiga 30 kun qolganda ogohlantiradi. **«Tekshiruv uchun»** — hammasini katta ro'yxatda ochib ko'rsatish, **«Hammasi (ZIP)»** — turlari bo'yicha papkalarda bitta faylda. Ko'rish/yuklash — ega, menejer, buxgalter; o'chirish — ega, menejer.
+**Boshqaruv → Hujjatlar**: korxona ustavi, ta'sischilar hujjatlari, davlat ro'yxatidan o'tganlik guvohnomasi, litsenziyalar, shartnomalar, xodimlar hujjatlari, sanitariya/veterinariya xulosalari, sertifikatlar. Fayllar (PDF, rasm, Word, Excel, 25 MB gacha) hujjatlar papkasida saqlanadi — zaxira paketiga ham kiradi. Amal qilish muddati tugashiga 30 kun qolganda ogohlantiradi. **«Tekshiruv uchun»** — hammasini katta ro'yxatda ochib ko'rsatish, **«Hammasi (ZIP)»** — turlari bo'yicha papkalarda bitta faylda. Ko'rish/yuklash — ega, menejer, buxgalter; o'chirish — ega, menejer.
 
 ## Buxgalteriya hisobot kalendari
 

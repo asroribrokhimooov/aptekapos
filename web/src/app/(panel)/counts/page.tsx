@@ -5,7 +5,8 @@ import { Check, CheckCircle2, ClipboardCheck, Equal, Plus, ScanLine, Search, XCi
 import { useSession } from "@/lib/session";
 import { api, type Category } from "@/lib/api";
 import { useData } from "@/lib/use-data";
-import { cn, formatDate, formatDateTime, formatNumber, formatPrice } from "@/lib/utils";
+import { batchDifference } from "@/lib/inventory-value";
+import { cn, formatDate, formatDateTime, formatNumber, formatPrice, isoDate } from "@/lib/utils";
 import { Badge, Button, Card, Confirm, Empty, ErrorNote, Field, Input, Loading, Modal, PageHeader, Segmented, Table, Td, Th, useToast } from "@/components/ui";
 import { DocActions, type PrintDoc } from "@/components/doc-print";
 import { ProductSearch } from "@/components/pickers";
@@ -24,13 +25,18 @@ type CountLine = {
   diff: number | null;
   diffCost: number | null;
   unitCost: number;
+  current: number;
+  scanFactors: Record<string, number>;
   barcodes: string[];
 };
-type Count = { id: number; number: string; status: "open" | "closed" | "cancelled"; scope: string; note: string; shortageCost: number; surplusCost: number; createdAt: string; closedAt: string | null; linesCount: number; countedCount: number; lines?: CountLine[] };
+type Count = { revision: number; id: number; number: string; status: "open" | "closed" | "cancelled"; scope: string; note: string; shortageCost: number; surplusCost: number; createdAt: string; closedAt: string | null; linesCount: number; countedCount: number; lines?: CountLine[] };
 type Filter = "all" | "todo" | "done" | "diff";
 
 const statusLabel = { open: "Ochiq", closed: "Yopilgan", cancelled: "Bekor qilingan" } as const;
 const AUTOSAVE_MS = 1200;
+type PendingCount = { text: string; current: number };
+const validCount = (text: string) => /^\d{0,10}$/.test(text) && Number(text) <= 1_000_000_000;
+const countHint = "Sanoq 0 dan 1 000 000 000 gacha butun son bo‘lsin. Faqat raqamlarni kiriting.";
 
 export default function CountsPage() {
   const { can } = useSession();
@@ -210,17 +216,20 @@ function Progress({ value, total, className }: { value: number; total: number; c
 function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const { data, error, setData } = useData(() => api.get<Count>(`/api/counts/${id}`), [id]);
-  // Saqlanmagan qiymatlar: qator id → kiritilgan matn ("" — sanalmagan)
-  const [values, setValues] = useState<Record<number, string>>({});
+  // Har bir qatorga birinchi tahrir paytida ko‘ringan qoldiq ham biriktiriladi.
+  const [values, setValues] = useState<Record<number, PendingCount>>({});
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   // Filtr ichida tahrirlangan qatorlar ko'rinishda qoladi (yozayotganda qator «qochib» ketmasin)
   const [sticky, setSticky] = useState<Set<number>>(new Set());
   const [scan, setScan] = useState("");
   const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [choice, setChoice] = useState<{ lines: CountLine[]; code: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [flash, setFlash] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<"close" | "cancel" | null>(null);
+  const [confirm, setConfirm] = useState<"close" | "cancel" | "reload" | null>(null);
   const refs = useRef<Record<number, HTMLInputElement | null>>({});
   const rows = useRef<Record<number, HTMLTableRowElement | null>>({});
   const scanRef = useRef<HTMLInputElement>(null);
@@ -231,16 +240,27 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
 
   const open = data?.status === "open" && canWrite;
   const all = useMemo(() => data?.lines ?? [], [data]);
-  const raw = (l: CountLine) => (values[l.id] !== undefined ? values[l.id] : l.counted === null ? "" : String(l.counted));
+  const raw = (l: CountLine) => values[l.id]?.text ?? (l.counted === null ? "" : String(l.counted));
+  const baseline = (l: CountLine) => values[l.id]?.current ?? l.expected;
   const dirty = Object.keys(values).length > 0;
+  const invalid = Object.values(values).some(v => !validCount(v.text));
 
   const save = useCallback(async (): Promise<Count | null> => {
+    if (writing.current) return null;
     const snapshot = pending.current;
-    const changed = Object.entries(snapshot).map(([k, v]) => ({ id: Number(k), counted: v === "" ? null : Number(v) }));
+    if (Object.values(snapshot).some(v => !validCount(v.text))) {
+      setSaveError(countHint);
+      return null;
+    }
+    const changed = Object.entries(snapshot).map(([k, v]) => ({
+      id: Number(k), current: v.current, counted: v.text === "" ? null : Number(v.text),
+    }));
     if (!changed.length) return data;
+    writing.current = true;
     setSaving(true);
+    setSaveError(null);
     try {
-      const r = await api.patch<Count>(`/api/counts/${id}`, { lines: changed });
+      const r = await api.patch<Count>(`/api/counts/${id}`, { lines: changed, revision: data?.revision });
       setData(r);
       // Saqlash davomida yozilgan yangi qiymatlar yo'qolmasin: faqat yuborilganlari tozalanadi
       setValues((cur) => {
@@ -251,22 +271,24 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
       onChanged();
       return r;
     } catch (e) {
-      toast((e as Error).message, "bad");
+      setSaveError((e as Error).message);
       return null;
     } finally {
+      writing.current = false;
       setSaving(false);
     }
-  }, [data, id, onChanged, setData, toast]);
+  }, [data, id, onChanged, setData]);
 
   // Avtomatik saqlash: yozish to'xtagach ~1 soniyada (oyna yopilsa yoki chiroq o'chsa ham sanoq yo'qolmaydi)
   useEffect(() => {
-    if (!dirty || !open) return;
+    if (!dirty || invalid || !open || saving || saveError || confirm) return;
     const t = window.setTimeout(save, AUTOSAVE_MS);
     return () => window.clearTimeout(t);
-  }, [values, dirty, open, save]);
+  }, [values, dirty, invalid, open, save, saving, saveError, confirm]);
 
   const edit = (l: CountLine, v: string) => {
-    setValues((cur) => ({ ...cur, [l.id]: v }));
+    setSaveError(null);
+    setValues((cur) => ({ ...cur, [l.id]: { text: v, current: cur[l.id]?.current ?? l.current } }));
     setSticky((s) => (s.has(l.id) ? s : new Set(s).add(l.id)));
   };
 
@@ -280,10 +302,10 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
     return all.filter((l) => {
       if (term && !l.product.toLowerCase().includes(term) && !l.batchNo.toLowerCase().includes(term) && !l.code.toLowerCase().includes(term) && !l.barcodes.includes(q.trim())) return false;
       if (sticky.has(l.id)) return true;
-      const v = values[l.id] !== undefined ? values[l.id] : l.counted === null ? "" : String(l.counted);
+      const v = values[l.id]?.text ?? (l.counted === null ? "" : String(l.counted));
       if (filter === "todo") return v === "";
       if (filter === "done") return v !== "";
-      if (filter === "diff") return v !== "" && Number(v) !== l.expected;
+      if (filter === "diff") return v !== "" && Number(v) !== (values[l.id]?.current ?? l.expected);
       return true;
     });
   }, [all, q, filter, values, sticky]);
@@ -291,34 +313,47 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
   const totals = all.reduce(
     (a, l) => {
       const v = raw(l);
-      if (v === "") return a;
-      const d = Number(v) - l.expected;
-      const cost = Math.round(d * l.unitCost);
+      if (v === "" || !validCount(v)) return a;
+      const d = Number(v) - baseline(l);
+      const cost = !values[l.id] && l.diffCost !== null ? l.diffCost : batchDifference(baseline(l), d, l.unitCost);
       return { counted: a.counted + 1, diffs: a.diffs + (d !== 0 ? 1 : 0), shortage: a.shortage + (cost < 0 ? -cost : 0), surplus: a.surplus + (cost > 0 ? cost : 0) };
     },
     { counted: 0, diffs: 0, shortage: 0, surplus: 0 },
   );
 
-  /** Skaner: har skanerda shu tovarning sanog'i +1 (fokus skaner maydonida qoladi — kod son maydoniga yozilib ketmaydi). */
+  const addScan = (line: CountLine, code: string) => {
+    const factor = line.scanFactors[code] ?? 1;
+    const next = String(Number(raw(line)) + factor);
+    if (!validCount(raw(line)) || !validCount(next)) {
+      toast(countHint, "bad");
+      return;
+    }
+    edit(line, next);
+    setFlash(line.id);
+    setChoice(null);
+    setQ("");
+    window.setTimeout(() => {
+      scanRef.current?.focus();
+      rows.current[line.id]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }, 40);
+    window.setTimeout(() => setFlash((f) => (f === line.id ? null : f)), 900);
+  };
+
   const onScan = (code: string) => {
     const matches = all.filter((l) => l.barcodes.includes(code) || (l.code && l.code === code));
     if (!matches.length) {
-      toast(`«${code}» bu roʻyxatda yoʻq. Tovar boʻlsa — «Tovar qoʻshish»`, "bad");
+      toast(`«${code}» roʻyxatda yoʻq. «Tovar qoʻshish» orqali kiriting.`, "bad");
       return;
     }
-    // Bir necha partiya bo'lsa: hali to'lmagan birinchisi, hammasi to'lgan bo'lsa — oxirgisi
-    const line = matches.find((l) => (Number(raw(l)) || 0) < l.expected) ?? matches[matches.length - 1];
-    const next = (Number(raw(line)) || 0) + 1;
-    edit(line, String(next));
-    setFlash(line.id);
-    window.setTimeout(() => setFlash((f) => (f === line.id ? null : f)), 900);
-    rows.current[line.id]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (matches.length > 1) setChoice({ lines: matches, code });
+    else addScan(matches[0], code);
   };
 
   const addProduct = async (productId: number) => {
     try {
-      await save();
-      const r = await api.post<Count>(`/api/counts/${id}/lines`, { productId });
+      const saved = await save();
+      if (!saved) return;
+      const r = await api.post<Count>(`/api/counts/${id}/lines`, { productId, revision: saved.revision });
       setData(r);
       setAdding(false);
       onChanged();
@@ -333,7 +368,7 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
   };
 
   const close = async () => {
-    if (dirty && open && !(await save())) return;
+    if (writing.current || (dirty && open && !(await save()))) return;
     onClose();
   };
 
@@ -372,20 +407,22 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
     <Modal
       open
       onClose={close}
+      busy={saving}
       wide="xl"
       title={data ? `Inventarizatsiya ${data.number} · ${data.scope}` : "Inventarizatsiya"}
       footer={
         data && (
           <>
             {open && (
-              <Button variant="danger" className="mr-auto" onClick={() => setConfirm("cancel")}>
+              <Button variant="danger" disabled={saving} className="mr-auto" onClick={() => setConfirm("cancel")}>
                 <XCircle /> Bekor qilish
               </Button>
             )}
-            <DocActions build={printDoc} compact />
+            <DocActions build={printDoc} disabled={saving || dirty} compact />
+            {open && dirty && <Button busy={saving} disabled={invalid} variant="soft" onClick={() => void save()}>Saqlash</Button>}
             {open && (
               <Button
-                disabled={totals.counted === 0}
+                disabled={totals.counted === 0 || saving || invalid}
                 title={totals.counted === 0 ? "Hali birorta qator sanalmagan" : undefined}
                 onClick={async () => {
                   if (await save()) setConfirm("close");
@@ -412,6 +449,10 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
             <SheetStat label={data.status === "closed" ? "Ortiqcha (tannarx)" : "Ortiqcha (taxminan)"} value={formatPrice(data.status === "closed" ? data.surplusCost : totals.surplus)} tone="ok" />
           </div>
 
+          <ErrorNote message={invalid ? countHint : saveError} />
+          {saveError && (
+            <Button variant="soft" className="mb-3" onClick={() => setConfirm("reload")}>Saqlangan holatni qayta yuklash</Button>
+          )}
           <div className="mb-3 flex flex-wrap items-center gap-2.5">
             {open && (
               <form
@@ -423,7 +464,7 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
                 }}
               >
                 <ScanLine className="absolute top-1/2 left-4 size-4 -translate-y-1/2 text-brass" />
-                <Input ref={scanRef} aria-label="Shtrix-kodni skanerlang" autoFocus value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Skanerlang: har biri +1" className="h-11 pl-11" />
+                <Input ref={scanRef} aria-label="Shtrix-kodni skanerlang" autoFocus value={scan} onChange={(e) => setScan(e.target.value)} placeholder="Kod yoki qadoqni skanerlang" className="h-11 pl-11" />
               </form>
             )}
             <div className="relative min-w-48 flex-1">
@@ -431,7 +472,7 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
               <Input aria-label="Tovar, kod yoki partiya" value={q} onChange={(e) => (setQ(e.target.value), setSticky(new Set()))} placeholder="Tovar, kod yoki partiya" className="h-11 pl-11" />
             </div>
             {open && (
-              <Button variant="soft" className="h-11" onClick={() => setAdding(true)}>
+              <Button variant="soft" className="h-11" disabled={saving} onClick={() => setAdding(true)}>
                 <Plus /> Tovar qoʻshish
               </Button>
             )}
@@ -475,9 +516,10 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
               <tbody>
                 {lines.map((l) => {
                   const v = raw(l);
-                  const diff = v === "" ? null : Number(v) - l.expected;
-                  const cost = diff === null ? null : !open && l.diffCost !== null ? l.diffCost : Math.round(diff * l.unitCost);
-                  const expired = l.expiry !== null && l.expiry < new Date().toISOString().slice(0, 10);
+                  const expected = baseline(l);
+                  const diff = v === "" || !validCount(v) ? null : Number(v) - expected;
+                  const cost = diff === null ? null : !values[l.id] && l.diffCost !== null ? l.diffCost : batchDifference(expected, diff, l.unitCost);
+                  const expired = l.expiry !== null && l.expiry < isoDate();
                   return (
                     <tr
                       key={l.id}
@@ -497,7 +539,8 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
                         {l.expiry && <span className={cn("ml-1.5", expired && "text-sale")}>· {formatDate(l.expiry)}</span>}
                       </Td>
                       <Td right>
-                        {formatNumber(l.expected)} <span className="text-[12px] text-muted">{l.baseUnit}</span>
+                        {formatNumber(expected)} <span className="text-[12px] text-muted">{l.baseUnit}</span>
+                        {open && l.current !== expected && <span className="block text-xs text-warn">Hozir {formatNumber(l.current)}</span>}
                       </Td>
                       <Td right>
                         {open ? (
@@ -506,8 +549,8 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
                               type="button"
                               title="Tizimdagidek (farq yoʻq)"
                               aria-label={`${l.product}: tizimdagidek`}
-                              onClick={() => edit(l, String(l.expected))}
-                              className={cn("grid size-8 cursor-pointer place-items-center rounded-full text-muted transition-colors hover:bg-sunken hover:text-ok", v === String(l.expected) && "text-ok")}
+                              onClick={() => edit(l, String(l.current))}
+                              className={cn("grid size-8 cursor-pointer place-items-center rounded-full text-muted transition-colors hover:bg-sunken hover:text-ok", v === String(expected) && "text-ok")}
                             >
                               <Equal className="size-4" />
                             </button>
@@ -518,7 +561,8 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
                               }}
                               inputMode="numeric"
                               value={v}
-                              onChange={(e) => edit(l, e.target.value.replace(/\D/g, "").slice(0, 9))}
+                              aria-invalid={!validCount(v)}
+                              onChange={(e) => edit(l, e.target.value)}
                               onFocus={(e) => e.target.select()}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter" || e.key === "ArrowDown") {
@@ -535,7 +579,7 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
                                 }
                               }}
                               placeholder="—"
-                              className="text-price h-9 w-24 text-right"
+                              className="text-price h-9 w-28 text-right aria-invalid:ring-2 aria-invalid:ring-sale"
                             />
                           </span>
                         ) : l.counted === null ? (
@@ -556,12 +600,39 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
           )}
           {open && (
             <p className="mt-3 text-[12px] text-muted">
-              Sanoq avtomatik saqlanadi. Sanalmagan qatorlar yakunlashda oʻzgarishsiz qoladi (tizimdagi qoldiq toʻgʻri deb olinadi). Yakunlanganda kamomad zararga (5910), ortiqcha daromadga (9390) yoziladi.
+              Sanoq avtomatik saqlanadi. Skaner qadoqdagi sonni hisobga oladi. Bir nechta partiya bo‘lsa, keraklisini tanlang. Sanalmagan qatorlar yakunlashda oʻzgarishsiz qoladi (tizimdagi qoldiq toʻgʻri deb olinadi). Yakunlanganda kamomad zararga (5910), ortiqcha daromadga (9390) yoziladi.
             </p>
           )}
           {data.note && <p className="mt-2 text-[12px] text-muted">Izoh: {data.note}</p>}
         </>
       )}
+      <Modal open={Boolean(choice)} title="Sanayotgan partiyani tanlang" onClose={() => setChoice(null)}>
+        <div className="space-y-2">
+          {choice?.lines.map(line => (
+            <button key={line.id} type="button" onClick={() => addScan(line, choice.code)} className="neu-press block w-full cursor-pointer rounded-2xl p-4 text-left">
+              <span className="block font-semibold">{line.product} · {line.batchNo || `№ ${line.batchId}`}</span>
+              <span className="mt-2 block text-sm text-muted">{formatDate(line.expiry)} · {raw(line) || "0"} / {line.expected} {line.baseUnit} · +{line.scanFactors[choice.code] ?? 1}</span>
+            </button>
+          ))}
+        </div>
+      </Modal>
+      <Confirm
+        open={confirm === "reload"}
+        title="Saqlangan holatga qaytasizmi?"
+        text="Shu oynadagi saqlanmagan miqdorlar o‘rniga serverdagi oxirgi sanoq olinadi."
+        onCancel={() => setConfirm(null)}
+        confirmLabel="Yangilash"
+        onConfirm={async () => {
+          try {
+            const latest = await api.get<Count>(`/api/counts/${id}`);
+            setData(latest);
+            setValues({});
+            setSaveError(null);
+            setConfirm(null);
+            onChanged();
+          } catch (e) { toast((e as Error).message, "bad"); }
+        }}
+      />
       <Modal open={adding} onClose={() => setAdding(false)} title="Roʻyxatga tovar qoʻshish">
         <p className="mb-3 text-[13px] text-muted">Tizimda qoldigʻi yoʻq, lekin javonda topilgan tovar (yoki yangi partiyasi). Tovarning soʻnggi kirim tannarxi olinadi.</p>
         <ProductSearch autoFocus onPick={(p) => addProduct(p.id)} />
@@ -574,7 +645,7 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
         confirmLabel="Yakunlash"
         onConfirm={async () => {
           try {
-            setData(await api.post<Count>(`/api/counts/${id}/close`));
+            setData(await api.post<Count>(`/api/counts/${id}/close?revision=${data?.revision}`));
             setConfirm(null);
             onChanged();
             toast("Inventarizatsiya yakunlandi");
@@ -591,9 +662,8 @@ function CountSheet({ id, canWrite, onClose, onChanged }: { id: number; canWrite
         onCancel={() => setConfirm(null)}
         confirmLabel="Bekor qilish"
         onConfirm={async () => {
-          setValues({}); // avtomatik saqlash bekor qilingan hujjatga yozmasin
           try {
-            await api.post(`/api/counts/${id}/cancel`);
+            await api.post(`/api/counts/${id}/cancel?revision=${data?.revision}`);
             onChanged();
             onClose();
           } catch (e) {
@@ -609,7 +679,7 @@ function SheetStat({ label, value, tone, children }: { label: string; value: str
   return (
     <div className="neu-inset min-w-0 rounded-2xl px-4 py-3">
       <p className="text-[12px] text-muted">{label}</p>
-      <p className={cn("text-price mt-0.5 truncate text-[18px] font-semibold", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
+      <p className={cn("text-price mt-2 wrap-anywhere text-[19px] font-semibold", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
       {children}
     </div>
   );

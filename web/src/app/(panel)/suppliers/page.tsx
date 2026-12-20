@@ -10,17 +10,25 @@ import { DocActions } from "@/components/doc-print";
 import { Badge, Button, Card, Empty, ErrorNote, Field, Input, Loading, Modal, Money, MoneyInput, PageHeader, Segmented, Stat, Table, Td, Textarea, Th, Toggle, useToast } from "@/components/ui";
 import { PaymentModal } from "@/components/party";
 
-type Detail = Supplier & { history: { date: string; type: "purchase" | "payment"; label: string; amount: number; method?: string }[] };
+type EntryType = "purchase" | "cancel" | "return" | "payment" | "opening";
+type Detail = Supplier & {
+  history: { date: string; type: EntryType; label: string; amount: number; method?: string; balance: number }[];
+  totals: Record<EntryType, number>;
+  difference: number;
+};
+const balanceLabel = (amount: number) => amount < 0 ? "Bo‘nak" : amount > 0 ? "Qarzimiz" : "Hisob yopiq";
 
 export default function SuppliersPage() {
   const { can } = useSession();
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 300);
-  const [debt, setDebt] = useState(false);
+  const [filter, setFilter] = useState<"all" | "debt" | "advance" | "active">("all");
   const [edit, setEdit] = useState<Supplier | "new" | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
-  const list = useData(() => api.get<Supplier[]>("/api/suppliers", { q: dq, debt }), [dq, debt]);
-  const total = list.data?.reduce((a, s) => a + Math.max(0, s.debt), 0) ?? 0;
+  const list = useData(() => api.get<Supplier[]>("/api/suppliers", { q: dq }), [dq]);
+  const visible = list.data?.filter(s => filter === "debt" ? s.debt > 0 : filter === "advance" ? s.debt < 0 : filter === "active" ? s.isActive : true) ?? [];
+  const total = visible.reduce((a, s) => a + Math.max(0, s.debt), 0);
+  const prepaid = visible.reduce((a, s) => a + Math.max(0, -s.debt), 0);
 
   return (
     <>
@@ -30,25 +38,26 @@ export default function SuppliersPage() {
         actions={
           <>
             <DocActions
-              disabled={!list.data?.length}
+              disabled={!visible.length}
               build={() =>
-                list.data && {
+                visible.length > 0 ? {
                   title: "Yetkazib beruvchilar",
                   filename: "yetkazib-beruvchilar",
-                  subtitle: `${debt ? "Qarzi borlar · " : ""}Holat: ${new Date().toLocaleDateString("ru-RU")}`,
+                  subtitle: `Holat · ${new Date().toLocaleDateString("ru-RU")}`,
                   stats: [
-                    { label: "Yetkazib beruvchilar", value: list.data.length, kind: "int" },
+                    { label: "Yetkazib beruvchilar", value: visible.length, kind: "int" },
                     { label: "Biz qarzmiz (jami)", value: total },
+                    { label: "Berilgan bo‘naklar", value: prepaid },
                   ],
                   tables: [
                     {
                       title: "Roʻyxat",
-                      columns: [{ name: "Nomi" }, { name: "Telefon" }, { name: "STIR" }, { name: "Manzil" }, { name: "Qarzimiz", kind: "money" }],
-                      rows: list.data.map((x) => [x.name + (x.isActive ? "" : " (nofaol)"), x.phone, x.inn, x.address, x.debt]),
-                      totals: ["Jami", null, null, null, list.data.reduce((a, x) => a + x.debt, 0)],
+                      columns: [{ name: "Nomi" }, { name: "Telefon" }, { name: "STIR" }, { name: "Manzil" }, { name: "Qarzimiz", kind: "money" }, { name: "Bo‘nak", kind: "money" }],
+                      rows: visible.map((x) => [x.name + (x.isActive ? "" : " (nofaol)"), x.phone, x.inn, x.address, Math.max(0, x.debt), Math.max(0, -x.debt)]),
+                      totals: ["Jami", null, null, null, total, prepaid],
                     },
                   ],
-                }
+                } : null
               }
             />
             <Button onClick={() => setEdit("new")}>
@@ -59,7 +68,8 @@ export default function SuppliersPage() {
       />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
         <Stat label="Biz qarzmiz (jami)" value={formatPrice(total)} tone={total ? "warn" : undefined} />
-        <Stat label="Yetkazib beruvchilar" value={list.data?.length ?? "—"} />
+        <Stat label="Berilgan bo‘nak" value={formatPrice(prepaid)} tone={prepaid ? "ok" : undefined} />
+        <Stat label="Yetkazib beruvchilar" value={list.data ? visible.length : "—"} />
       </div>
       <Card>
         <div className="mb-4 flex flex-wrap gap-3">
@@ -69,18 +79,20 @@ export default function SuppliersPage() {
           </div>
           <Segmented
             label="Filtr"
-            value={debt ? "debt" : "all"}
-            onChange={(v) => setDebt(v === "debt")}
+            value={filter}
+            onChange={setFilter}
             options={[
               { value: "all", label: "Hammasi" },
-              { value: "debt", label: "Qarzi borlar" },
+              { value: "active", label: "Faol" },
+              { value: "debt", label: "Biz qarzmiz" },
+              { value: "advance", label: "Bo‘nak" },
             ]}
           />
         </div>
         <ErrorNote message={list.error} />
         {list.loading && !list.data ? (
           <Loading />
-        ) : !list.data?.length ? (
+        ) : !visible.length ? (
           <Empty>Yetkazib beruvchi yoʻq</Empty>
         ) : (
           <Table>
@@ -89,11 +101,11 @@ export default function SuppliersPage() {
                 <Th>Nomi</Th>
                 <Th>Telefon</Th>
                 <Th>STIR</Th>
-                <Th right>Qarzimiz</Th>
+                <Th right>Qarz yoki bo‘nak</Th>
               </tr>
             </thead>
             <tbody>
-              {list.data.map((s) => (
+              {visible.map((s) => (
                 <tr key={s.id} onClick={() => setOpenId(s.id)} className="cursor-pointer hover:bg-sunken/60">
                   <Td className="font-medium">
                     <button type="button" className="row-action">{s.name}</button> {!s.isActive && <Badge>nofaol</Badge>}
@@ -101,7 +113,7 @@ export default function SuppliersPage() {
                   <Td className="text-muted">{s.phone || "—"}</Td>
                   <Td className="text-muted">{s.inn || "—"}</Td>
                   <Td right className={s.debt > 0 ? "text-warn" : s.debt < 0 ? "text-ok" : "text-muted"}>
-                    {formatPrice(s.debt)}
+                    {balanceLabel(s.debt)} · {formatPrice(Math.abs(s.debt))}
                   </Td>
                 </tr>
               ))}
@@ -127,6 +139,8 @@ export default function SuppliersPage() {
 function SupplierDetail({ id, canPay, onClose, onEdit, onChanged }: { id: number; canPay: boolean; onClose: () => void; onEdit: (s: Supplier) => void; onChanged: () => void }) {
   const { data, error, reload } = useData(() => api.get<Detail>(`/api/suppliers/${id}`), [id]);
   const [pay, setPay] = useState(false);
+  const [term, setTerm] = useState("");
+  const events = data?.history.filter(row => row.label.toLowerCase().includes(term.trim().toLowerCase())) ?? [];
   return (
     <Modal
       open
@@ -143,7 +157,12 @@ function SupplierDetail({ id, canPay, onClose, onEdit, onChanged }: { id: number
                   filename: `yetkazib-beruvchi-${data.id}`,
                   statsTitle: "Maʼlumot",
                   stats: [
-                    { label: "Qarzimiz", value: data.debt },
+                    { label: balanceLabel(data.debt), value: Math.abs(data.debt) },
+                    { label: "Boshlang‘ich qarz", value: data.totals.opening },
+                    { label: "Sof kirim", value: data.totals.purchase + data.totals.cancel },
+                    { label: "To‘langan", value: -data.totals.payment },
+                    { label: "Qaytarilgan", value: -data.totals.return },
+                    { label: "Tafovut", value: data.difference },
                     { label: "Telefon", value: data.phone || "—", kind: "text" },
                     { label: "STIR", value: data.inn || "—", kind: "text" },
                     { label: "Manzil", value: data.address || "—", kind: "text" },
@@ -151,8 +170,8 @@ function SupplierDetail({ id, canPay, onClose, onEdit, onChanged }: { id: number
                   tables: [
                     {
                       title: "Kirim va toʻlovlar tarixi",
-                      columns: [{ name: "Sana", kind: "date" }, { name: "Amal" }, { name: "Usul" }, { name: "Summa", kind: "money" }],
-                      rows: data.history.map((h) => [h.date, h.label, h.method ? (methodLabel[h.method] ?? h.method) : "", h.amount]),
+                      columns: [{ name: "Sana", kind: "date" }, { name: "Amal" }, { name: "Usul" }, { name: "Summa", kind: "money" }, { name: "Qoldiq", kind: "money" }],
+                      rows: data.history.map((h) => [h.date, h.label, h.method ? (methodLabel[h.method] ?? h.method) : "", h.amount, h.balance]),
                     },
                   ],
                 })}
@@ -176,26 +195,42 @@ function SupplierDetail({ id, canPay, onClose, onEdit, onChanged }: { id: number
       ) : (
         <>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label="Qarzimiz" value={formatPrice(data.debt)} tone={data.debt > 0 ? "warn" : undefined} />
+            <Stat label={balanceLabel(data.debt)} value={formatPrice(Math.abs(data.debt))} tone={data.debt > 0 ? "warn" : undefined} />
             <Stat label="Telefon" value={<span className="text-[16px]">{data.phone || "—"}</span>} />
             <Stat label="STIR" value={<span className="text-[16px]">{data.inn || "—"}</span>} />
           </div>
           {data.address && <p className="mt-3 text-[13px] text-muted">{data.address}</p>}
-          <p className="mt-5 mb-2 text-[13px] font-medium text-muted">Tarix</p>
-          {data.history.length === 0 ? (
+          {data.note && <p className="mt-2 text-sm wrap-anywhere">{data.note}</p>}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Stat label="Boshlang‘ich qarz" value={formatPrice(data.totals.opening)} />
+            <Stat label="Sof kirim" value={formatPrice(data.totals.purchase + data.totals.cancel)} hint="Bekor qilinganlar ayrilgan" />
+            <Stat label="To‘langan" value={formatPrice(-data.totals.payment)} />
+            <Stat label="Qaytarilgan" value={formatPrice(-data.totals.return)} />
+          </div>
+          <p className={data.difference ? "mt-4 text-sm text-sale" : "mt-4 text-sm text-ok"} role="status">
+            {data.difference ? `Tarix va hisob tafovuti ${formatPrice(data.difference)}. Hujjatlarni tekshiring.` : "Qoldiq va amallar tarixi mos."}
+          </p>
+          <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-semibold">Hisob tarixi · {events.length}</h3>
+            <Input className="sm:max-w-72" value={term} onChange={e => setTerm(e.target.value)} aria-label="Tarixdan izlash" placeholder="Hujjat yoki izoh…" />
+          </div>
+          {events.length === 0 ? (
             <Empty>Hali kirim yoki toʻlov yoʻq</Empty>
           ) : (
             <ul className="flex flex-col gap-1">
-              {data.history.map((h, i) => (
+              {events.map((h, i) => (
                 <li key={i} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[14px] hover:bg-sunken/60">
                   <span className="min-w-0">
-                    <span className="block truncate">{h.label}</span>
+                    <span className="block wrap-anywhere">{h.label}</span>
                     <span className="text-[12px] text-muted">
                       {formatDateTime(h.date)}
                       {h.method && ` · ${methodLabel[h.method] ?? h.method}`}
                     </span>
                   </span>
-                  {h.type === "purchase" ? <Money value={h.amount} className="text-warn" /> : <Money value={h.amount} />}
+                  <span className="text-right">
+                    <Money value={h.amount} className={h.amount > 0 ? "text-warn" : "text-ok"} />
+                    <span className="mt-1 block text-xs text-muted">{balanceLabel(h.balance)} · {formatPrice(Math.abs(h.balance))}</span>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -222,10 +257,12 @@ function SupplierForm({ supplier, onClose, onSaved }: { supplier: Supplier | nul
   const toast = useToast();
   const [f, setF] = useState({ name: supplier?.name ?? "", phone: supplier?.phone ?? "", inn: supplier?.inn ?? "", address: supplier?.address ?? "", note: supplier?.note ?? "", isActive: supplier?.isActive ?? true, openingDebt: 0 });
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   return (
     <Modal
       open
       onClose={onClose}
+      busy={busy}
       title={supplier ? "Tahrirlash" : "Yangi yetkazib beruvchi"}
       footer={
         <>
@@ -233,14 +270,17 @@ function SupplierForm({ supplier, onClose, onSaved }: { supplier: Supplier | nul
             Bekor
           </Button>
           <Button
+            busy={busy}
             disabled={!f.name.trim()}
             onClick={async () => {
               try {
+                setBusy(true);
                 if (supplier) await api.patch(`/api/suppliers/${supplier.id}`, f);
                 else await api.post("/api/suppliers", f);
                 toast("Saqlandi");
                 onSaved();
               } catch (e) {
+                setBusy(false);
                 setError((e as Error).message);
               }
             }}

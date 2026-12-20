@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import ledger, store
+from app.config import get_settings
 from app.db import now, today
 from app.ledger import ACCOUNTS, GROUPS
 from app.models import (
@@ -154,6 +155,8 @@ async def resolve_shortage(
         raise HTTPException(422, f"Summa 1 dan {left:,} so'mgacha bo'lsin".replace(",", " "))
     who = ""
     if kind == "employee":
+        if not get_settings().payroll_enabled:
+            raise HTTPException(422, "Xodim bo‘yicha hisob o‘chirilgan. Shaxs yoki xarajatni tanlang")
         emp = await session.get(Employee, employee_id) if employee_id else None
         if not emp:
             raise HTTPException(422, "Aybdor xodimni tanlang")
@@ -541,6 +544,10 @@ async def groups(session: AsyncSession, start: datetime, end: datetime) -> list[
                     "closing": bd - bc + td - tc,
                 }
             )
+        if key == "staff" and not get_settings().payroll_enabled:
+            items = [item for item in items if item["opening"] or item["debit"] or item["credit"]]
+            if not items:
+                continue
         out.append({"key": key, "title": title, "accounts": items})
     return out
 

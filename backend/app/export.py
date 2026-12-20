@@ -28,6 +28,8 @@ from app.models import (
     Category,
     Customer,
     ExpenseCategory,
+    JournalEntry,
+    JournalLine,
     Product,
     ProductUnit,
     Purchase,
@@ -42,6 +44,7 @@ from app.models import (
     Writeoff,
 )
 from app.reportdoc import Report, Stats, Table
+from app.stock import value_of
 
 SECTIONS: dict[str, str] = {
     "kassa": "Kassa",
@@ -239,6 +242,7 @@ async def kassa(session) -> list[Table]:
         ],
     )
     cats = {c.id: c.name for c in await session.scalars(select(ExpenseCategory))}
+    accounts = {"cash": "Kassa", "bank": "Bank", "transit": "Yo‘ldagi pul (5710)"}
     t_cash = Table(
         "Pul harakatlari",
         [
@@ -250,17 +254,25 @@ async def kassa(session) -> list[Table]:
             ("Xarajat turi", "text"),
             ("Izoh", "text"),
             ("Kim", "text"),
+            ("ID", "int"),
+            ("Asos hujjati", "text"),
+            ("Xarajat QQS", "money"),
+            ("Amal guruhi", "text"),
         ],
         [
             [
                 m.created_at,
-                "Kassa" if m.account == "cash" else "Bank",
+                accounts.get(m.account, m.account),
                 METHODS.get(m.method, m.method),
                 KIND_LABELS.get(m.kind, m.kind),
                 m.amount,
                 cats.get(m.category_id or 0, ""),
                 m.note,
                 users.get(m.user_id or 0, ""),
+                m.id,
+                m.evidence,
+                m.expense_vat,
+                m.group_id,
             ]
             for m in await session.scalars(select(CashMovement).order_by(CashMovement.id))
         ],
@@ -284,6 +296,7 @@ async def klientlar(session) -> list[Table]:
             ("Chegirma %", "int"),
             ("Nasiya limiti", "money"),
             ("Qarzi", "money"),
+            ("Olingan bo‘nak", "money"),
             ("Qarz sanasi", "date"),
             ("Faol", "text"),
             ("Qo'shilgan", "datetime"),
@@ -298,7 +311,8 @@ async def klientlar(session) -> list[Table]:
                 ", ".join(map(str, c.animals or [])),
                 c.discount_pct,
                 c.credit_limit,
-                c.debt,
+                max(c.debt, 0),
+                max(-c.debt, 0),
                 c.debt_since,
                 _yes(c.is_active),
                 c.created_at,
@@ -309,13 +323,14 @@ async def klientlar(session) -> list[Table]:
     )
     t_customers.totals = [
         "",
-        "Jami qarz",
+        "Jami",
         None,
         None,
         None,
         None,
         None,
-        sum(c.debt for c in customers),
+        sum(max(c.debt, 0) for c in customers),
+        sum(max(-c.debt, 0) for c in customers),
         None,
         None,
         None,
@@ -330,17 +345,33 @@ async def klientlar(session) -> list[Table]:
     ).all()
     payments = list(
         await session.scalars(
-            select(CashMovement).where(CashMovement.customer_id.is_not(None)).order_by(CashMovement.id)
+            select(CashMovement)
+            .where(CashMovement.customer_id.is_not(None), CashMovement.kind == "customer_payment")
+            .order_by(CashMovement.id)
         )
     )
     history = [[d, names.get(c or 0, ""), f"Nasiyaga sotuv (chek {n})", v, None] for d, n, c, v in credit_sales] + [
         [m.created_at, names.get(m.customer_id or 0, ""), KIND_LABELS.get(m.kind, m.kind), None, m.amount]
         for m in payments
     ]
+    # Qarzni qaytarish va hisobdan chiqarish ham kamaytiradi, lekin pul kelmaydi.
+    for when, cid, number, amount in await session.execute(
+        select(SaleReturn.created_at, Sale.customer_id, SaleReturn.number, SaleReturn.paid_credit)
+        .join(Sale, Sale.id == SaleReturn.sale_id)
+        .where(SaleReturn.paid_credit > 0)
+    ):
+        history.append([when, names.get(cid, ""), f"Qaytarish {number}", None, amount])
+    for when, cid, kind, amount in await session.execute(
+        select(JournalEntry.date, JournalEntry.ref_id, JournalEntry.ref_type, JournalLine.debit - JournalLine.credit)
+        .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
+        .where(JournalEntry.ref_type.in_(("opening", "baddebt")), JournalLine.account == "4010")
+    ):
+        label = "Boshlang‘ich qarz" if kind == "opening" else "Umidsiz qarz hisobdan chiqarildi"
+        history.append([when, names.get(cid, ""), label, max(amount, 0), max(-amount, 0)])
     history.sort(key=lambda r: r[0])
     t_history = Table(
         "Nasiya va to'lovlar",
-        [("Sana", "datetime"), ("Mijoz", "text"), ("Amal", "text"), ("Qarzga yozildi", "money"), ("To'landi", "money")],
+        [("Sana", "datetime"), ("Mijoz", "text"), ("Amal", "text"), ("Qarzga yozildi", "money"), ("Qarz kamaydi", "money")],
         history,
     )
     suppliers = list(await session.scalars(select(Supplier).order_by(Supplier.name)))
@@ -353,10 +384,16 @@ async def klientlar(session) -> list[Table]:
             ("STIR", "text"),
             ("Manzil", "text"),
             ("Bizning qarzimiz", "money"),
+            ("Berilgan bo‘nak", "money"),
             ("Faol", "text"),
             ("Izoh", "text"),
         ],
-        [[s.id, s.name, s.phone, s.inn, s.address, s.debt, _yes(s.is_active), s.note] for s in suppliers],
+        [
+            [s.id, s.name, s.phone, s.inn, s.address, max(s.debt, 0), max(-s.debt, 0), _yes(s.is_active), s.note]
+            for s in suppliers
+        ],
+        totals=["", "Jami", None, None, None, sum(max(s.debt, 0) for s in suppliers),
+                sum(max(-s.debt, 0) for s in suppliers), None, None],
     )
     return [t_customers, t_history, t_suppliers]
 
@@ -373,16 +410,13 @@ async def ombor(session) -> list[Table]:
     codes: dict[int, list[str]] = {}
     for b in await session.scalars(select(Barcode)):
         codes.setdefault(b.product_id, []).append(b.code)
-    left = dict(
-        (await session.execute(select(Batch.product_id, func.sum(Batch.qty_left)).group_by(Batch.product_id))).all()
-    )
-    value = dict(
-        (
-            await session.execute(
-                select(Batch.product_id, func.sum(Batch.qty_left * Batch.unit_cost)).group_by(Batch.product_id)
-            )
-        ).all()
-    )
+    # Har partiya uchun hisobga olingan butun so‘mni yig‘amiz (stock.change_cost bilan bir xil).
+    batches = list(await session.scalars(select(Batch).order_by(Batch.product_id, Batch.expiry, Batch.id)))
+    left: dict[int, int] = {}
+    value: dict[int, int] = {}
+    for b in batches:
+        left[b.product_id] = left.get(b.product_id, 0) + b.qty_left
+        value[b.product_id] = value.get(b.product_id, 0) + value_of(b.qty_left, b.unit_cost)
     t_products = Table(
         "Tovarlar",
         [
@@ -417,9 +451,9 @@ async def ombor(session) -> list[Table]:
                 ", ".join(codes.get(p.id, [])),
                 p.ikpu_code,
                 p.vat_rate,
-                int(left.get(p.id) or 0),
+                left.get(p.id, 0),
                 p.base_unit,
-                round(value.get(p.id) or 0),
+                value.get(p.id, 0),
                 p.min_stock,
                 _yes(p.is_active),
             ]
@@ -427,7 +461,6 @@ async def ombor(session) -> list[Table]:
         ],
     )
     t_products.totals = ["", "Jami", *[None] * 10, sum(r[12] for r in t_products.rows), None, None]
-    batches = list(await session.scalars(select(Batch).order_by(Batch.product_id, Batch.expiry, Batch.id)))
     t_batches = Table(
         "Partiyalar (qoldiq va muddat)",
         [
@@ -447,8 +480,8 @@ async def ombor(session) -> list[Table]:
                 b.expiry,
                 b.qty_in,
                 b.qty_left,
-                round(b.unit_cost, 2),
-                round(b.qty_left * b.unit_cost),
+                b.unit_cost,
+                value_of(b.qty_left, b.unit_cost),
                 b.received_at,
             ]
             for b in batches

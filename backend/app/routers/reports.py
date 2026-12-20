@@ -8,10 +8,11 @@ from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import func, select
 
 from app import insights, reportdoc, store, xlsx
+from app.cashflow import LEGACY_FEE, legacy_fees
 from app.db import now, today
 from app.deps import Session, UserDep
 from app.models import (
@@ -443,8 +444,8 @@ async def cashbook(
     format: str = "json",
 ):
     """Kassa kitobi: har kun uchun boshlang'ich qoldiq, kirim, chiqim, oxirgi qoldiq."""
-    if account not in ("cash", "bank"):
-        account = "cash"
+    if account not in ("cash", "bank", "transit"):
+        raise HTTPException(422, "Kassa, bank yoki yo‘ldagi pul hisobini tanlang")
     start, end, d1, d2 = period(date_from, date_to, 30)
     opening = int(
         await session.scalar(
@@ -490,7 +491,7 @@ async def cashbook(
         items.append(row)
     if format == "xlsx":
         data = xlsx.workbook(
-            "Kassa kitobi" if account == "cash" else "Bank hisobi",
+            {"cash": "Kassa kitobi", "bank": "Bank hisobi", "transit": "Yo‘ldagi pul (5710)"}[account],
             ["Sana", "Kun boshiga", "Kirim", "Chiqim", "Kun oxiriga"],
             [
                 [datetime.fromisoformat(i["date"]).date(), i["opening"], i["income"], i["expense"], i["closing"]]
@@ -520,14 +521,13 @@ async def debts(session: Session, format: str = "json"):
     ]
     s_items = [{"id": s.id, "name": s.name, "phone": s.phone, "debt": s.debt} for s in suppliers]
     if format == "xlsx":
-        rows = [["Mijozlar (debitorlik)", "", "", ""]] + [
-            [c["name"], c["phone"], c["debt"], c["days"]] for c in c_items
-        ]
-        rows += [["", "", "", ""], ["Yetkazib beruvchilar (kreditorlik)", "", "", ""]] + [
-            [s["name"], s["phone"], s["debt"], ""] for s in s_items
-        ]
+        rows = []
+        for title, group in (("Mijozlar", c_items), ("Yetkazib beruvchilar", s_items)):
+            rows.append([title, "", "", "", ""])
+            rows.extend([x["name"], x["phone"], max(0, x["debt"]), max(0, -x["debt"]), x.get("days")] for x in group)
+            rows.append(["Jami", "", sum(max(0, x["debt"]) for x in group), sum(max(0, -x["debt"]) for x in group), ""])
         data = xlsx.workbook(
-            "Qarzlar", ["Nomi", "Telefon", "Qarz", "Kun"], rows, subtitle=f"{today():%d.%m.%Y} holatiga"
+            "Qarzlar", ["Nomi", "Telefon", "Qarz", "Bo‘nak", "Kun"], rows, subtitle=f"{today():%d.%m.%Y} holatiga"
         )
         return xlsx.response(data, f"qarzlar-{today()}.xlsx")
     return {
@@ -535,6 +535,9 @@ async def debts(session: Session, format: str = "json"):
         "suppliers": s_items,
         # Jami qarz — faqat musbatlari (oldindan to'langan / ortiqcha to'lov qarzni "kamaytirmaydi"),
         # bosh sahifa va Telegram bot bilan bir xil hisob
+        "overdueDays": int((await store.get(session, "customers"))["overdueDays"]),
+        "customerPrepaid": -sum(c["debt"] for c in c_items if c["debt"] < 0),
+        "supplierPrepaid": -sum(s["debt"] for s in s_items if s["debt"] < 0),
         "receivable": sum(c["debt"] for c in c_items if c["debt"] > 0),
         "payable": sum(s["debt"] for s in s_items if s["debt"] > 0),
     }
@@ -694,13 +697,17 @@ async def expenses(
                 func.count(),
                 func.coalesce(func.sum(-CashMovement.amount), 0),
             )
-            .join(ExpenseCategory, ExpenseCategory.id == CashMovement.category_id)
+            .outerjoin(ExpenseCategory, ExpenseCategory.id == CashMovement.category_id)
             .where(CashMovement.kind == "expense", CashMovement.created_at >= start, CashMovement.created_at < end)
             .group_by(ExpenseCategory.name, ExpenseCategory.account)
         )
     ).all()
+    fees = legacy_fees(start, end).subquery()
+    count, amount = (await session.execute(select(func.count(), func.sum(fees.c.fee)))).one()
+    if amount:
+        rows.append((LEGACY_FEE, "9410", count, amount))
     items = sorted(
-        ({"category": n, "account": a, "count": c, "amount": int(s)} for n, a, c, s in rows), key=lambda x: -x["amount"]
+        ({"category": n or "Boshqa", "account": a or "", "count": c, "amount": int(s)} for n, a, c, s in rows), key=lambda x: -x["amount"]
     )
     total = sum(i["amount"] for i in items)
     for i in items:

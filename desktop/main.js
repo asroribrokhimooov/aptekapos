@@ -117,6 +117,10 @@ function ensureEnv() {
     "# Telegram bot (ixtiyoriy). Token: @BotFather. Telegram ID: botga /id yozing.",
     "BOT_TOKEN=",
     "OWNER_TELEGRAM_ID=",
+    "# Telegram OpenID kalitlarini paneldagi Sozlamalar orqali ham kiritish mumkin.",
+    "TELEGRAM_CLIENT_ID=",
+    "TELEGRAM_CLIENT_SECRET=",
+
     "# Bot egalari/adminlari: [111111111, 222222222]",
     "ADMIN_IDS=[]",
     "ADMIN_CHAT_IDS=[]",
@@ -133,10 +137,6 @@ function ensureEnv() {
 
 function backupDir() {
   return readEnv().BACKUP_DIR || DEFAULT_BACKUPS;
-}
-
-function usesDefaultDb() {
-  return !readEnv().DATABASE_URL;
 }
 
 function childEnv(extra) {
@@ -570,7 +570,7 @@ ipcMain.handle("apteka:telegram-login", async (e, url, redirectUri) => {
     });
     const wc = tgWindow.webContents;
     const intercept = (ev, target) => {
-      if (target.startsWith(redirectUri)) {
+      if (target.startsWith(redirectUri + "?")) {
         ev.preventDefault();
         finish({ ok: true, url: target });
         return;
@@ -591,7 +591,7 @@ ipcMain.handle("apteka:telegram-login", async (e, url, redirectUri) => {
       if (!ev.isMainFrame && !telegramOrigin(ev.url)) ev.preventDefault();
     });
     wc.setWindowOpenHandler(({ url: target }) => {
-      if (target.startsWith(redirectUri)) finish({ ok: true, url: target });
+      if (target.startsWith(redirectUri + "?")) finish({ ok: true, url: target });
       else if (/^tg:/i.test(target) || /^https:\/\/t\.me\//i.test(target)) void shell.openExternal(target);
       else if (telegramOrigin(target)) void wc.loadURL(target);
       else openExternal(target);
@@ -635,80 +635,9 @@ function openEnvFile() {
   spawn("notepad.exe", [ENV_FILE], { detached: true, stdio: "ignore" }).unref();
 }
 
-/** SQLite bazasimi va unda Ubox POS jadvallari bormi (sarlavha + "products" jadvali nomi) */
-function looksLikeOurDb(file) {
-  const fd = fs.openSync(file, "r");
-  try {
-    const head = Buffer.alloc(16);
-    fs.readSync(fd, head, 0, 16, 0);
-    if (head.toString("latin1") !== "SQLite format 3\0") return false;
-    const size = Math.min(fs.fstatSync(fd).size, 4 * 1024 * 1024);
-    const buf = Buffer.alloc(size);
-    fs.readSync(fd, buf, 0, size, 0);
-    return buf.includes("CREATE TABLE products") || buf.includes('CREATE TABLE "products"');
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-async function restoreBackup() {
-  if (!usesDefaultDb()) {
-    return dialog.showMessageBox(win, { type: "info", title: APP_NAME, message: "Sozlamalarda boshqa baza (DATABASE_URL) ko'rsatilgan — tiklashni qo'lda bajaring." });
-  }
-  const pick = await dialog.showOpenDialog(win, {
-    title: "Zaxira nusxani yoki eski bazani tanlang",
-    defaultPath: fs.existsSync(backupDir()) ? backupDir() : DATA,
-    filters: [{ name: "Ubox POS bazasi", extensions: ["db"] }],
-    properties: ["openFile"],
-  });
-  if (pick.canceled || !pick.filePaths[0]) return;
-  const src = pick.filePaths[0];
-  if (path.resolve(src).toLowerCase() === path.resolve(DB_FILE).toLowerCase()) {
-    return dialog.showMessageBox(win, { type: "info", title: APP_NAME, message: "Bu — hozir ishlayotgan bazaning o'zi. Zaxira nusxani tanlang." });
-  }
-  let valid = false;
-  try {
-    valid = looksLikeOurDb(src);
-  } catch {
-    valid = false;
-  }
-  if (!valid) {
-    return dialog.showMessageBox(win, { type: "error", title: APP_NAME, message: "Bu fayl Ubox POS (AptekaPOS) bazasi emas." });
-  }
-  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-  const safety = path.join(backupDir(), `oldin-tiklash-${stamp}`);
-  const ok = await dialog.showMessageBox(win, {
-    type: "warning",
-    title: APP_NAME,
-    message: "Hozirgi ma'lumotlar tanlangan nusxa bilan almashtirilsinmi?",
-    detail: `Tanlangan: ${src}\n\nHozirgi baza avval shu papkaga saqlab qo'yiladi:\n${safety}`,
-    buttons: ["Tiklash", "Bekor qilish"],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (ok.response !== 0) return;
-  restarting = true;
-  clearTimeout(botTimer);
-  await stopChild(bot);
-  await stopChild(server);
-  try {
-    fs.mkdirSync(safety, { recursive: true });
-    for (const ext of ["", "-wal", "-shm"]) {
-      if (fs.existsSync(DB_FILE + ext)) fs.copyFileSync(DB_FILE + ext, path.join(safety, "aptekapos.db" + ext));
-    }
-    // Avval vaqtinchalik faylga, keyin bir zumda almashtirish — nusxalash yarmida uzilsa ham baza buzilmaydi
-    const tmp = DB_FILE + ".tiklash";
-    fs.copyFileSync(src, tmp);
-    if (fs.existsSync(src + "-wal")) fs.copyFileSync(src + "-wal", tmp + "-wal");
-    for (const ext of ["-wal", "-shm"]) fs.rmSync(DB_FILE + ext, { force: true });
-    fs.renameSync(tmp, DB_FILE);
-    if (fs.existsSync(tmp + "-wal")) fs.renameSync(tmp + "-wal", DB_FILE + "-wal");
-  } catch (e) {
-    dialog.showErrorBox(APP_NAME, `Tiklab bo'lmadi: ${e.message}`);
-  }
-  restarting = false;
-  if (await boot()) openPos();
+// Tiklash ham paneldagi egaga mo‘ljallangan tekshiruv, himoya nusxasi va qaytarish yo‘lidan o‘tadi.
+function restoreBackup() {
+  if (win && !win.isDestroyed()) return win.loadURL(origin() + "/settings/?s=backup");
 }
 
 function buildMenu() {

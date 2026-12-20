@@ -43,7 +43,7 @@ type Dashboard = {
     fiscalReturnsPending: number;
   };
   shift: Shift | null;
-  balances: { cash: number; bank: number } | null;
+  balances: { cash: number; bank: number; transit: number } | null;
   debts: { receivable: number };
   prevSeries?: number[];
   hours?: { hour: number; today: number; count: number; avg: number }[];
@@ -101,13 +101,12 @@ export default function DashboardPage() {
       )}
 
       {/* Bugun: katta karta (savdo + to'lov turlari) va yon ko'rsatkichlar */}
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="summary-hero relative flex min-w-0 flex-col justify-between overflow-hidden rounded-[var(--radius-card)] p-5 md:p-6">
-          <div className="pointer-events-none absolute -top-16 -right-16 size-56 rounded-full opacity-[0.12] blur-2xl" style={{ background: "var(--series-1)" }} aria-hidden />
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-[13px] text-muted">Bugungi sof savdo</p>
-              <p className="text-price mt-2 text-[clamp(26px,2.5vw,38px)] leading-tight font-semibold tracking-tight">{formatPrice(t.net)}</p>
+              <p className="text-[16px] text-muted">Bugungi sof savdo</p>
+              <p className="hero-sales text-price mt-3 leading-tight font-semibold tracking-tight">{formatPrice(t.net)}</p>
               <p className="mt-2 flex items-center gap-2 text-[13px] text-muted">
                 <Delta value={pct(t.net, y.net)} /> kechaga nisbatan ({formatShort(y.net)})
               </p>
@@ -123,7 +122,7 @@ export default function DashboardPage() {
           <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-sunken" aria-hidden>
             {paidToday > 0 && PAY.map((m) => t[m.key] > 0 && <span key={m.key} className="bar-grow-x" style={{ width: `${(t[m.key] / paidToday) * 100}%`, background: paymentColor[m.key] }} />)}
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+          <div className="pay-breakdown mt-4 grid">
             {PAY.map((m) => (
               <div key={m.key} className="min-w-0">
                 <span className="flex items-center gap-1.5 text-[12px] text-muted">
@@ -131,7 +130,7 @@ export default function DashboardPage() {
                   {m.label}
                   {paidToday > 0 && t[m.key] > 0 && <span>{Math.round((t[m.key] / paidToday) * 100)}%</span>}
                 </span>
-                <span className={cn("text-price block truncate text-[15px] font-medium", m.key === "credit" && t.credit > 0 && "text-warn")}>{formatNumber(t[m.key])}</span>
+                <span className={cn("text-price block font-semibold", m.key === "credit" && t.credit > 0 && "text-warn")}>{formatNumber(t[m.key])}</span>
               </div>
             ))}
           </div>
@@ -148,61 +147,71 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
-        <Card
-          title="Savdo dinamikasi"
-          actions={
-            <>
-              <Segmented
-                label="Koʻrsatkich"
-                value={metric}
-                onChange={setMetric}
-                options={[
-                  { value: "revenue", label: "Savdo" },
-                  ...(finance ? [{ value: "profit" as const, label: "Foyda" }] : []),
-                  { value: "count", label: "Cheklar" },
-                ]}
-              />
-              <Segmented
-                label="Davr"
-                value={days}
-                onChange={setDays}
-                options={[
-                  { value: "14", label: "14 kun" },
-                  { value: "30", label: "30 kun" },
-                  { value: "90", label: "90 kun" },
-                ]}
-              />
-            </>
-          }
-        >
-          <LineChart
-            label="Kunlik"
-            name={metric === "revenue" ? "Sof savdo" : metric === "profit" ? "Yalpi foyda" : "Cheklar"}
-            color={metric === "profit" ? "var(--series-3)" : metric === "count" ? "var(--series-7)" : "var(--series-1)"}
-            points={data.series.map((p) => ({ date: p.date, value: p[metric], sub: metric === "count" ? undefined : `${p.count} chek` }))}
-            second={
-              metric === "revenue" && data.prevSeries?.length === data.series.length
-                ? { label: `Oldingi ${days} kun`, points: data.series.map((p, i) => ({ date: p.date, value: data.prevSeries![i] })), color: "var(--series-other)", dashed: true }
-                : undefined
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-stretch">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Card
+            title="Savdo dinamikasi"
+            actions={
+              <>
+                <Segmented
+                  label="Koʻrsatkich"
+                  value={metric}
+                  onChange={setMetric}
+                  options={[
+                    { value: "revenue", label: "Savdo" },
+                    ...(finance ? [{ value: "profit" as const, label: "Foyda" }] : []),
+                    { value: "count", label: "Cheklar" },
+                  ]}
+                />
+                <Segmented
+                  label="Davr"
+                  value={days}
+                  onChange={setDays}
+                  options={[
+                    { value: "14", label: "14 kun" },
+                    { value: "30", label: "30 kun" },
+                    { value: "90", label: "90 kun" },
+                  ]}
+                />
+              </>
             }
-            format={metric === "count" ? (v) => `${formatNumber(v)} chek` : formatPrice}
-          />
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat label={`${days} kun jami`} value={metric === "count" ? formatNumber(periodSum) : formatShort(periodSum)} extra={metric === "revenue" ? <Delta value={pct(periodSum, prevSum)} /> : undefined} />
-            <MiniStat label="Kunlik oʻrtacha" value={metric === "count" ? formatNumber(Math.round(periodSum / data.series.length)) : formatShort(Math.round(periodSum / data.series.length))} />
-            <MiniStat label="Eng yaxshi kun" value={best ? (metric === "count" ? formatNumber(best[metric]) : formatShort(best[metric])) : "—"} hint={best ? formatDate(best.date) : undefined} />
-            <MiniStat label="Savdo boʻlgan kunlar" value={`${data.series.filter((p) => p.count > 0).length} / ${data.series.length}`} />
-          </div>
-        </Card>
-
+          >
+            <LineChart
+              label="Kunlik"
+              name={metric === "revenue" ? "Sof savdo" : metric === "profit" ? "Yalpi foyda" : "Cheklar"}
+              color={metric === "profit" ? "var(--series-3)" : metric === "count" ? "var(--series-7)" : "var(--series-1)"}
+              points={data.series.map((p) => ({ date: p.date, value: p[metric], sub: metric === "count" ? undefined : `${p.count} chek` }))}
+              second={
+                metric === "revenue" && data.prevSeries?.length === data.series.length
+                  ? { label: `Oldingi ${days} kun`, points: data.series.map((p, i) => ({ date: p.date, value: data.prevSeries![i] })), color: "var(--series-other)", dashed: true }
+                  : undefined
+              }
+              format={metric === "count" ? (v) => `${formatNumber(v)} chek` : formatPrice}
+            />
+            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <MiniStat label={`${days} kun jami`} value={metric === "count" ? formatNumber(periodSum) : formatShort(periodSum)} extra={metric === "revenue" ? <Delta value={pct(periodSum, prevSum)} /> : undefined} />
+              <MiniStat label="Kunlik oʻrtacha" value={metric === "count" ? formatNumber(Math.round(periodSum / data.series.length)) : formatShort(Math.round(periodSum / data.series.length))} />
+              <MiniStat label="Eng yaxshi kun" value={best ? (metric === "count" ? formatNumber(best[metric]) : formatShort(best[metric])) : "—"} hint={best ? formatDate(best.date) : undefined} />
+              <MiniStat label="Savdo boʻlgan kunlar" value={`${data.series.filter((p) => p.count > 0).length} / ${data.series.length}`} />
+            </div>
+          </Card>
+          {data.balances && (
+            <Card title="Pul qoldigʻi">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <MiniStat label="Jami naqd (5010)" hint="kassa qutisi + seyf" value={formatPrice(data.balances.cash)} />
+                <MiniStat label="Bank (5110)" value={formatPrice(data.balances.bank)} />
+                <MiniStat label="Tranzit (5710)" hint="bankka tushmagan" value={formatPrice(data.balances.transit)} />
+              </div>
+            </Card>
+          )}
+        </div>
         <div className="flex flex-col gap-6">
           {data.shift ? (
-            <Card title="Ochiq smena" actions={<Link href={`/shifts?id=${data.shift.id}`} className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Batafsil</Link>}>
+            <Card className="flex flex-col xl:grow" title="Ochiq smena" actions={<Link href={`/shifts?id=${data.shift.id}`} className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Batafsil</Link>}>
               <p className="flex items-center gap-2 text-[14px] text-muted">
                 <span className="size-2 animate-pulse rounded-full bg-ok" /> #{data.shift.number} · {data.shift.cashier} · {formatTime(data.shift.openedAt)} dan
               </p>
-              <div className="mt-3 grid grid-cols-2 gap-3">
+              <div className="mt-4 grid grow grid-cols-2 gap-3">
                 <MiniStat label="Savdo" value={formatPrice(data.shift.report?.net)} />
                 <MiniStat label="Kassa qutisida" hint="smena boshidagi + shu smenadagi naqd" value={formatPrice(data.shift.report?.expectedCash)} />
               </div>
@@ -212,7 +221,7 @@ export default function DashboardPage() {
               <p className="text-[14px] text-muted">Hozir ochiq smena yoʻq.</p>
             </Card>
           )}
-          <Card title={`Oy natijasi · ${monthName}`}>
+          <Card className="flex flex-col xl:grow" title={`Oy natijasi · ${monthName}`}>
             <div className="flex items-end justify-between gap-3">
               <div>
                 <p className="text-[12px] text-muted">Sof savdo</p>
@@ -225,21 +234,14 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grow grid-cols-2 gap-3">
               {finance && data.month.grossProfit !== undefined && <MiniStat label="Yalpi foyda" value={formatShort(data.month.grossProfit)} extra={data.prevMonth?.grossProfit !== undefined ? <Delta value={pct(data.month.grossProfit, data.prevMonth.grossProfit)} /> : undefined} />}
               <MiniStat label="Xarajat" value={formatShort(data.month.expenses)} extra={data.prevMonth ? <Delta value={pct(data.month.expenses, data.prevMonth.expenses)} invert /> : undefined} />
               <MiniStat label="Cheklar" value={formatNumber(data.month.count)} hint={`oʻrtacha ${formatShort(data.month.avgCheck)}`} />
               {data.stock && <MiniStat label="Ombor (tannarx)" value={formatShort(data.stock.value)} hint={`${formatNumber(data.stock.products)} xil tovar`} />}
             </div>
           </Card>
-          {data.balances && (
-            <Card title="Pul qoldigʻi">
-              <div className="grid grid-cols-2 gap-3">
-                <MiniStat label="Jami naqd (5010)" hint="kassa qutisi + seyf" value={formatPrice(data.balances.cash)} />
-                <MiniStat label="Bank / karta (5110)" value={formatPrice(data.balances.bank)} />
-              </div>
-            </Card>
-          )}
+
         </div>
       </div>
 
@@ -412,13 +414,13 @@ function HourBars({ hours }: { hours: { hour: number; today: number; count: numb
 
 function MiniStat({ label, value, hint, extra }: { label: string; value: React.ReactNode; hint?: string; extra?: React.ReactNode }) {
   return (
-    <div className="neu-inset min-w-0 rounded-2xl px-4 py-3" title={hint}>
+    <div className="mini-stat neu-inset rounded-2xl" title={hint}>
       <p className="flex items-center justify-between gap-2 text-[12px] text-muted">
         {label}
         {extra}
       </p>
-      <p className="text-price mt-0.5 text-[15px] font-medium [overflow-wrap:anywhere] sm:text-[16px]">{value}</p>
-      {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
+      <p className="metric-value text-price">{value}</p>
+      {hint && <p className="metric-hint text-muted">{hint}</p>}
     </div>
   );
 }

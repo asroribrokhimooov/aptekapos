@@ -15,7 +15,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import lazyload
 
-from app import bookkeeping, ledger, notify, store
+from app import acquiring, bookkeeping, ledger, notify, store
+from app.config import get_settings
 from app.db import now, today
 from app.ledger import BANK, CASH, GOODS, TRANSIT, money_account, split_vat
 from app.models import (
@@ -39,6 +40,8 @@ from app.models import (
     SaleReturnLine,
     Shift,
     StockCount,
+    StockCountLine,
+    StockMove,
     Supplier,
     User,
     Writeoff,
@@ -137,6 +140,22 @@ async def post_purchase(
         raise HTTPException(409, "Bu kirim allaqachon o'tkazilgan")
     if not p.lines:
         raise HTTPException(422, "Kirimda tovar yo'q")
+    if p.kind == "purchase" and p.supplier_id:
+        vendor = await session.get(Supplier, p.supplier_id)
+        if not vendor or not vendor.is_active:
+            raise HTTPException(422, "Faol yetkazib beruvchini tanlang")
+        if p.doc_number:
+            duplicate = select(Purchase.number).where(
+                Purchase.supplier_id == p.supplier_id, Purchase.id != p.id,
+                Purchase.status == "posted", func.lower(Purchase.doc_number) == p.doc_number.lower(),
+            )
+            if p.doc_date:
+                duplicate = duplicate.where(
+                    (Purchase.doc_date == p.doc_date) | Purchase.doc_date.is_(None)
+                )
+            prior = await session.scalar(duplicate)
+            if prior:
+                raise HTTPException(409, f"Bu hujjat avval kirim qilingan ({prior}). Hujjat raqami va sanani tekshiring")
     tax = await store.get(session, "tax")
     stock_cfg = await store.get(session, "stock")
     vat_mode = tax["regime"] == "vat"
@@ -296,11 +315,22 @@ async def cancel_purchase(session: AsyncSession, p: Purchase, user: User) -> Non
     batches = list(
         await session.scalars(select(Batch).where(Batch.purchase_line_id.in_([line.id for line in p.lines])))
     )
-    if any(b.qty_left != b.qty_in for b in batches):
+    ids = [b.id for b in batches]
+    # Sanoqda ortiqcha topilib qoldiq tiklansa ham avvalgi chiqim QQSi qayta yechilmasin.
+    if any(b.qty_left != b.qty_in for b in batches) or await session.scalar(
+        select(StockMove.id).where(StockMove.batch_id.in_(ids), StockMove.kind.in_(("writeoff", "supplier_return"))).limit(1)
+    ):
         raise HTTPException(
             409,
             "Bu kirimdagi tovar sotilgan yoki harakatlangan — bekor qilib bo'lmaydi. Yetkazib beruvchiga qaytarishdan foydalaning",
         )
+    if await session.scalar(
+        select(StockCountLine.id)
+        .join(StockCount, StockCount.id == StockCountLine.count_id)
+        .where(StockCountLine.batch_id.in_(ids), StockCount.status == "open")
+        .limit(1)
+    ):
+        raise HTTPException(409, "Bu kirim partiyasi ochiq inventarizatsiyada. Avval sanoqni yakunlang yoki bekor qiling")
     net_total = 0
     for b in batches:
         cost = change_cost(b, b.qty_left, 0)
@@ -575,8 +605,13 @@ async def create_sale(
     }
     cash_move(session, method="cash", amount=cash_net, kind="sale", **common)
     # Karta/o'tkazma puli avval «yo'lda» (5710): bank ko'chirmasi kelganda (yoki smena yopilganda) 5110 ga o'tadi
-    cash_move(session, method="card", amount=payments.card, kind="sale", account="transit", **common)
-    cash_move(session, method="transfer", amount=payments.transfer, kind="sale", account="transit", **common)
+    if payments.card or payments.transfer:
+        sale.acquiring = acquiring.quote(await store.get(session, "acquiring"), payments.card, payments.transfer)
+        for part in sale.acquiring:
+            cash_move(
+                session, method=part["method"], amount=part["amount"], kind="sale", account="transit",
+                acquiring_rate=part["rate"], **common,
+            )
     if payments.credit:
         if customer.debt <= 0:
             customer.debt_since = today()
@@ -778,7 +813,7 @@ async def create_return(
     for m in ("cash", "card", "transfer"):
         if amount := getattr(split, m):
             # Karta/o'tkazmaga qaytarish: pul hali yo'lda bo'lsa — o'sha yerdan (ekvayring keyingi o'tkazmadan ayiradi)
-            acc_kind = "cash" if m == "cash" else await refund_account(session, m, amount)
+            acc_kind = "cash" if m == "cash" else await refund_account(session, m, amount, sale.id)
             from_account[acc_kind] += amount
             cash_move(
                 session,
@@ -828,6 +863,7 @@ KINDS = {
     "customer_payment": "Mijoz qarzini to'ladi",
     "supplier_payment": "Yetkazib beruvchiga to'lov",
     "encashment": "Inkassatsiya (kassadan bankka)",
+    "bank_cash": "Bankdan kassaga naqd olindi",
     "withdrawal": "Egasi oldi",
     "deposit": "Kassaga pul qo'shildi",
     "salary": "Ish haqi to'lovi",
@@ -853,30 +889,41 @@ async def account_balance(session: AsyncSession, account: str, method: str | Non
     return int(await session.scalar(stmt) or 0)
 
 
-async def refund_account(session: AsyncSession, method: str, amount: int) -> str:
-    return "transit" if await account_balance(session, "transit", method) >= amount else "bank"
+async def refund_account(session: AsyncSession, method: str, amount: int, sale_id: int) -> str:
+    if await account_balance(session, "transit", method) < amount:
+        return "bank"
+    # O‘tkazib bo‘lingan chek qaytarilsa, imkon qadar boshqa chekning komissiyasini saqlaymiz.
+    own = await session.scalar(select(CashMovement.id).where(
+        acquiring.pending(method), CashMovement.ref_type == "sale", CashMovement.ref_id == sale_id,
+    ))
+    return "transit" if own or await account_balance(session, "bank") < amount else "bank"
 
 
 async def settle_transit(
     session: AsyncSession, user: User, method: str, received: int | None = None, *, note: str = ""
 ) -> dict:
     """Yo'ldagi pul (5710) bankka tushdi: Dt 5110 (tushgan) + Dt 9410 (ekvayring komissiyasi) — Kt 5710.
-    received berilmasa — sozlamadagi komissiya foizi bo'yicha hisoblanadi."""
+    received berilmasa — tushum paytida saqlangan foiz bo‘yicha hisoblanadi."""
     if method not in ("card", "transfer"):
         raise HTTPException(422, "Usul: karta yoki o'tkazma")
     have = await account_balance(session, "transit", method)
     if have <= 0:
         return {"method": method, "amount": 0, "received": 0, "fee": 0}
     if received is None:
-        cfg = await store.get(session, "acquiring")
-        rate = float(cfg["cardFee"] if method == "card" else cfg["transferFee"])
-        received = have - percent(have, rate)
+        received = have - await acquiring.pending_fee(session, method)
     if not 0 <= received <= have:
         raise HTTPException(422, f"Bankka tushgan summa 0 dan {have:,} so'mgacha bo'lsin".replace(",", " "))
     fee = have - received
     group = str(uuid.uuid4())
     label = "karta" if method == "card" else "o'tkazma"
-    cash_move(session, method=method, amount=-have, kind="settle", user_id=user.id, group_id=group,
+    # Ichki o‘tkazma ikki tomonda ham sof summada, haqiqiy bank ushlanmasi alohida xarajat.
+    if fee:
+        cash_move(
+            session, method=method, amount=-fee, kind="expense", user_id=user.id, group_id=group,
+            ref_type="acquiring", category_id=await acquiring.category_id(session), account="transit",
+            note=f"Ekvayring ({label}) · {_sum(have)} − {_sum(received)} = {_sum(fee)}. {note}".rstrip(),
+        )
+    cash_move(session, method=method, amount=-received, kind="settle", user_id=user.id, group_id=group,
               note=note or f"Bankka o'tdi ({label})", account="transit")  # fmt: skip
     cash_move(session, method="bank", amount=received, kind="settle", user_id=user.id, group_id=group,
               note=note or f"Ekvayring: {label}" + (f", komissiya {fee:,}".replace(",", " ") if fee else ""))  # fmt: skip
@@ -900,12 +947,13 @@ async def supplier_payment(
     *,
     note: str = "",
     ref: tuple[str, int] | None = None,
+    group_id: str | None = None,
 ) -> None:
     shift = await open_shift(session)
     lines = bookkeeping.supplier_decrease(supplier, amount)
     cash_move(
         session, method=method, amount=-amount, kind="supplier_payment", shift_id=shift.id if shift and method == "cash" else None,
-        user_id=user.id, supplier_id=supplier.id, note=note or supplier.name, ref_type=ref[0] if ref else "", ref_id=ref[1] if ref else None,
+        user_id=user.id, supplier_id=supplier.id, group_id=group_id, note=note or supplier.name, ref_type=ref[0] if ref else "", ref_id=ref[1] if ref else None,
     )  # fmt: skip
     await ensure_funds(session, method)
     await ledger.post(
@@ -933,7 +981,13 @@ async def cash_operation(
     account: str | None = None,
     note: str = "",
     vat: int = 0,
+    request_id: str | None = None,
 ) -> str:
+    if not get_settings().payroll_enabled and (
+        kind in {"salary", "advance", "employee_loan", "employee_repay"}
+        or (kind == "tax" and tax_type in {"pit", "inps", "social"})
+    ):
+        raise HTTPException(422, "Ish haqi moduli o‘chirilgan")
     if kind not in KINDS:
         raise HTTPException(422, "Operatsiya turi noto'g'ri")
     if amount <= 0:
@@ -948,11 +1002,21 @@ async def cash_operation(
         if method == "bank":
             raise HTTPException(403, "Kassir bank hisobi bilan ishlay olmaydi")
     shift = await open_shift(session)
-    if method == "cash" and user.role == "cashier" and not shift:
-        raise HTTPException(409, "Smena ochilmagan")
-    shift_id = shift.id if shift and method == "cash" else None
+    if user.role == "cashier":
+        if not shift:
+            raise HTTPException(409, "Smena ochilmagan")
+        if kind == "expense":
+            moved = await session.scalar(
+                select(func.coalesce(func.sum(CashMovement.amount), 0))
+                .where(CashMovement.shift_id == shift.id, CashMovement.account == "cash")
+            )
+            if amount > shift.opening_cash + int(moved or 0):
+                raise HTTPException(409, "Smena kassasida naqd pul yetarli emas")
+    shift_id = shift.id if shift and (method == "cash" or kind == "customer_payment") else None
     acc = money_account(method)
-    group = str(uuid.uuid4())
+    group = request_id or str(uuid.uuid4())
+    if vat and kind != "expense":
+        raise HTTPException(422, "Xarajat QQSini faqat xarajat amalida kiriting")
     base = {"user_id": user.id, "shift_id": shift_id, "group_id": group}
 
     if kind == "expense":
@@ -995,6 +1059,7 @@ async def cash_operation(
             customer_id=customer.id,
             note=note or customer.name,
             account=via,
+            acquiring_rate=acquiring.rate_for(await store.get(session, "acquiring"), method) if via else None,
             **base,
         )
         await ledger.post(
@@ -1009,7 +1074,17 @@ async def cash_operation(
         supplier = await session.get(Supplier, supplier_id) if supplier_id else None
         if not supplier:
             raise HTTPException(422, "Yetkazib beruvchini tanlang")
-        await supplier_payment(session, supplier, amount, method, user, note=note)
+        await supplier_payment(session, supplier, amount, method, user, note=note, group_id=group)
+    elif kind == "bank_cash":
+        if method != "bank":
+            raise HTTPException(422, "Naqd pul bank hisobidan olinadi")
+        cash_move(session, method="bank", amount=-amount, kind=kind, note=note or "Kassaga olindi", **base)
+        cash_move(session, method="cash", amount=amount, kind=kind, note=note or "Bankdan olindi",
+                  user_id=user.id, shift_id=shift.id if shift else None, group_id=group)
+        await ledger.post(
+            session, "cash", None, f"Bankdan kassaga. {note}".strip(". "),
+            [(CASH, amount, 0), (BANK, 0, amount)], user_id=user.id,
+        )
     elif kind == "encashment":
         if method != "cash":
             raise HTTPException(422, "Inkassatsiya — kassadagi naqd puldan")
@@ -1243,6 +1318,10 @@ async def create_writeoff(
         raise HTTPException(422, "Sabab noto'g'ri")
     if not items:
         raise HTTPException(422, "Tovar tanlanmagan")
+    if len({batch_id for batch_id, _ in items}) != len(items):
+        raise HTTPException(422, "Bir partiya bir necha marta kiritilgan. Miqdorni bitta qatorda yozing")
+    if reason != "supplier_return" and (supplier_id or amount is not None):
+        raise HTTPException(422, "Yetkazib beruvchi va kelishilgan summa faqat qaytarishda kerak")
     supplier = None
     if reason == "supplier_return":
         supplier = await session.get(Supplier, supplier_id) if supplier_id else None
@@ -1347,7 +1426,7 @@ async def _input_vat(session: AsyncSession, batch: Batch, qty: int) -> int:
         await session.execute(
             select(PurchaseLine.qty, PurchaseLine.factor, PurchaseLine.total)
             .join(Purchase, Purchase.id == PurchaseLine.purchase_id)
-            .where(PurchaseLine.id == batch.purchase_line_id, Purchase.kind == "purchase")
+            .where(PurchaseLine.id == batch.purchase_line_id, Purchase.kind == "purchase", Purchase.status == "posted")
         )
     ).first()
     whole = row.qty * row.factor if row else 0
@@ -1360,9 +1439,26 @@ async def _input_vat(session: AsyncSession, batch: Batch, qty: int) -> int:
     return _share(vat, before, whole) - _share(vat, after, whole)
 
 
+def valid_batch_source():
+    """Qoldiqni oshirish uchun qo‘lda yaratilgan yoki o‘tkazilgan kirim partiyasi kerak."""
+    return Batch.purchase_line_id.is_(None) | Batch.purchase_line_id.in_(
+        select(PurchaseLine.id).join(Purchase, Purchase.id == PurchaseLine.purchase_id).where(Purchase.status == "posted")
+    )
+
+
 async def close_count(session: AsyncSession, count: StockCount, user: User) -> StockCount:
     if count.status != "open":
         raise HTTPException(409, "Inventarizatsiya yopilgan")
+    if not any(line.counted is not None for line in count.lines):
+        raise HTTPException(422, "Yakunlashdan oldin kamida bitta partiyani sanang")
+    # Eski versiyada bekor qilingan kirim ham ochiq sanoqqa qo‘shilgan bo‘lishi mumkin.
+    if await session.scalar(
+        select(Batch.id)
+        .join(StockCountLine, StockCountLine.batch_id == Batch.id)
+        .where(StockCountLine.count_id == count.id, StockCountLine.counted > StockCountLine.expected, ~valid_batch_source())
+        .limit(1)
+    ):
+        raise HTTPException(409, "Bekor qilingan kirim partiyasiga qoldiq qo‘shib bo‘lmaydi. Partiyani qayta tekshiring")
     shortage = surplus = 0
     for line in count.lines:
         if line.counted is None:
@@ -1530,8 +1626,12 @@ async def adjust_stock(
             move(session, b, -take, -c, "adjust", "adjust", product.id, user.id)
     else:
         # Eng oxirgi kelgan partiyaga; muddati o'tganiga faqat boshqasi bo'lmasa (aks holda qo'shilgani sotilmas edi)
-        fresh = [b for b in batches if b.expiry is None or b.expiry >= today()]
-        batch = max(fresh or batches, key=lambda b: (b.received_at, b.id), default=None)
+        batch = await session.scalar(
+            select(Batch)
+            .where(Batch.product_id == product.id, valid_batch_source())
+            .order_by((Batch.expiry.is_(None) | (Batch.expiry >= today())).desc(), Batch.received_at.desc(), Batch.id.desc())
+            .limit(1)
+        )
         if batch is None:
             if unit_cost is None:
                 raise HTTPException(422, "Bu tovar omborga hali kirmagan — tan narxini kiriting")

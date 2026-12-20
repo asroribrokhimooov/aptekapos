@@ -16,9 +16,9 @@ const ANIMALS = ["qoramol", "qoʻy-echki", "parranda", "it", "mushuk", "ot", "qu
 type Detail = Customer & {
   purchasesTotal: number;
   purchasesCount: number;
-  sales: { id: number; number: string; createdAt: string; total: number; credit: number; status: keyof typeof saleStatusLabel }[];
-  debtHistory: { date: string; type: "credit" | "return" | "payment"; label: string; amount: number; method?: string }[];
-  favorites: { name: string; qty: number; unit: string; last: string; total: number }[];
+  sales: { id: number; number: string; createdAt: string; netTotal: number; returnedTotal: number; netCredit: number; status: keyof typeof saleStatusLabel }[];
+  debtHistory: { date: string; type: "credit" | "return" | "payment" | "opening" | "writeoff"; label: string; amount: number; method?: string }[];
+  favorites: { productId: number; name: string; qty: number; unit: string; last: string; total: number }[];
 };
 
 export default function CustomersPage() {
@@ -165,7 +165,7 @@ function Customers() {
           }}
         />
       )}
-      {openId && <CustomerDetail id={openId} onClose={() => setOpenId(null)} onEdit={(c) => (setOpenId(null), setEdit(c))} onChanged={list.reload} />}
+      {openId && <CustomerDetail key={openId} id={openId} onClose={() => setOpenId(null)} onEdit={(c) => (setOpenId(null), setEdit(c))} onChanged={list.reload} />}
     </>
   );
 }
@@ -174,6 +174,9 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
   const { can } = useSession();
   const { data, error, reload } = useData(() => api.get<Detail>(`/api/customers/${id}`), [id]);
   const [tab, setTab] = useState<"debt" | "sales" | "favorites">("debt");
+  const [page, setPage] = useState(1);
+  const size = 30;
+  const start = (page - 1) * size;
   const [pay, setPay] = useState(false);
   return (
     <Modal
@@ -192,7 +195,7 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
                   statsTitle: "Maʼlumot",
                   stats: [
                     { label: "Qarz", value: data.debt },
-                    { label: "Jami xaridlar", value: data.purchasesTotal, hint: `${data.purchasesCount} chek` },
+                    { label: "Sof xaridlar", value: data.purchasesTotal, hint: `${data.purchasesCount} chek` },
                     { label: "Chegirma", value: data.discountPct || null, kind: "pct" },
                     { label: "Telefon", value: data.phone || "—", kind: "text" },
                     { label: "Manzil", value: data.address || "—", kind: "text" },
@@ -205,8 +208,8 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
                     },
                     {
                       title: "Xaridlar",
-                      columns: [{ name: "Sana", kind: "date" }, { name: "Chek" }, { name: "Nasiya", kind: "money" }, { name: "Summa", kind: "money" }],
-                      rows: data.sales.map((x) => [x.createdAt, `№ ${x.number}`, x.credit || null, x.total]),
+                      columns: [{ name: "Sana", kind: "date" }, { name: "Chek" }, { name: "Qaytarildi", kind: "money" }, { name: "Sof nasiya", kind: "money" }, { name: "Sof summa", kind: "money" }],
+                      rows: data.sales.map((x) => [x.createdAt, `№ ${x.number}`, x.returnedTotal || null, x.netCredit || null, x.netTotal]),
                     },
                   ],
                 })}
@@ -231,7 +234,7 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
         <>
           <div className="grid gap-3 sm:grid-cols-3">
             <Stat label="Qarz" value={formatPrice(data.debt)} tone={data.overdue ? "bad" : data.debt ? "warn" : undefined} hint={data.debt > 0 ? `${formatDate(data.debtSince)} dan, ${data.debtDays} kun` : data.creditLimit ? `Limit ${formatPrice(data.creditLimit)}` : undefined} />
-            <Stat label="Jami xaridlar" value={formatPrice(data.purchasesTotal)} hint={`${data.purchasesCount} chek`} />
+            <Stat label="Sof xaridlar" value={formatPrice(data.purchasesTotal)} hint={`${data.purchasesCount} chek · qaytarishlar ayirilgan`} />
             <Stat label="Chegirma" value={data.discountPct ? `${data.discountPct}%` : "—"} hint={data.phone || undefined} />
           </div>
           {(data.address || data.animals.length > 0 || data.note) && (
@@ -241,17 +244,18 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
             className="mt-5 mb-3"
             label="Boʻlim"
             value={tab}
-            onChange={setTab}
+            onChange={(value) => { setTab(value); setPage(1); }}
             options={[
               { value: "debt", label: "Qarz daftari" },
               { value: "sales", label: "Cheklar" },
               { value: "favorites", label: "Koʻp oladigani" },
             ]}
           />
+          {tab !== "favorites" && <Pager page={page} size={size} total={tab === "debt" ? data.debtHistory.length : data.sales.length} onPage={setPage} />}
           {tab === "debt" &&
             (data.debtHistory.length ? (
               <ul className="flex flex-col gap-1">
-                {data.debtHistory.map((h, i) => (
+                {data.debtHistory.slice(start, start + size).map((h, i) => (
                   <li key={i} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[14px] hover:bg-sunken/60">
                     <span>
                       {h.label}
@@ -274,18 +278,20 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
                   <tr>
                     <Th>Chek</Th>
                     <Th>Sana</Th>
-                    <Th right>Summa</Th>
-                    <Th right>Nasiya</Th>
+                    <Th right>Qaytarildi</Th>
+                    <Th right>Sof summa</Th>
+                    <Th right>Sof nasiya</Th>
                     <Th>Holat</Th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.sales.map((s) => (
+                  {data.sales.slice(start, start + size).map((s) => (
                     <tr key={s.id}>
                       <Td className="text-price">{s.number}</Td>
                       <Td className="text-muted">{formatDateTime(s.createdAt)}</Td>
-                      <Td right>{formatNumber(s.total)}</Td>
-                      <Td right>{s.credit ? formatNumber(s.credit) : "—"}</Td>
+                      <Td right>{s.returnedTotal ? formatNumber(s.returnedTotal) : "—"}</Td>
+                      <Td right>{formatNumber(s.netTotal)}</Td>
+                      <Td right>{s.netCredit ? formatNumber(s.netCredit) : "—"}</Td>
                       <Td>{saleStatusLabel[s.status]}</Td>
                     </tr>
                   ))}
@@ -298,7 +304,7 @@ function CustomerDetail({ id, onClose, onEdit, onChanged }: { id: number; onClos
             (data.favorites.length ? (
               <ul className="flex flex-col gap-1">
                 {data.favorites.map((f) => (
-                  <li key={f.name} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[14px]">
+                  <li key={`${f.productId}:${f.unit}`} className="flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-[14px]">
                     <span>
                       {f.name}
                       <span className="block text-[12px] text-muted">

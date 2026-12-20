@@ -55,6 +55,10 @@ DEFAULTS: dict[str, dict] = {
         "autoPrint": True,
         "autoClose": True,  # chek chop etilgach oyna o'zi yopiladi, kassa yangi sotuvga tayyor
         "returnDays": 14,
+        "productColumns": 0,
+        "productSort": "name",
+        "productPageSize": 24,
+        "productImages": True,
     },
     "stock": {
         "expiryWarnDays": 60,
@@ -151,6 +155,9 @@ CHOICES: dict[tuple[str, str], tuple] = {
     ("tax", "entity"): ("llc", "sole"),
     ("fiscal", "mode"): ("off", "manual", "api"),
     ("pos", "receiptWidth"): (58, 80),
+    ("pos", "productColumns"): (0, 1, 2, 3, 4, 5, 6),
+    ("pos", "productPageSize"): (12, 24, 48, 96),
+    ("pos", "productSort"): ("name", "new", "stock", "cheap", "expensive"),
     ("devices", "scannerSuffix"): ("enter", "tab", "none"),
     ("devices", "terminalConnection"): ("manual", "usb", "lan", "wifi", "bluetooth"),
     ("accounting", "stockAccount"): ("2920", "2810"),

@@ -214,7 +214,7 @@ def test_due_dates_shift_from_weekend():
     assert statutory.parse_period("2026-Q3").end == date(2026, 9, 30)
 
 
-async def test_statutory_calendar_and_reports(client, owner):
+async def test_statutory_calendar_and_reports(client, owner, payroll_enabled):
     await _shop(client, owner)
     year = date.today().year
     cal = (await client.get("/api/accounting/statutory", params={"year": year}, headers=owner)).json()

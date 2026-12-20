@@ -324,7 +324,7 @@ async def test_writeoff_count_supplier_return(client, owner):
     await trial_ok(client, owner)
 
 
-async def test_payroll_and_vat_regime(client, owner):
+async def test_payroll_and_vat_regime(client, owner, payroll_enabled):
     await fund(client, owner)
     await client.patch("/api/settings/tax", json={"regime": "vat"}, headers=owner)
     p = await make_product(

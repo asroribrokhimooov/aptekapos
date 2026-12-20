@@ -12,6 +12,7 @@ Tekshiriladi:
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.ledger import ASSET_ACCOUNTS, GOODS_ACCOUNTS
 from app.models import (
     Batch,
@@ -201,20 +202,21 @@ async def check(session: AsyncSession) -> dict:
             "Yetkazib beruvchilar ↔ 6010 − 4310",
         )
     )
-    emp = (
-        await session.execute(
-            select(
-                func.coalesce(func.sum(Employee.balance), 0),
-                func.coalesce(func.sum(Employee.advance), 0),
-                func.coalesce(func.sum(Employee.owed), 0),
+    if get_settings().payroll_enabled:
+        emp = (
+            await session.execute(
+                select(
+                    func.coalesce(func.sum(Employee.balance), 0),
+                    func.coalesce(func.sum(Employee.advance), 0),
+                    func.coalesce(func.sum(Employee.owed), 0),
+                )
             )
+        ).one()
+        items.append(_item("salary", "Xodimlarga ish haqi qarzi", int(emp[0]), -bal.get("6710", 0), "Xodimlar ↔ 6710"))
+        items.append(_item("advance", "Xodimlarga berilgan avans", int(emp[1]), bal.get("4210", 0), "Xodimlar ↔ 4210"))
+        items.append(
+            _item("owed", "Xodimlarning qarzi (qarz, kamomad)", int(emp[2]), bal.get("4710", 0), "Xodimlar ↔ 4710")
         )
-    ).one()
-    items.append(_item("salary", "Xodimlarga ish haqi qarzi", int(emp[0]), -bal.get("6710", 0), "Xodimlar ↔ 6710"))
-    items.append(_item("advance", "Xodimlarga berilgan avans", int(emp[1]), bal.get("4210", 0), "Xodimlar ↔ 4210"))
-    items.append(
-        _item("owed", "Xodimlarning qarzi (qarz, kamomad)", int(emp[2]), bal.get("4710", 0), "Xodimlar ↔ 4710")
-    )
     shortages = int(
         await session.scalar(
             select(func.coalesce(func.sum(Shortage.amount - Shortage.resolved), 0)).where(Shortage.status == "open")

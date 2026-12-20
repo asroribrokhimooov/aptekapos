@@ -163,7 +163,7 @@ async def test_prescription_and_non_returnable(client, owner):
     assert r.status_code == 200, r.text
 
 
-async def test_salary_overpay_blocked(client, owner):
+async def test_salary_overpay_blocked(client, owner, payroll_enabled):
     await fund(client, owner)
     emp = (
         await client.post("/api/payroll/employees", json={"fullName": "Ali", "salary": 1_000_000}, headers=owner)

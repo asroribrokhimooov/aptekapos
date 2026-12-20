@@ -148,11 +148,11 @@ export default function TaxesPage() {
                   <p className="text-[13px] text-muted">{monthName(s.period)} · hisoblangan soliqlar</p>
                   <p className="text-price font-display mt-1 text-[clamp(28px,6vw,38px)] leading-none font-semibold">{formatPrice(s.total)}</p>
                   <PaidBar paid={s.paidTotal} total={s.total} />
-                  <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line/60 pt-4 sm:grid-cols-4">
+                  <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-4 border-t border-line/60 pt-4">
                     <Mini label="Oy tushumi" value={formatPrice(s.revenue)} hint="qaytarishlarsiz" />
                     <Mini label="Boshqa daromad" value={formatPrice(s.otherIncome)} />
                     <Mini label="Byudjetga qarz" value={formatPrice(s.budgetDebt)} hint="641x, oy oxiriga" />
-                    <Mini label="Fondlarga qarz" value={formatPrice(s.socialDebt)} hint="6520, 6521" />
+                    {!!s.socialDebt && <Mini label="Fondlarga qarz" value={formatPrice(s.socialDebt)} hint="6520, 6521" />}
                   </div>
                 </section>
                 <section className="neu animate-rise rounded-[24px] p-5 md:p-6">
@@ -166,7 +166,7 @@ export default function TaxesPage() {
                     </span>
                   </div>
                   <ul className="divide-y divide-line/60">
-                    {settings?.tax.regime === "turnover" ? (
+                    {s.regime === "turnover" ? (
                       <ReportRow title="Aylanma soligʻi" hint="Oylik hisob-kitob">
                         <ExportButton path="/api/accounting/statutory/aylanma" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
                       </ReportRow>
@@ -175,9 +175,6 @@ export default function TaxesPage() {
                         <ExportButton path="/api/accounting/statutory/qqs" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
                       </ReportRow>
                     )}
-                    <ReportRow title="JShDS va ijtimoiy soliq" hint="Xodimlar kesimida, INPS bilan">
-                      <ExportButton path="/api/accounting/statutory/jshds" params={{ period }} label="Yuklab olish" className="h-9 px-3" />
-                    </ReportRow>
                   </ul>
                 </section>
               </div>
@@ -235,7 +232,6 @@ export default function TaxesPage() {
                   <li>Sotuvdagi QQS darhol 6412 ga yoziladi; QQS rejimida kirim QQS (4410) «Hisoblash»da zachyot qilinadi.</li>
                   <li>Dividend soligʻi (MChJ) «Pul → Egasi oldi» bilan avtomatik ushlanadi: Dt 8710 — Kt 6610, keyin Dt 6610 — Kt 6416 va kassa/bank.</li>
                   <li>Foyda soligʻi yil boshidan oʻsib boruvchi jamida hisoblanadi: oldingi oylarda yozilgani ayiriladi.</li>
-                  <li>JShDS va ijtimoiy soliq «Ish haqi» vedomosti tasdiqlanganda avtomatik yoziladi.</li>
                   <li>«Toʻlash» — bankdan soliq toʻlovi (Dt 641x — Kt 5110), «Pul» boʻlimida ham koʻrinadi.</li>
                   <li>Hisob-kitob yordamchi vosita: hisobotni soliq.uz orqali topshirishdan oldin buxgalter bilan tekshiring.</li>
                 </ul>

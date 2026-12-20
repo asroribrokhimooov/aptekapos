@@ -14,6 +14,7 @@ from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.ledger import ACCOUNTS
 from app.models import JournalEntry
 
@@ -145,7 +146,7 @@ def _flow_item(account: str) -> str:
         return "customers"
     if account in ("6010", "4310", "2920", "2810"):
         return "suppliers"
-    if account in ("6710", "4210"):
+    if account in ("6710", "4210") and get_settings().payroll_enabled:
         return "staff"
     if account.startswith("64") or account in ("6520", "6521", "4410"):
         return "taxes"
@@ -281,7 +282,7 @@ async def form4(session, d1: date, d2: date) -> dict:
         items = [
             {"key": k, "name": name, "in": inflow[k], "out": outflow[k], "net": inflow[k] - outflow[k]}
             for k, (name, sec) in FLOW_ITEMS.items()
-            if sec == key
+            if sec == key and (k != "staff" or get_settings().payroll_enabled)
         ]
         sections.append(
             {
@@ -365,7 +366,8 @@ async def build(session, form: int, year: int, on: date | None = None) -> dict:
         a, b = await form1(session, date(year - 1, 12, 31)), await form1(session, d2)
         columns = ["Yil boshiga", f"{d2:%d.%m.%Y} holatiga"]
         rows = [{"code": c, "name": n, "kind": k, "values": None if k == "head" else [a.get(c, 0), b.get(c, 0)]}
-                for c, n, k in FORM1_ROWS]  # fmt: skip
+                for c, n, k in FORM1_ROWS
+                if c not in {"250", "300", "720"} or get_settings().payroll_enabled or a.get(c) or b.get(c)]  # fmt: skip
         ok = b["400"] == b["780"] and a["400"] == a["780"]
         if not ok:
             notes.append("Aktiv va passiv tenglashmadi — Buxgalteriya → Tekshiruv bo'limini oching.")

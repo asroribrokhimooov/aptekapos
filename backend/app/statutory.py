@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 
 from app import store
+from app.config import get_settings
 from app.db import now, today
 from app.models import Employee, JournalEntry, JournalLine, PayrollRun, Setting, TaxAccrual
 from app.money import percent
@@ -208,6 +209,10 @@ KINDS: dict[str, Kind] = {
 }
 
 
+def enabled(key: str) -> bool:
+    return key in KINDS and (get_settings().payroll_enabled or key not in {"jshds", "jshds-yillik"})
+
+
 def periods(kind: Kind, year: int) -> list[Period]:
     if kind.freq == "month":
         return [month_period(year, m) for m in range(1, 13)]
@@ -246,7 +251,7 @@ async def calendar(session, year: int) -> dict:
     started = first.date() if first else d0
     items = []
     for kind in KINDS.values():
-        if regime not in kind.regimes:
+        if not enabled(kind.key) or regime not in kind.regimes:
             continue
         for y in (year - 1, year):
             for p in periods(kind, y):
@@ -668,13 +673,15 @@ async def build_statistika(session, r: Report, p: Period) -> None:
 
     data, block = await _pnl_block(session, "Yillik ko'rsatkichlar", p.start, p.end)
     bal = await balance_sheet(session, p.end)
-    staff = int(
-        await session.scalar(select(func.count()).select_from(Employee).where(Employee.is_active.is_(True))) or 0
-    )
+    staff = 0
+    if get_settings().payroll_enabled:
+        staff = int(
+            await session.scalar(select(func.count()).select_from(Employee).where(Employee.is_active.is_(True))) or 0
+        )
     block.items += [
         Stat("Sof foyda", data["netProfit"]),
         Stat("Aktivlar jami (yil oxiriga)", bal["totalAssets"]),
-        Stat("Xodimlar soni (faol)", staff, "int"),
+        *([Stat("Xodimlar soni (faol)", staff, "int")] if get_settings().payroll_enabled else []),
     ]
     r.blocks.append(block)
 
@@ -695,7 +702,7 @@ BUILDERS: dict[str, Callable[..., Awaitable[None]]] = {
 
 
 async def build(session, key: str, code: str) -> Report:
-    if key not in KINDS:
+    if not enabled(key):
         raise ValueError("Hisobot turi noto'g'ri")
     kind = KINDS[key]
     p = parse_period(code)

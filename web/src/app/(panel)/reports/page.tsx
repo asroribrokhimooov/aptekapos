@@ -268,7 +268,8 @@ function Cashbook({ range }: { range: Range }) {
             onChange={setAccount}
             options={[
               { value: "cash", label: "Kassa (naqd)" },
-              { value: "bank", label: "Bank / karta" },
+              { value: "bank", label: "Bank" },
+              { value: "transit", label: "Yo‘ldagi pul" },
             ]}
           />
         }
@@ -323,15 +324,17 @@ function Cashbook({ range }: { range: Range }) {
 
 function Debts() {
   const { data, error, loading } = useData(
-    () => api.get<{ customers: { id: number; name: string; phone: string; debt: number; since: string | null; days: number | null }[]; suppliers: { id: number; name: string; phone: string; debt: number }[]; receivable: number; payable: number }>("/api/reports/debts"),
+    () => api.get<{ customers: { id: number; name: string; phone: string; debt: number; since: string | null; days: number | null }[]; suppliers: { id: number; name: string; phone: string; debt: number }[]; receivable: number; payable: number; customerPrepaid: number; supplierPrepaid: number; overdueDays: number }>("/api/reports/debts"),
     [],
   );
   return (
     <>
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Bizga qarz (debitorlik)" value={formatPrice(data?.receivable)} tone="warn" />
         <Stat label="Bizning qarz (kreditorlik)" value={formatPrice(data?.payable)} tone="bad" />
-        <Stat label="Saldo" value={formatPrice((data?.receivable ?? 0) - (data?.payable ?? 0))} />
+        <Stat label="Qarzlar farqi" value={formatPrice((data?.receivable ?? 0) - (data?.payable ?? 0))} hint="Bo‘naklar ayirilmagan" />
+        <Stat label="Berilgan bo‘nak" value={formatPrice(data?.supplierPrepaid)} hint="Yetkazib beruvchilarga" />
+        {!!data?.customerPrepaid && <Stat label="Olingan bo‘nak" value={formatPrice(data.customerPrepaid)} hint="Mijozlardan" />}
       </div>
       <State loading={loading && !data} error={error} empty={false}>
         <div className="grid gap-6 lg:grid-cols-2">
@@ -353,10 +356,10 @@ function Debts() {
                         <span className="block text-[12px] text-muted">{c.phone}</span>
                       </Td>
                       <Td className="text-muted">
-                        {formatDate(c.since)} {c.days !== null && <Badge tone={c.days > 30 ? "bad" : "neutral"}>{c.days} kun</Badge>}
+                        {formatDate(c.since)} {c.days !== null && <Badge tone={c.days >= data.overdueDays ? "bad" : "neutral"}>{c.days} kun</Badge>}
                       </Td>
                       <Td right className={c.debt > 0 ? "text-warn" : "text-ok"}>
-                        {formatNumber(c.debt)}
+                        {c.debt < 0 ? "Bo‘nak · " : ""}{formatNumber(Math.abs(c.debt))}
                       </Td>
                     </tr>
                   ))}
@@ -383,7 +386,7 @@ function Debts() {
                         <span className="block text-[12px] text-muted">{s.phone}</span>
                       </Td>
                       <Td right className={s.debt > 0 ? "text-sale" : "text-ok"}>
-                        {formatNumber(s.debt)}
+                        {s.debt < 0 ? "Bo‘nak · " : ""}{formatNumber(Math.abs(s.debt))}
                       </Td>
                     </tr>
                   ))}

@@ -13,7 +13,7 @@ import hashlib
 import logging
 import os
 import re
-import shutil
+import tempfile
 from pathlib import Path
 
 from app.config import get_settings
@@ -55,19 +55,37 @@ def digest(data: bytes) -> str:
 
 def _write(target: Path, data: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    with tmp.open("wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, target)
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _valid(path: Path, sha: str) -> bool:
+    if not path.is_file():
+        return False
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() == sha
 
 
 def put(data: bytes, sha: str | None = None) -> str:
     """Faylni saqlaydi (bor bo'lsa — qayta yozilmaydi) va uning xeshini qaytaradi."""
-    sha = sha or digest(data)
+    computed = digest(data)
+    if sha is not None and sha != computed:
+        raise ValueError("Fayl shikastlangan")
+    sha = computed
     target = _path(root(), sha)
-    if not (target.is_file() and target.stat().st_size == len(data)):
+    if not _valid(target, sha):
         _write(target, data)
     return sha
 
@@ -78,7 +96,9 @@ def get(sha: str) -> bytes | None:
         return None
     main = _path(root(), sha)
     if main.is_file():
-        return main.read_bytes()
+        data = main.read_bytes()
+        if digest(data) == sha:
+            return data
     spare = _path(mirror_root(), sha)
     if spare.is_file():
         data = spare.read_bytes()
@@ -89,7 +109,7 @@ def get(sha: str) -> bytes | None:
 
 
 def has(sha: str) -> bool:
-    return bool(SHA.match(sha or "")) and (_path(root(), sha).is_file() or _path(mirror_root(), sha).is_file())
+    return path_of(sha) is not None
 
 
 def discard(sha: str) -> None:
@@ -105,10 +125,11 @@ def mirror() -> int:
         if not SHA.match(f.name):
             continue
         target = _path(dst, f.name)
-        if not target.is_file() or target.stat().st_size != f.stat().st_size:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, target)
-            n += 1
+        if not _valid(target, f.name):
+            data = f.read_bytes()
+            if digest(data) == f.name:
+                _write(target, data)
+                n += 1
     return n
 
 
@@ -118,7 +139,7 @@ def path_of(sha: str) -> Path | None:
         return None
     for base in (root(), mirror_root()):
         p = _path(base, sha)
-        if p.is_file():
+        if _valid(p, sha):
             return p
     return None
 

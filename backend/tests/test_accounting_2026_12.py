@@ -228,7 +228,7 @@ async def test_receivables_aging(client, owner):
     assert (await client.get("/api/accounting/aging", params={"format": "xlsx"}, headers=owner)).status_code == 200
 
 
-async def test_payroll_timesheet_vacation_sick_inps(client, owner):
+async def test_payroll_timesheet_vacation_sick_inps(client, owner, payroll_enabled):
     await fund(client, owner)
     r = await client.post(
         "/api/payroll/employees",
@@ -295,7 +295,7 @@ async def test_official_forms(client, owner):
     assert (await client.get("/api/accounting/forms/3", headers=owner)).status_code == 404
 
 
-async def test_tax_report_exports(client, owner):
+async def test_tax_report_exports(client, owner, payroll_enabled):
     await fund(client, owner)
     p = await make_product(client, owner)
     await receive(client, owner, p, 5, 30000)

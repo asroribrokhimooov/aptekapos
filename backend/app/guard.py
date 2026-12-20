@@ -96,7 +96,18 @@ class Guard:
             await send(message)
 
         refused = self._refuse(scope, Headers(scope=scope))
-        await (refused or self.app)(scope, limited, protected)
+        state = scope["app"].state if scope.get("app") and path.startswith(("/api/", "/service/")) else None
+        if state is None or refused:
+            await (refused or self.app)(scope, limited, protected)
+            return
+        if getattr(state, "restoring", False):
+            await JSONResponse({"detail": "Baza tiklanmoqda. Birozdan keyin qayta urinib ko‘ring"}, 503)(scope, limited, protected)
+            return
+        state.active_api = getattr(state, "active_api", 0) + 1
+        try:
+            await self.app(scope, limited, protected)
+        finally:
+            state.active_api -= 1
 
 
 _INLINE = re.compile(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)

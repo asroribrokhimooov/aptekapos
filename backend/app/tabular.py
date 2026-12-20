@@ -29,7 +29,11 @@ def _zip_guard(data: bytes) -> zipfile.ZipFile:
 
 def _trim(rows: list[list]) -> Sheet:
     out = []
-    for row in rows[:MAX_ROWS]:
+    if len(rows) > MAX_ROWS:
+        raise BadFile(f"Jadval juda uzun. Faylni {MAX_IMPORT_ROWS} qatorli qismlarga ajrating")
+    for row in rows:
+        if any(v not in (None, "") for v in row[MAX_IMPORT_COLUMNS:]):
+            raise BadFile(f"Jadvalda {MAX_IMPORT_COLUMNS} dan ortiq ustun bor")
         row = list(row[:MAX_IMPORT_COLUMNS])
         while row and (row[-1] is None or str(row[-1]).strip() == ""):
             row.pop()
@@ -40,6 +44,15 @@ def _trim(rows: list[list]) -> Sheet:
 # ---------------------------------------------------------------- Excel
 
 
+def _formatted_number(value, fmt):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "%" in fmt:
+            return round(value * 100, 10)
+        if re.fullmatch(r"0{2,32}", fmt) and float(value).is_integer():
+            return str(int(value)).zfill(len(fmt))
+    return value
+
+
 def _xlsx(data: bytes) -> list[Sheet]:
     from openpyxl import load_workbook
 
@@ -48,12 +61,34 @@ def _xlsx(data: bytes) -> list[Sheet]:
     try:
         sheets = []
         for ws in wb.worksheets:
+            # Ba'zi dasturlar noto‘g‘ri dimension (A1:A1) yozadi.
+            ws.reset_dimensions()
             rows = []
-            for row in ws.iter_rows(values_only=True, max_col=MAX_IMPORT_COLUMNS):
-                rows.append(list(row))
+            for row in ws.iter_rows():
+                values = []
+                for cell in row:
+                    value = cell.value
+                    if cell.data_type == "e":
+                        raise BadFile(f"{ws.title} {cell.coordinate} katakda Excel xatosi bor")
+                    value = _formatted_number(value, cell.number_format or "")
+                    values.append(value)
+                rows.append(values)
                 if len(rows) > MAX_ROWS:
-                    break
+                    raise BadFile(f"{ws.title} varag‘i juda uzun. Faylni bo‘lib yuklang")
             sheets.append(_trim(rows))
+        # Excel hisoblamagan formula data_only rejimida bo‘sh katak bo‘lib qoladi.
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for entry in z.namelist():
+                if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", entry):
+                    raw = z.read(entry)
+                    if b"<f" not in raw:
+                        continue
+                    for _, c in ET.iterparse(io.BytesIO(raw)):
+                        if c.tag.endswith("}c"):
+                            if c.find("{*}f") is not None and not c.findtext("{*}v"):
+                                raise BadFile(f"{entry.split('/')[-1]} {c.get('r')} formulasi hisoblanmagan. "
+                                              "Excelda qayta hisoblab saqlang yoki qiymatlarni joylang")
+                            c.clear()
         return sheets
     finally:
         wb.close()
@@ -62,12 +97,14 @@ def _xlsx(data: bytes) -> list[Sheet]:
 def _xls(data: bytes) -> list[Sheet]:
     import xlrd
 
-    book = xlrd.open_workbook(file_contents=data, on_demand=True)
+    book = xlrd.open_workbook(file_contents=data, on_demand=True, formatting_info=True)
     try:
         sheets = []
         for sh in book.sheets():
             rows = []
-            for r in range(min(sh.nrows, MAX_ROWS)):
+            if sh.nrows > MAX_ROWS or sh.ncols > MAX_IMPORT_COLUMNS:
+                raise BadFile("XLS jadvali juda katta, faylni bo‘lib yuklang")
+            for r in range(sh.nrows):
                 row = []
                 for c in range(min(sh.ncols, MAX_IMPORT_COLUMNS)):
                     cell = sh.cell(r, c)
@@ -76,6 +113,11 @@ def _xls(data: bytes) -> list[Sheet]:
                             row.append(xlrd.xldate.xldate_as_datetime(cell.value, book.datemode))
                         except (ValueError, OverflowError):
                             row.append(cell.value)
+                    elif cell.ctype == xlrd.XL_CELL_ERROR:
+                        raise BadFile(f"{sh.name} {r + 1}-qator {c + 1}-ustunda Excel xatosi bor")
+                    elif cell.ctype == xlrd.XL_CELL_NUMBER:
+                        fmt = book.format_map.get(book.xf_list[cell.xf_index].format_key)
+                        row.append(_formatted_number(cell.value, fmt.format_str if fmt else ""))
                     elif cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
                         row.append(None)
                     else:
@@ -103,7 +145,9 @@ def _decode(data: bytes) -> str:
 
 def _text_table(data: bytes) -> list[Sheet]:
     text = _decode(data)
-    lines = [ln for ln in text.splitlines() if ln.strip()][:MAX_ROWS]
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if lines and re.fullmatch(r"sep=.", lines[0], re.I):
+        return [_trim([[], *csv.reader(io.StringIO(text.split("\n", 1)[-1]), delimiter=lines[0][-1])])]
     if not lines:
         return [[]]
     sample = "\n".join(lines[:50])
@@ -116,7 +160,7 @@ def _text_table(data: bytes) -> list[Sheet]:
         delim = csv.Sniffer().sniff(sample, delimiters="\t;,|").delimiter
     except csv.Error:
         pass
-    return [_trim([row for row in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)])]
+    return [_trim([row for row in csv.reader(io.StringIO(text), delimiter=delim)])]
 
 
 # ---------------------------------------------------------------- OpenDocument (.ods)
@@ -141,13 +185,13 @@ def _ods(data: bytes) -> list[Sheet]:
                 rep = min(int(cell.get(t + "number-columns-repeated", "1")), MAX_IMPORT_COLUMNS)
                 vt = cell.get(o + "value-type")
                 if vt in ("float", "currency", "percentage"):
-                    v = float(cell.get(o + "value", "0"))
+                    v = float(cell.get(o + "value", "0")) * (100 if vt == "percentage" else 1)
                 elif vt == "date":
                     v = cell.get(o + "date-value", "")[:10]
                 else:
                     v = "\n".join("".join(p.itertext()) for p in cell.iter(_P)) or None
                 row.extend([v] * rep)
-            rep_rows = min(int(tr.get(t + "number-rows-repeated", "1")), 5)
+            rep_rows = min(int(tr.get(t + "number-rows-repeated", "1")), MAX_ROWS + 1)
             if any(x not in (None, "") for x in row):
                 rows.extend([row] * rep_rows)
             if len(rows) > MAX_ROWS:
@@ -234,7 +278,8 @@ def _json(data: bytes) -> list[Sheet]:
         keys: list[str] = []
         for x in obj[:MAX_ROWS]:
             keys.extend(k for k in x if k not in keys)
-        keys = keys[:MAX_IMPORT_COLUMNS]
+        if len(obj) > MAX_IMPORT_ROWS or len(keys) > MAX_IMPORT_COLUMNS:
+            raise BadFile("JSON jadvali juda katta, faylni bo‘lib yuklang")
         return [[keys] + [[x.get(k) for k in keys] for x in obj[:MAX_ROWS]]]
     return [_trim([x if isinstance(x, list) else [x] for x in obj])]
 

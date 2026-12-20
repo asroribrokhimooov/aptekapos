@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app import ledger, store, xlsx
 from app.audit import record
+from app.config import get_settings
 from app.db import now, today
 from app.deps import Me, Session, UserDep
 from app.ledger import ACCOUNTS, BUDGET_ACCOUNTS, TAX_SUB
@@ -125,7 +126,9 @@ async def calculate(session, p: str) -> dict:
     other_income = sum(t.get(a, (0, 0))[1] - t.get(a, (0, 0))[0] for a in ("9390", "9310"))
     gross_revenue = int(sales[0]) - int(rets[0])
     output_vat = int(sales[1]) - int(rets[1])
-    run = await session.scalar(select(PayrollRun).where(PayrollRun.period == p, PayrollRun.status == "posted"))
+    run = None
+    if get_settings().payroll_enabled:
+        run = await session.scalar(select(PayrollRun).where(PayrollRun.period == p, PayrollRun.status == "posted"))
     accruals = {a.tax_type: a for a in await session.scalars(select(TaxAccrual).where(TaxAccrual.period == p))}
     paid = dict(
         (
@@ -229,45 +232,46 @@ async def calculate(session, p: str) -> dict:
                 ),
             }
         )
-    inps = (run.inps_total or 0) if run else 0
-    sick = sum(line.sick or 0 for line in run.lines) if run else 0
-    items.append(
-        {
-            "type": "pit",
-            "label": TAX_LABELS["pit"] + " (INPS ayirilgan)",
-            "base": run.gross_total if run else 0,
-            "baseLabel": "Ish haqi fondi (yalpi)",
-            "rate": float(tax["pitRate"]),
-            "amount": run.pit_total - inps if run else 0,
-            "withheldTotal": run.pit_total if run else 0,
-            "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
-            "auto": True,
-        }
-    )
-    items.append(
-        {
-            "type": "inps",
-            "label": TAX_LABELS["inps"],
-            "base": run.gross_total if run else 0,
-            "baseLabel": "Ish haqi fondi (yalpi)",
-            "rate": float(tax.get("inpsRate", 0.1)),
-            "amount": inps,
-            "note": "JShDS ichidan ajratilgan",
-            "auto": True,
-        }
-    )
-    items.append(
-        {
-            "type": "social",
-            "label": TAX_LABELS["social"],
-            "base": run.gross_total - sick if run else 0,
-            "baseLabel": "Kasallik nafaqasisiz ish haqi",
-            "rate": float(tax["socialRate"]),
-            "amount": run.social_total if run else 0,
-            "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
-            "auto": True,
-        }
-    )
+    if get_settings().payroll_enabled:
+        inps = (run.inps_total or 0) if run else 0
+        sick = sum(line.sick or 0 for line in run.lines) if run else 0
+        items.append(
+            {
+                "type": "pit",
+                "label": TAX_LABELS["pit"] + " (INPS ayirilgan)",
+                "base": run.gross_total if run else 0,
+                "baseLabel": "Ish haqi fondi (yalpi)",
+                "rate": float(tax["pitRate"]),
+                "amount": run.pit_total - inps if run else 0,
+                "withheldTotal": run.pit_total if run else 0,
+                "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
+                "auto": True,
+            }
+        )
+        items.append(
+            {
+                "type": "inps",
+                "label": TAX_LABELS["inps"],
+                "base": run.gross_total if run else 0,
+                "baseLabel": "Ish haqi fondi (yalpi)",
+                "rate": float(tax.get("inpsRate", 0.1)),
+                "amount": inps,
+                "note": "JShDS ichidan ajratilgan",
+                "auto": True,
+            }
+        )
+        items.append(
+            {
+                "type": "social",
+                "label": TAX_LABELS["social"],
+                "base": run.gross_total - sick if run else 0,
+                "baseLabel": "Kasallik nafaqasisiz ish haqi",
+                "rate": float(tax["socialRate"]),
+                "amount": run.social_total if run else 0,
+                "note": "Ish haqi vedomostidan" if run else "Bu oy ish haqi hisoblanmagan",
+                "auto": True,
+            }
+        )
     # Dividend solig'i: «Egasi oldi» (MChJ) bilan avtomatik ushlanadi — 6416 kreditidan
     div = t.get("6416", (0, 0))[1]
     if div or tax.get("entity", "llc") == "llc":

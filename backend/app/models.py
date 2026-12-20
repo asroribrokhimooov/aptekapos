@@ -397,6 +397,7 @@ class StockCount(Base):
     status: Mapped[str] = mapped_column(String(12), default="open")  # open|closed|cancelled
     scope: Mapped[str] = mapped_column(String(120), default="Hammasi")
     note: Mapped[str] = mapped_column(Text, default="")
+    revision: Mapped[int] = mapped_column(Integer, default=0)
     shortage_cost: Mapped[int] = mapped_column(Integer, default=0)
     surplus_cost: Mapped[int] = mapped_column(Integer, default=0)
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -463,6 +464,8 @@ class Sale(Base):
     paid_card: Mapped[int] = mapped_column(Integer, default=0)
     paid_transfer: Mapped[int] = mapped_column(Integer, default=0)  # Click / Payme / o'tkazma
     paid_credit: Mapped[int] = mapped_column(Integer, default=0)  # nasiya
+    # Hisoblangan bank komissiyasi. Eski cheklarga bugungi foiz qo‘llanmaydi.
+    acquiring: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     received_cash: Mapped[int] = mapped_column(Integer, default=0)
     change: Mapped[int] = mapped_column(Integer, default=0)
     returned_total: Mapped[int] = mapped_column(Integer, default=0)
@@ -614,11 +617,13 @@ class CashMovement(Base):
         Index("ix_cash_movements_balance", "account", "amount"),  # kassa/bank qoldig'i — har pul chiqimida tekshiriladi
         Index("ix_cash_movements_kind_date", "kind", "created_at"),
         Index("ix_cash_movements_ref", "ref_type", "ref_id"),
+        Index("ix_cash_movements_group", "group_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
-    account: Mapped[str] = mapped_column(String(8), index=True)  # cash|bank
+    account: Mapped[str] = mapped_column(String(8), index=True)  # cash|bank|transit
+    acquiring_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     method: Mapped[str] = mapped_column(String(12))  # cash|card|transfer|bank
     amount: Mapped[int] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(24), index=True)
@@ -633,6 +638,9 @@ class CashMovement(Base):
     note: Mapped[str] = mapped_column(String(300), default="")
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     group_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # bir operatsiyaning ikki tomoni
+    evidence: Mapped[str] = mapped_column(String(120), default="")
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expense_vat: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     category: Mapped[ExpenseCategory | None] = relationship(lazy="selectin")
 

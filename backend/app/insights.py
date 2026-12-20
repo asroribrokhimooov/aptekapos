@@ -18,11 +18,13 @@ buxgalteriya bilan bir xil hisob).
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from statistics import median
+from types import SimpleNamespace
 
 from sqlalchemy import func, select
 
-from app import ops, reportdoc
+from app import ops, reportdoc, store
+from app.cashflow import INTERNAL, LEGACY_FEE, legacy_fees
+from app.config import get_settings
 from app.db import today
 from app.models import (
     Batch,
@@ -30,6 +32,8 @@ from app.models import (
     Category,
     Customer,
     ExpenseCategory,
+    JournalEntry,
+    JournalLine,
     Product,
     Purchase,
     PurchaseLine,
@@ -39,13 +43,16 @@ from app.models import (
     SaleReturnLine,
     StockCount,
     StockCountLine,
+    StockMove,
     Supplier,
     User,
     Writeoff,
     WriteoffLine,
 )
+from app.money import share as money_share
 from app.reportdoc import Report, Stat, Stats, Table
 from app.routers.cash import KIND_LABELS, METHOD_LABELS, TAX_LABELS
+from app.stock import value_of
 
 SECTIONS: dict[str, str] = {
     "sales": "Sotuvlar",
@@ -262,8 +269,8 @@ async def sales(session, d1: date, d2: date) -> dict:
     cats, prod_cat = await _categories(session)
     sold, back = await _lines(session, d1, d2)
 
-    daily_net: dict[str, float] = defaultdict(float)
-    daily_profit: dict[str, float] = defaultdict(float)
+    daily_net: dict[str, float] = defaultdict(int)
+    daily_profit: dict[str, float] = defaultdict(int)
     for s in cur["sales"]:
         d = s.created_at.date().isoformat()
         daily_net[d] += s.total
@@ -272,14 +279,14 @@ async def sales(session, d1: date, d2: date) -> dict:
         d = r.created_at.date().isoformat()
         daily_net[d] -= r.total
         daily_profit[d] -= r.total - r.vat_total - r.cost_total
-    prev_net: dict[str, float] = defaultdict(float)
+    prev_net: dict[str, float] = defaultdict(int)
     for s in old["sales"]:
         prev_net[s.created_at.date().isoformat()] += s.total
     for r in old["returns"]:
         prev_net[r.created_at.date().isoformat()] -= r.total
 
     products: dict[tuple[int, str], dict] = {}
-    by_cat: dict[str, float] = defaultdict(float)
+    by_cat: dict[str, float] = defaultdict(int)
     qty_total = 0
     for pid, name, unit, qty, total, cost, _disc, _sid, vat in sold:
         p = products.setdefault((pid, unit), {"name": f"{name} ({unit})", "vat": 0, "qty": 0, "revenue": 0, "cost": 0, "lines": 0})
@@ -302,10 +309,10 @@ async def sales(session, d1: date, d2: date) -> dict:
         p["profit"] = p["revenue"] - p["vat"] - p["cost"]
         p["margin"] = pct(p["profit"], p["revenue"] - p["vat"])
 
-    by_pay: dict[str, float] = defaultdict(float)
-    by_cashier: dict[str, float] = defaultdict(float)
-    by_hour = [0.0] * 24
-    by_weekday = [0.0] * 7
+    by_pay: dict[str, float] = defaultdict(int)
+    by_cashier: dict[str, float] = defaultdict(int)
+    by_hour = [0] * 24
+    by_weekday = [0] * 7
     for s in cur["sales"]:
         for m, label in PAY.items():
             by_pay[label] += getattr(s, f"paid_{m}")
@@ -320,14 +327,14 @@ async def sales(session, d1: date, d2: date) -> dict:
         by_weekday[r.created_at.weekday()] -= r.total
 
     n, net, profit = cur["count"], cur["net"], cur["profit"]
-    avg = round(net / n) if n else 0
-    old_avg = round(old["net"] / old["count"]) if old["count"] else 0
+    avg = money_share(net, 1, n)
+    old_avg = money_share(old["net"], 1, old["count"])
     kpis = [
         kpi("net", "Sof sotuv", net, prev=old["net"], hint="sotuv − qaytarish", spark="net"),
         kpi("profit", "Yalpi foyda", profit, prev=old["profit"], spark="profit"),
         kpi("margin", "Marja", pct(profit, net - cur["vat"]), "pct", prev=pct(old["profit"], old["net"] - old["vat"])),
         kpi("count", "Cheklar", n, "int", prev=old["count"]),
-        kpi("avg", "O'rtacha chek", avg, prev=old_avg),
+        kpi("avg", "O‘rtacha sof chek", avg, prev=old_avg, hint="qaytarishlar ayirilgan"),
         kpi("qty", "Sotilgan miqdor", qty_total, "num", hint="barcha birliklarda"),
         kpi(
             "discount",
@@ -489,14 +496,14 @@ async def receipts(session, d1: date, d2: date) -> dict:
         or 0
     )
     sales_rows = cur["sales"]
-    totals = [s.total for s in sales_rows]
+    totals = sorted(s.total for s in sales_rows)
     n = len(totals)
     heat = [[0] * 24 for _ in range(7)]
-    daily_count: dict[str, float] = defaultdict(float)
-    daily_sum: dict[str, float] = defaultdict(float)
+    daily_count: dict[str, float] = defaultdict(int)
+    daily_sum: dict[str, float] = defaultdict(int)
     buckets: dict[str, float] = {label: 0 for _, label in CHECK_BUCKETS}
     cashier: dict[str, list[int]] = defaultdict(list)
-    pay_count: dict[str, float] = defaultdict(float)
+    pay_count: dict[str, float] = defaultdict(int)
     mixed = 0
     for s in sales_rows:
         heat[s.created_at.weekday()][s.created_at.hour] += 1
@@ -512,8 +519,8 @@ async def receipts(session, d1: date, d2: date) -> dict:
         for label in used:
             pay_count[label] += 1
         mixed += len(used) > 1
-    daily_avg = {d: round(daily_sum[d] / c) for d, c in daily_count.items() if c}
-    old_count: dict[str, float] = defaultdict(float)
+    daily_avg = {d: money_share(daily_sum[d], 1, c) for d, c in daily_count.items() if c}
+    old_count: dict[str, float] = defaultdict(int)
     for s in old["sales"]:
         old_count[s.created_at.date().isoformat()] += 1
     lines_avg = round(sum(line_counts.values()) / n, 2) if n else 0
@@ -521,12 +528,12 @@ async def receipts(session, d1: date, d2: date) -> dict:
     on_credit = sum(1 for s in sales_rows if s.paid_credit > 0)
     voids = [r for r in cur["returns"] if r.is_void]
     refunds = [r for r in cur["returns"] if not r.is_void]
-    avg = round(sum(totals) / n) if n else 0
-    old_avg = round(sum(s.total for s in old["sales"]) / old["count"]) if old["count"] else 0
+    avg = money_share(sum(totals), 1, n)
+    old_avg = money_share(sum(s.total for s in old["sales"]), 1, old["count"])
     kpis = [
         kpi("count", "Cheklar soni", n, "int", prev=old["count"], spark="count"),
-        kpi("avg", "O'rtacha chek", avg, prev=old_avg, spark="avg"),
-        kpi("median", "Median chek", round(median(totals)) if totals else 0, hint="cheklarning yarmi shundan kichik"),
+        kpi("avg", "Chek o‘rtachasi", avg, prev=old_avg, spark="avg", hint="qaytarishdan oldin"),
+        kpi("median", "Median chek", money_share(totals[n // 2] + totals[(n - 1) // 2], 1, 2) if totals else 0, hint="cheklarning yarmi shundan kichik"),
         kpi("max", "Eng katta chek", max(totals) if totals else 0),
         kpi("lines", "Chekdagi tovar turi", lines_avg, "num", hint="o'rtacha qator"),
         kpi("perDay", "Kuniga chek", round(n / ((d2 - d1).days + 1), 1), "num"),
@@ -579,14 +586,14 @@ async def receipts(session, d1: date, d2: date) -> dict:
         ).all()
     )
     cashier_rows = sorted(
-        ([k, len(v), sum(v), round(sum(v) / len(v)) if v else 0, max(v) if v else 0] for k, v in cashier.items()),
+        ([k, len(v), sum(v), money_share(sum(v), 1, len(v)), max(v) if v else 0] for k, v in cashier.items()),
         key=lambda r: -r[2],
     )
     return {
         "kpis": kpis,
         "series": [
             series("count", "Cheklar soni", daily_count, d1, d2, "int", prev=old_count),
-            series("avg", "O'rtacha chek", daily_avg, d1, d2),
+            series("avg", "O‘rtacha chek (qaytarishdan oldin)", daily_avg, d1, d2),
         ],
         "breakdowns": [
             breakdown(
@@ -677,18 +684,23 @@ async def receipts(session, d1: date, d2: date) -> dict:
 
 # ---------------------------------------------------------------- 3. Pul va xarajatlar
 
-INTERNAL = ("encashment",)  # kassa ↔ bank — pul tashqariga chiqmaydi
-
-
 async def _moves(session, d1: date, d2: date) -> list:
     start, end = bounds(d1, d2)
-    return (
+    moves = (
         await session.execute(
             select(CashMovement.created_at, CashMovement.account, CashMovement.method, CashMovement.amount, CashMovement.kind,
                    CashMovement.category_id, CashMovement.tax_type, CashMovement.note, CashMovement.user_id)
             .where(CashMovement.created_at >= start, CashMovement.created_at < end)
         )
     ).all()  # fmt: skip
+    for fee in await session.execute(legacy_fees(start, end)):
+        # Eski guruhdagi komissiya tranzitdan allaqachon yechilgan. Faqat
+        # tashqi oqim hisobiga qo‘shamiz, hisob qoldig‘idan qayta ayirmaymiz.
+        moves.append(SimpleNamespace(
+            created_at=fee.created_at, account=None, method=fee.method, amount=-fee.fee,
+            kind="expense", category_id=-1, tax_type=None, note=fee.note, user_id=fee.user_id,
+        ))
+    return moves
 
 
 async def money_section(session, d1: date, d2: date) -> dict:
@@ -697,6 +709,7 @@ async def money_section(session, d1: date, d2: date) -> dict:
     old = await _moves(session, p1, p2)
     names = await _names(session)
     cats = dict((await session.execute(select(ExpenseCategory.id, ExpenseCategory.name))).all())
+    cats[-1] = LEGACY_FEE
     start, _end = bounds(d1, d2)
     opening = dict(
         (
@@ -717,17 +730,18 @@ async def money_section(session, d1: date, d2: date) -> dict:
     inc, out, exp = totals(moves)
     o_inc, o_out, o_exp = totals(old)
     revenue = (await _sales_core(session, d1, d2))["net"]
-    daily_in: dict[str, float] = defaultdict(float)
-    daily_out: dict[str, float] = defaultdict(float)
-    balance_change: dict[str, float] = defaultdict(float)
-    by_cat: dict[str, float] = defaultdict(float)
-    in_kind: dict[str, float] = defaultdict(float)
-    out_kind: dict[str, float] = defaultdict(float)
-    by_method: dict[str, float] = defaultdict(float)
-    taxes: dict[str, float] = defaultdict(float)
+    daily_in: dict[str, float] = defaultdict(int)
+    daily_out: dict[str, float] = defaultdict(int)
+    balance_change: dict[str, float] = defaultdict(int)
+    by_cat: dict[str, float] = defaultdict(int)
+    in_kind: dict[str, float] = defaultdict(int)
+    out_kind: dict[str, float] = defaultdict(int)
+    by_method: dict[str, float] = defaultdict(int)
+    taxes: dict[str, float] = defaultdict(int)
     for m in moves:
         d = m.created_at.date().isoformat()
-        balance_change[d] += m.amount
+        if m.account:
+            balance_change[d] += m.amount
         if m.kind in INTERNAL:
             continue
         label = KIND_LABELS.get(m.kind, m.kind)
@@ -747,8 +761,7 @@ async def money_section(session, d1: date, d2: date) -> dict:
     for d in days(d1, d2):
         running += balance_change.get(d, 0)
         balance[d] = running
-    closing = {acc: opening.get(acc, 0) + sum(m.amount for m in moves if m.account == acc) for acc in ("cash", "bank")}
-    salary = -sum(m.amount for m in moves if m.kind in ("salary", "advance"))
+    closing = {acc: opening.get(acc, 0) + sum(m.amount for m in moves if m.account == acc) for acc in ("cash", "bank", "transit")}
     supplier = -sum(m.amount for m in moves if m.kind in ("supplier_payment", "purchase") and m.amount < 0)
     tax_paid = sum(taxes.values())
     kpis = [
@@ -757,8 +770,11 @@ async def money_section(session, d1: date, d2: date) -> dict:
         kpi("flow", "Sof pul oqimi", inc - out, prev=o_inc - o_out),
         kpi("expense", "Xarajatlar", exp, prev=o_exp, invert=True, hint=f"sotuvning {pct(exp, revenue)}%"),
         kpi("cash", "Kassa qoldig'i", closing["cash"], hint="davr oxirida"),
-        kpi("bank", "Bank / karta", closing["bank"], hint="davr oxirida"),
-        kpi("salary", "Ish haqi va avans", salary, invert=True),
+        kpi("bank", "Bank", closing["bank"], hint="5110 · davr oxirida"),
+        kpi("transit", "Yo‘ldagi pul", closing["transit"], hint="5710 · karta va o‘tkazma"),
+        kpi("closing", "Jami pul qoldig‘i", sum(closing.values()), hint="kassa + bank + yo‘lda"),
+        *([kpi("salary", "Ish haqi va avans", -sum(m.amount for m in moves if m.kind in ("salary", "advance")), invert=True)]
+          if get_settings().payroll_enabled else []),
         kpi("supplier", "Yetkazib beruvchilarga", supplier),
         kpi("tax", "Soliqlar to'landi", tax_paid),
     ]
@@ -784,13 +800,13 @@ async def money_section(session, d1: date, d2: date) -> dict:
             "text": f"Davr bo'yicha pul {grew}: {money(abs(inc - out))}",
         }
     )
-    if closing["cash"] < 0 or closing["bank"] < 0:
+    if min(closing.values()) < 0:
         facts.append(
             {"tone": "bad", "text": "Qoldiq manfiy — boshlang'ich qoldiq yoki to'lovlar kiritilmagan bo'lishi mumkin"}
         )
     biggest = sorted((m for m in moves if m.kind == "expense"), key=lambda m: m.amount)[:20]
     kind_rows = []
-    for kind in sorted({m.kind for m in moves}):
+    for kind in sorted({m.kind for m in moves if m.kind not in INTERNAL}):
         rows = [m for m in moves if m.kind == kind]
         kind_rows.append(
             [
@@ -806,7 +822,7 @@ async def money_section(session, d1: date, d2: date) -> dict:
         "series": [
             series("in", "Kirim", daily_in, d1, d2),
             series("out", "Chiqim", daily_out, d1, d2),
-            series("balance", "Kassa + bank qoldig'i", balance, d1, d2),
+            series("balance", "Kassa + bank + yo‘ldagi pul", balance, d1, d2),
         ],
         "breakdowns": [
             breakdown("expense", "Xarajatlar turlari", share_rows(by_cat, 10), chart="donut"),
@@ -819,10 +835,10 @@ async def money_section(session, d1: date, d2: date) -> dict:
         "tables": [
             table(
                 "kinds",
-                "Operatsiya turlari",
+                "Operatsiyalar (ichki o‘tkazmalardan tashqari)",
                 [("Turi", "text"), ("Soni", "int"), ("Kirim", "money"), ("Chiqim", "money")],
                 kind_rows,
-                ["Jami", len(moves), sum(r[2] for r in kind_rows), sum(r[3] for r in kind_rows)],
+                ["Jami", sum(r[1] for r in kind_rows), inc, out],
             ),
             table(
                 "biggest",
@@ -872,7 +888,9 @@ async def suppliers(session, d1: date, d2: date) -> dict:
     paid = {k: int(v) for k, v in paid_rows}
     returned_rows = (
         await session.execute(
-            select(Writeoff.supplier_id, func.coalesce(func.sum(Writeoff.total_cost), 0))
+            select(Writeoff.supplier_id, func.sum(JournalLine.debit - JournalLine.credit))
+            .join(JournalEntry, (JournalEntry.ref_type == "writeoff") & (JournalEntry.ref_id == Writeoff.id))
+            .join(JournalLine, (JournalLine.entry_id == JournalEntry.id) & JournalLine.account.in_(("6010", "4310")))
             .where(Writeoff.reason == "supplier_return", Writeoff.created_at >= start, Writeoff.created_at < end)
             .group_by(Writeoff.supplier_id)
         )
@@ -890,12 +908,12 @@ async def suppliers(session, d1: date, d2: date) -> dict:
     drafts = int(await session.scalar(select(func.count()).where(Purchase.status == "draft")) or 0)
     total = sum(p.total for p in cur)
     by_sup: dict[int | None, dict] = defaultdict(lambda: {"count": 0, "sum": 0})
-    daily: dict[str, float] = defaultdict(float)
+    daily: dict[str, float] = defaultdict(int)
     for p in cur:
         by_sup[p.supplier_id]["count"] += 1
         by_sup[p.supplier_id]["sum"] += p.total
         daily[p.posted_at.date().isoformat()] += p.total
-    prev_daily: dict[str, float] = defaultdict(float)
+    prev_daily: dict[str, float] = defaultdict(int)
     for p in old:
         prev_daily[p.posted_at.date().isoformat()] += p.total
     debts = sum(max(0, s.debt) for s in sup.values())
@@ -923,12 +941,12 @@ async def suppliers(session, d1: date, d2: date) -> dict:
     kpis = [
         kpi("total", "Kirim (xarid) summasi", total, prev=sum(p.total for p in old), spark="purchases"),
         kpi("count", "Kirim hujjatlari", len(cur), "int", prev=len(old)),
-        kpi("avg", "O'rtacha kirim", round(total / len(cur)) if cur else 0),
+        kpi("avg", "O'rtacha kirim", money_share(total, 1, len(cur))),
         kpi("suppliers", "Faol yetkazib beruvchi", len({p.supplier_id for p in cur if p.supplier_id}), "int"),
         kpi("paid", "To'landi", sum(paid.values())),
         kpi("debt", "Bizning qarzimiz (6010)", debts, invert=True, hint="hozirgi holat"),
         kpi("prepaid", "Bo'nak (4310)", prepaid, hint="oldindan to'langan"),
-        kpi("returned", "Qaytarildi", sum(returned.values()), invert=True),
+        kpi("returned", "Qaytarildi", sum(returned.values()), invert=True, hint="yetkazib beruvchi bilan hisob-kitob"),
     ]
     facts = []
     if total and by_sup:
@@ -994,18 +1012,23 @@ async def suppliers(session, d1: date, d2: date) -> dict:
 
 async def counts(session, d1: date, d2: date) -> dict:
     start, end = bounds(d1, d2)
+    when = func.coalesce(StockCount.closed_at, StockCount.created_at)
     rows = (
         await session.scalars(
             select(StockCount)
-            .where(StockCount.created_at >= start, StockCount.created_at < end)
-            .order_by(StockCount.created_at.desc())
+            .where(StockCount.status != "cancelled", when >= start, when < end)
+            .order_by(when.desc())
         )
     ).all()
     ids = [c.id for c in rows] or [0]
+    closed_ids = {c.id for c in rows if c.status == "closed"}
+    old_costs = {(cid, bid): cost for cid, bid, cost in await session.execute(
+        select(StockMove.ref_id, StockMove.batch_id, StockMove.cost)
+        .where(StockMove.ref_type == "count", StockMove.ref_id.in_(ids))
+    )}
     line_rows = (
         await session.execute(
-            select(StockCountLine.count_id, StockCountLine.product_id, StockCountLine.expected, StockCountLine.counted, Batch.unit_cost, Product.name, Product.category_id)
-            .join(Batch, Batch.id == StockCountLine.batch_id)
+            select(StockCountLine.count_id, StockCountLine.product_id, StockCountLine.expected, StockCountLine.counted, StockCountLine.posted_diff_cost, StockCountLine.batch_id, Product.name, Product.category_id)
             .join(Product, Product.id == StockCountLine.product_id)
             .where(StockCountLine.count_id.in_(ids))
         )
@@ -1014,11 +1037,11 @@ async def counts(session, d1: date, d2: date) -> dict:
     names = await _names(session)
     per: dict[int, dict] = defaultdict(lambda: {"lines": 0, "counted": 0, "match": 0, "short": 0, "surplus": 0})
     prod: dict[str, dict] = defaultdict(lambda: {"short": 0, "shortCost": 0, "surplus": 0})
-    by_cat: dict[str, float] = defaultdict(float)
-    for cid, _pid, expected, counted, unit_cost, name, cat in line_rows:
+    by_cat: dict[str, float] = defaultdict(int)
+    for cid, _pid, expected, counted, posted_cost, batch_id, name, cat in line_rows:
         p = per[cid]
         p["lines"] += 1
-        if counted is None:
+        if counted is None or cid not in closed_ids:
             continue
         p["counted"] += 1
         diff = counted - expected
@@ -1027,8 +1050,9 @@ async def counts(session, d1: date, d2: date) -> dict:
         elif diff < 0:
             p["short"] += 1
             prod[name]["short"] += -diff
-            prod[name]["shortCost"] += round(-diff * unit_cost)
-            by_cat[cats.get(cat or 0, "Kategoriyasiz")] += round(-diff * unit_cost)
+            cost = -int(posted_cost if posted_cost is not None else old_costs.get((cid, batch_id), 0))
+            prod[name]["shortCost"] += cost
+            by_cat[cats.get(cat or 0, "Kategoriyasiz")] += cost
         else:
             p["surplus"] += 1
             prod[name]["surplus"] += diff
@@ -1041,7 +1065,7 @@ async def counts(session, d1: date, d2: date) -> dict:
     kpis = [
         kpi("done", "Yakunlangan", len(closed), "int"),
         kpi("open", "Ochiq", len(rows) - len(closed), "int", invert=True),
-        kpi("lines", "Sanalgan partiya", counted, "int"),
+        kpi("lines", "Sanalgan partiya", counted, "int", hint="yakunlangan hujjatlarda"),
         kpi("accuracy", "Aniqlik", accuracy, "pct", hint="hisob bilan mos kelgan qatorlar"),
         kpi("shortage", "Kamomad", shortage, invert=True, hint="tannarxda"),
         kpi("surplus", "Ortiqcha", surplus, hint="tannarxda"),
@@ -1127,7 +1151,7 @@ async def counts(session, d1: date, d2: date) -> dict:
                 [
                     [
                         c.number,
-                        c.created_at,
+                        c.closed_at or c.created_at,
                         status.get(c.status, c.status),
                         per[c.id]["lines"],
                         per[c.id]["match"],
@@ -1200,10 +1224,10 @@ async def writeoffs(session, d1: date, d2: date) -> dict:
     losses = [w for w in docs if w.reason != "supplier_return"]
     loss_total = sum(w.total_cost for w in losses)
     returned = sum(w.total_cost for w in docs if w.reason == "supplier_return")
-    by_reason: dict[str, float] = defaultdict(float)
+    by_reason: dict[str, float] = defaultdict(int)
     for w in docs:
         by_reason[ops.WRITEOFF_REASONS.get(w.reason, w.reason)] += w.total_cost
-    by_cat: dict[str, float] = defaultdict(float)
+    by_cat: dict[str, float] = defaultdict(int)
     prod: dict[str, dict] = defaultdict(lambda: {"qty": 0, "cost": 0, "reasons": set()})
     qty = 0
     for wid, name, cat, q, cost in lines:
@@ -1214,7 +1238,7 @@ async def writeoffs(session, d1: date, d2: date) -> dict:
         prod[name]["qty"] += q
         prod[name]["cost"] += cost
         prod[name]["reasons"].add(ops.WRITEOFF_REASONS.get(reason_of.get(wid, ""), ""))
-    daily: dict[str, float] = defaultdict(float)
+    daily: dict[str, float] = defaultdict(int)
     for w in losses:
         daily[w.created_at.date().isoformat()] += w.total_cost
     revenue = (await _sales_core(session, d1, d2))["net"]
@@ -1227,7 +1251,7 @@ async def writeoffs(session, d1: date, d2: date) -> dict:
         kpi("qty", "Chiqarilgan miqdor", qty, "num", hint="barcha birliklarda"),
         kpi("rate", "Sotuvga nisbatan", pct(loss_total, revenue), "pct", invert=True),
         kpi("expired", "Muddati o'tgan", expired, invert=True),
-        kpi("returned", "Yetkazib beruvchiga qaytarildi", returned),
+        kpi("returned", "Yetkazib beruvchiga qaytarildi", returned, hint="tovar tannarxida"),
     ]
     facts = []
     if loss_total:
@@ -1334,18 +1358,20 @@ async def customers(session, d1: date, d2: date) -> dict:
     debtors = [c for c in custs.values() if c.debt > 0]
     debt_total = sum(c.debt for c in debtors)
     t = today()
-    overdue = [c for c in debtors if c.debt_since and (t - c.debt_since).days > 30]
+    overdue_days = int((await store.get(session, "customers"))["overdueDays"])
+    overdue = [c for c in debtors if c.debt_since and (t - c.debt_since).days >= overdue_days]
+    active = sum(1 for v in per.values() if v["count"])
     known_sum = sum(p["sum"] for p in per.values())
     kpis = [
-        kpi("active", "Xarid qilgan mijozlar", len(per), "int", hint="ro'yxatdagi"),
+        kpi("active", "Xarid qilgan mijozlar", active, "int", hint="ro'yxatdagi"),
         kpi("new", "Yangi mijozlar", len(new), "int"),
         kpi("repeat", "Qayta kelganlar", sum(1 for p in per.values() if p["count"] > 1), "int"),
         kpi("known", "Ro'yxatdagi mijozlar ulushi", pct(known_sum, known_sum + anon["sum"]), "pct"),
-        kpi("avg", "Mijoz boshiga xarid", round(known_sum / len(per)) if per else 0),
+        kpi("avg", "Mijoz boshiga sof xarid", money_share(known_sum, 1, active), hint="sof sotuv / xarid qilgan mijozlar"),
         kpi("debt", "Nasiya qarzi", debt_total, invert=True, hint=f"{len(debtors)} ta mijoz"),
         kpi(
             "overdue",
-            "30 kundan oshgan qarz",
+            f"{overdue_days} kun va undan eski qarz",
             sum(c.debt for c in overdue),
             invert=True,
             hint=f"{len(overdue)} ta mijoz",
@@ -1353,7 +1379,7 @@ async def customers(session, d1: date, d2: date) -> dict:
     ]
     top = sorted(per.items(), key=lambda kv: -kv[1]["sum"])[:25]
     facts = []
-    if per and known_sum:
+    if active and known_sum > 0:
         best = top[0]
         facts.append(
             {
@@ -1367,10 +1393,10 @@ async def customers(session, d1: date, d2: date) -> dict:
         facts.append(
             {
                 "tone": "bad",
-                "text": f"{len(overdue)} ta mijozning qarzi 30 kundan oshgan — {money(sum(c.debt for c in overdue))}",
+                "text": f"{len(overdue)} ta mijozning qarzi kamida {overdue_days} kunlik — {money(sum(c.debt for c in overdue))}",
             }
         )
-    if anon["count"] and not per:
+    if anon["count"] and not active:
         facts.append(
             {
                 "tone": "info",
@@ -1424,7 +1450,7 @@ async def customers(session, d1: date, d2: date) -> dict:
                 "visits",
                 "Mijozlar necha marta keldi",
                 [
-                    {"name": k, "value": v, "share": pct(v, len(per)), "hint": ""}
+                    {"name": k, "value": v, "share": pct(v, active), "hint": ""}
                     for k, v in {
                         "1 marta": sum(1 for p in per.values() if p["count"] == 1),
                         "2–3 marta": sum(1 for p in per.values() if 2 <= p["count"] <= 3),
@@ -1490,14 +1516,17 @@ async def stock(session, d1: date, d2: date) -> dict:
     cats = dict((await session.execute(select(Category.id, Category.name))).all())
     value = 0
     per: dict[int, int] = defaultdict(int)
-    by_cat: dict[str, float] = defaultdict(float)
+    sellable: dict[int, int] = defaultdict(int)
+    by_cat: dict[str, float] = defaultdict(int)
     expired_v = soon_v = 0
     expiring = []
     shelf = {"Muddati o'tgan": 0, "0–30 kun": 0, "31–60 kun": 0, "61–90 kun": 0}
     for pid, left, cost, exp, bno, name, cat, _min, unit in batches:
-        v = round(left * cost)
+        v = value_of(left, cost)
         value += v
         per[pid] += left
+        if not exp or exp >= t:
+            sellable[pid] += left
         by_cat[cats.get(cat or 0, "Kategoriyasiz")] += v
         if exp and exp < t:
             expired_v += v
@@ -1508,8 +1537,8 @@ async def stock(session, d1: date, d2: date) -> dict:
             days_left = (exp - t).days
             shelf["0–30 kun" if days_left <= 30 else "31–60 kun" if days_left <= 60 else "61–90 kun"] += v
             expiring.append([name, bno or "—", exp, days_left, left, unit, v])
-    low = [[name, per.get(pid, 0), mn, unit] for pid, name, mn, unit in products if mn and per.get(pid, 0) <= mn]
-    zero = [p for p in products if per.get(p[0], 0) == 0]
+    low = [[name, sellable.get(pid, 0), mn, unit] for pid, name, mn, unit in products if mn and sellable.get(pid, 0) < mn]
+    zero = [p for p in products if sellable.get(p[0], 0) == 0]
     start, end = bounds(d1, d2)
     cogs = (await _sales_core(session, d1, d2))["cost"]
     period_days = (d2 - d1).days + 1
@@ -1524,13 +1553,13 @@ async def stock(session, d1: date, d2: date) -> dict:
             )
         ).all()
     )
-    dead_value = sum(round(left * cost) for pid, left, cost, *_ in batches if pid not in sold_ids)
+    dead_value = sum(value_of(left, cost) for pid, left, cost, *_ in batches if pid not in sold_ids)
     kpis = [
         kpi("value", "Ombor qiymati", value, hint="tannarxda"),
-        kpi("sku", "Qoldig'i bor tovar", len(per), "int", hint=f"{len(products)} ta faol tovardan"),
+        kpi("sku", "Qoldig‘i bor tovar", len(per), "int", hint="barcha partiyalar"),
         kpi("turnover", "Aylanish (kun)", turnover_days, "int", invert=True, hint="qoldiq necha kunlik sotuvga yetadi"),
         kpi("low", "Kam qolgan", len(low), "int", invert=True, hint="minimal qoldiqdan past"),
-        kpi("zero", "Tugagan", len(zero), "int", invert=True),
+        kpi("zero", "Sotuvda tugagan", len(zero), "int", invert=True, hint="yaroqli qoldiq yo‘q"),
         kpi("expired", "Muddati o'tgan", expired_v, invert=True),
         kpi("soon", "90 kunda muddati tugaydi", soon_v, invert=True),
         kpi("dead", "Davrda sotilmagan qoldiq", dead_value, invert=True),

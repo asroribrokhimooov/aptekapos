@@ -247,6 +247,22 @@ def _file_response(data: bytes, name: str, mime: str, inline: bool) -> Response:
     )
 
 
+@router.get("/{doc_id}/preview")
+async def documents_preview(doc_id: int, session: Session):
+    from app.document_preview import preview
+
+    doc = await session.get(Document, doc_id)
+    data = await _content(session, doc) if doc else None
+    if data is None:
+        raise HTTPException(404, "Hujjat fayli topilmadi")
+    name = doc.file_name
+    await session.commit()
+    try:
+        return await asyncio.to_thread(preview, data, name)
+    except Exception as exc:
+        raise HTTPException(422, "Hujjatni o‘qib bo‘lmadi. Asl faylni yuklab oling yoki PDF nusxasini saqlang.") from exc
+
+
 @router.get("/{doc_id}/file")
 async def documents_file(doc_id: int, session: Session, inline: bool = False):
     d = await session.get(Document, doc_id)

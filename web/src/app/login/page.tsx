@@ -27,13 +27,14 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tg, setTg] = useState<TgConfig | null>(null);
+  const [tgFailed, setTgFailed] = useState(false);
   const [tgBusy, setTgBusy] = useState(false);
   const [resetOn, setResetOn] = useState(false);
   const [remember, setRemember] = useState(false);
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    telegramConfig().then(setTg, () => setTg(null));
+    telegramConfig().then(setTg, () => setTgFailed(true));
     api.get<{ enabled: boolean }>("/api/auth/reset/config").then(
       (r) => setResetOn(r.enabled),
       () => setResetOn(false),
@@ -46,7 +47,7 @@ export default function LoginPage() {
       );
   }, [router]);
 
-  const done = (r: TokenOut, method: LastLogin["method"]) => router.replace(finishSignIn(r, method, method === "password" && remember));
+  const done = (r: TokenOut, method: LastLogin["method"]) => router.replace(finishSignIn(r, method, method !== "pin" && remember));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +68,7 @@ export default function LoginPage() {
     setTgBusy(true);
     setError(null);
     try {
-      const r = await telegramSignIn("login");
+      const r = await telegramSignIn("login", "/", remember);
       if (r) done(r, "telegram");
     } catch (err) {
       setError((err as Error).message);
@@ -123,24 +124,34 @@ export default function LoginPage() {
             <Image src="/logo.png" alt="" width={44} height={44} priority className="size-11 object-contain" />
             <span className="text-display text-[22px]">Ubox POS</span>
           </div>
-          <h1 className="text-display mt-6 text-[28px] md:mt-0">{last ? `Salom, ${last.name.split(" ")[0]}` : "Tizimga kirish"}</h1>
+          <h1 className="text-display mt-6 text-[32px] md:mt-0">{last ? `Salom, ${last.name.split(" ")[0]}` : "Tizimga kirish"}</h1>
           <p className="mt-1 text-[14px] text-muted">{last?.method === "telegram" && tg?.enabled ? "Telegram orqali bir bosishda davom eting" : "Kirish usulini tanlang va hisobingizga kiring."}</p>
 
-          {tg?.enabled && (
-            <>
-              <button type="button" onClick={viaTelegram} disabled={tgBusy || busy} className="tg-button mt-6 flex h-12 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full text-[15px] font-medium text-white disabled:opacity-60">
-                <TelegramIcon className={tgBusy ? "size-5 animate-pulse" : "size-5"} />
-                {tgBusy ? "Telegram'da tasdiqlang…" : last?.method === "telegram" ? `${last.name} sifatida davom etish` : "Telegram orqali kirish"}
+          <div className="my-5">
+            {tg?.enabled ? (
+              <>
+                <button type="button" onClick={viaTelegram} disabled={tgBusy || busy} className="tg-button flex h-12 w-full cursor-pointer items-center justify-center gap-2.5 rounded-full text-[16px] font-semibold text-white disabled:opacity-60">
+                  <TelegramIcon className={tgBusy ? "size-5 animate-pulse" : "size-5"} />
+                  {tgBusy ? "Telegramda tasdiqlang…" : "Telegram orqali kirish"}
+                </button>
+                <p className="mt-3 text-center text-[13px] leading-5 text-muted">Birinchi kirishda Telegram ID tasdiqlangach, shaxsiy parol yaratasiz.</p>
+                <div className="mt-4 flex items-center gap-3 text-[13px] text-muted">
+                  <span className="h-px flex-1 bg-line" /> yoki <span className="h-px flex-1 bg-line" />
+                </div>
+              </>
+            ) : tgFailed ? (
+              <button type="button" className="w-full rounded-2xl bg-sunken p-3 text-sm text-brass" onClick={() => telegramConfig().then((c) => { setTg(c); setTgFailed(false); }, () => setError("Serverga ulanib boʻlmadi"))}>
+                Telegram holatini qayta tekshirish
               </button>
-              <p className="mt-2 text-center text-[12px] text-muted">{last ? "Telegram ilovangizga «Kirishga ruxsat berasizmi?» soʻrovi keladi" : "Birinchi marta? Telegram orqali kiring — keyin oʻzingizga login va parol yaratasiz"}</p>
-              <div className="my-5 flex items-center gap-3 text-[12px] text-muted">
-                <span className="h-px flex-1 bg-line" /> yoki <span className="h-px flex-1 bg-line" />
-              </div>
-            </>
-          )}
+            ) : tg ? (
+              <details className="rounded-2xl bg-sunken px-4 py-3 text-[14px]">
+                <summary className="cursor-pointer font-semibold text-brass">Telegram orqali kirish</summary>
+                <p className="mt-2 text-muted">Hali ulanmagan. Apteka egasi Sozlamalar → Telegram orqali kirish bo‘limida ulashi mumkin.</p>
+              </details>
+            ) : <p role="status" className="text-sm text-muted">Kirish usullari yuklanmoqda…</p>}
+          </div>
 
           <Segmented
-            className={tg?.enabled ? "" : "mt-6"}
             label="Kirish usuli"
             value={mode}
             onChange={(v) => {
@@ -174,7 +185,7 @@ export default function LoginPage() {
                 <div className="-mt-1 flex flex-wrap items-center justify-between gap-2">
                   <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[13px] text-muted select-none">
                     <input type="checkbox" className="size-5 accent-[var(--brass)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                    Shaxsiy qurilmada eslab qolish
+                    Bu qurilmada eslab qolish
                   </label>
                   {resetOn && (
                     <Link href="/login/reset/" className="text-[13px] text-brass underline-offset-4 hover:underline">
@@ -212,7 +223,7 @@ export default function LoginPage() {
               </>
             )}
             <ErrorNote message={error} />
-            <Button type="submit" busy={busy} disabled={tgBusy} className="mt-1 h-12 w-full">
+            <Button type="submit" busy={busy} disabled={tgBusy} className="mt-1 h-12 w-full rounded-full text-[16px]">
               {busy ? "Tekshirilmoqda…" : "Kirish"}
               {!busy && <ArrowRight />}
             </Button>

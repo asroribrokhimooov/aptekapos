@@ -300,10 +300,10 @@ export function ShiftSummary({ shift }: { shift: Shift }) {
 
 function Tile({ label, value, hint, tone, strong }: { label: string; value: string; hint?: string; tone?: "ok" | "bad" | "warn"; strong?: boolean }) {
   return (
-    <div className="neu-inset rounded-2xl px-4 py-3">
-      <p className="text-[12px] text-muted">{label}</p>
-      <p className={cn("text-price mt-0.5 truncate text-[18px] font-semibold", strong && "text-[20px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
-      {hint && <p className="text-[11.5px] text-muted">{hint}</p>}
+    <div className="mini-stat neu-inset rounded-2xl">
+      <p className="text-muted">{label}</p>
+      <p className={cn("metric-value text-price font-semibold", strong && "text-[20px]", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
+      {hint && <p className="metric-hint text-muted">{hint}</p>}
     </div>
   );
 }

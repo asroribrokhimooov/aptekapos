@@ -31,7 +31,7 @@ SECTIONS = {
     "ombor": "📦 Ombor qoldiqlari",
     "tovar": "🔥 Tovarlar savdosi",
     "kirim": "🚚 Kirim (xaridlar)",
-    "xarajat": "💸 Xarajat va ish haqi",
+    "xarajat": "💸 Xarajatlar",
     "qarz": "💳 Qarzlar",
     "smena": "🔒 Smenalar",
     "chek": "🛒 Cheklar",

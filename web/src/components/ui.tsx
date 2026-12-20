@@ -10,7 +10,7 @@ type Variant = "primary" | "soft" | "ghost" | "danger" | "ok";
 
 export const buttonStyles = (variant: Variant = "primary", className?: string) =>
   cn(
-    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-[14px] font-semibold whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:active:scale-100 [&_svg]:size-4",
+    "inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-[14px] px-4 text-[15px] font-semibold whitespace-nowrap transition-[opacity,transform,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:active:scale-100 [&_svg]:size-4",
     variant === "primary" && "control-primary active:scale-[0.98]",
     variant === "ok" && "bg-ok text-white hover:opacity-90 active:scale-[0.98] dark:text-[#10241b]",
     variant === "soft" && "control-soft",
@@ -93,7 +93,7 @@ export function Card({ className, children, title, actions }: { className?: stri
   return (
     <section className={cn("neu surface-card p-5 md:p-6", className)}>
       {(title || actions) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
           {title && <h2 className="text-title text-[17px]">{title}</h2>}
           {actions && <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">{actions}</div>}
         </div>
@@ -152,10 +152,10 @@ export function PageHeader({ title, description, actions }: { title: string; des
 
 export function Stat({ label, value, hint, tone, className }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "ok" | "bad" | "warn"; className?: string }) {
   return (
-    <div className={cn("neu metric p-4 md:p-5", className)}>
-      <p className="text-[12.5px] text-muted">{label}</p>
-      <p className={cn("metric-value text-price text-title mt-1 leading-tight text-balance", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
-      {hint && <div className="mt-1 text-[12px] text-muted">{hint}</div>}
+    <div className={cn("neu metric", className)}>
+      <p className="text-muted">{label}</p>
+      <p className={cn("metric-value text-price text-title", tone === "ok" && "text-ok", tone === "bad" && "text-sale", tone === "warn" && "text-warn")}>{value}</p>
+      {hint && <div className="metric-hint text-muted">{hint}</div>}
     </div>
   );
 }
@@ -330,8 +330,8 @@ export function Modal({ open, onClose, title, children, footer, wide, className,
             <X className="size-4" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 md:px-6">{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-4 pb-[max(env(safe-area-inset-bottom),16px)] md:px-6">{footer}</div>}
+        <div tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 md:px-6">{children}</div>
+        {footer && <div className="flex max-h-[38dvh] shrink-0 flex-wrap justify-end gap-2 overflow-y-auto border-t border-line px-5 py-4 pb-[max(env(safe-area-inset-bottom),16px)] md:px-6">{footer}</div>}
       </div>
     </div>,
     document.body,

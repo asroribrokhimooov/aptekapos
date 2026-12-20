@@ -351,6 +351,8 @@ export type SaleReturn = {
 
 export type FiscalInfo = { status: "none" | "pending" | "done" | "error"; number: string; sign: string; qr: string; error: string };
 
+export type AcquiringPart = { method: "card" | "transfer"; amount: number; rate: number; fee: number };
+
 export type Sale = {
   id: number;
   number: string;
@@ -375,6 +377,7 @@ export type Sale = {
   change: number;
   paidCard: number;
   paidTransfer: number;
+  acquiring: AcquiringPart[] | null;
   paidCredit: number;
   returnedTotal: number;
   note: string;
@@ -466,7 +469,7 @@ export type Settings = {
     inpsRate: number;
   };
   acquiring: { cardFee: number; transferFee: number; autoSettle: boolean };
-  pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; autoClose: boolean; returnDays: number };
+  pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; autoClose: boolean; returnDays: number; productColumns: number; productPageSize: number; productSort: string; productImages: boolean };
   stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
   customers: { defaultCreditLimit: number; overdueDays: number };
   notify: {

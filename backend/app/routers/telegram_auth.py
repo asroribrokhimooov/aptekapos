@@ -30,7 +30,7 @@ from app import store, throttle
 from app.audit import client_ip, record
 from app.config import get_settings
 from app.db import now
-from app.deps import Me, Session
+from app.deps import Me, Session, require_user
 from app.models import OAuthState, User
 from app.routers.auth import open_session, token_out, user_out
 from app.schemas import In
@@ -56,6 +56,7 @@ class StartIn(In):
 
 
 class FinishIn(In):
+    remember: bool = True
     code: str = Field(min_length=4, max_length=600)
     state: str = Field(min_length=16, max_length=100)
 
@@ -134,6 +135,7 @@ def _check_claims(claims: dict, client_id: str) -> None:
 
 async def _exchange(session, p: SimpleNamespace, code: str) -> dict:
     client_id, secret = await credentials(session)
+    await session.commit()  # Telegramdan javob kutilayotganda kassani band qilmaymiz
     async with httpx.AsyncClient(timeout=20) as client:
         try:
             res = await client.post(
@@ -151,7 +153,7 @@ async def _exchange(session, p: SimpleNamespace, code: str) -> dict:
         except httpx.HTTPError as e:
             raise HTTPException(502, "Telegram serveri bilan aloqa yo'q — internetni tekshiring") from e
         if res.status_code in (400, 401):
-            log.warning("Telegram token almashuvi rad etildi: %s", res.text[:300])
+            log.warning("Telegram token almashuvi rad etildi (%s)", res.status_code)
             raise HTTPException(401, "Telegram kirishni tasdiqlamadi (kod eskirgan yoki Client Secret noto'g'ri)")
         if res.status_code != 200:
             raise HTTPException(502, f"Telegram serveri xatosi ({res.status_code})")
@@ -196,6 +198,7 @@ async def config(session: Session):
     return {
         "enabled": bool(client_id and secret),
         "clientId": client_id,
+        "managed": bool(get_settings().telegram_client_id and get_settings().telegram_client_secret),
         "redirectUri": get_settings().telegram_redirect_uri,
     }
 
@@ -237,9 +240,9 @@ async def finish(data: FinishIn, session: Session, request: Request):
     name = str(claims.get("name") or claims.get("preferred_username") or "")[:120]
 
     if p.mode == "link":
-        user = await session.get(User, p.user_id or 0)
-        if not user or not user.is_active:
-            raise HTTPException(401, "Sessiya tugagan — qayta kiring")
+        user = await require_user(request, session, request.headers.get("authorization"))
+        if user.id != p.user_id:
+            raise HTTPException(403, "Telegram ulash so‘rovi boshqa profil uchun boshlangan")
         taken = await session.scalar(
             select(User.id).where(User.telegram_id == tid, User.id != user.id, User.is_active.is_(True))
         )
@@ -272,8 +275,8 @@ async def finish(data: FinishIn, session: Session, request: Request):
     user.last_login_at = now()
     record(session, request, "auth.telegram", user.username, {"telegramId": tid}, user=user)
     # Login va parol hali yaratilmagan bo'lsa — 30 daqiqalik «birinchi kirish» tokeni (sessiya /setup'da ochiladi)
-    sid = None if not user.credentials_set else open_session(session, request, user, remember=True, kind="telegram")
+    sid = None if not user.credentials_set else open_session(
+        session, request, user, remember=data.remember, kind="telegram"
+    )
     await session.commit()
-    # Telegram orqali kirgan qurilma eslab qolinadi (30 kun, faol foydalanishda o'zi uzayadi).
-    # Login va parolini hali o'zi yaratmagan bo'lsa — avval shuni yaratadi (keyin ikkala usulda kira oladi).
-    return {**token_out(user, remember=True, setup=not user.credentials_set, sid=sid), "weakPassword": False}
+    return {**token_out(user, remember=data.remember, setup=not user.credentials_set, sid=sid), "weakPassword": False}

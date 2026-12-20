@@ -12,6 +12,8 @@ from fastapi.responses import Response
 from sqlalchemy import func, select
 
 from app import bookkeeping, insights, integrity, ops, reportdoc, store, xlsx
+from app.cashflow import INTERNAL, LEGACY_FEE, legacy_fees
+from app.config import get_settings
 from app.db import now, today
 from app.deps import ServiceDep, Session
 from app.models import (
@@ -44,7 +46,12 @@ router = APIRouter(prefix="/service", tags=["service"], dependencies=[ServiceDep
 
 MAX_DAYS = 3660
 MIN_DATE, MAX_DATE = date(2000, 1, 1), date(2100, 12, 31)
-ROW_LIMIT = 20_000  # bitta jadvaldagi eng ko'p qator
+ROW_LIMIT = 20_000
+
+
+def check_size(rows) -> None:
+    if len(rows) > ROW_LIMIT:
+        raise HTTPException(422, f"Hisobotda {ROW_LIMIT} dan ortiq qator bor. Davrni qisqartiring")
 
 
 def _span(d1: date, d2: date) -> tuple[datetime, datetime]:
@@ -111,6 +118,8 @@ async def _money_block(session, s: dict) -> Stats:
             Stat("Mijozlar qarzini to'ladi", s["debtPaid"]),
             Stat("Hozir kassada (naqd)", b["cash"]),
             Stat("Hozir bankda", b["bank"]),
+            Stat("Hozir yo‘lda (5710)", b["transit"]),
+            Stat("Jami pul qoldig‘i", b["bank"] + b["cash"] + b["transit"]),
         ],
     )
 
@@ -181,9 +190,10 @@ async def _shifts(session, d1: date, d2: date) -> tuple[list[Shift], Table]:
     start, end = _span(d1, d2)
     items = list(
         await session.scalars(
-            select(Shift).where(Shift.opened_at >= start, Shift.opened_at < end).order_by(Shift.id).limit(ROW_LIMIT)
+            select(Shift).where(Shift.opened_at >= start, Shift.opened_at < end).order_by(Shift.id).limit(ROW_LIMIT + 1)
         )
     )
+    check_size(items)
     from app.routers.shifts import shift_sales
 
     agg = await shift_sales(session, [s.id for s in items])
@@ -540,7 +550,7 @@ async def build_taxes(session, r: Report) -> None:
                 Stat("To'langan jami", t["paid"]),
                 Stat("Farq (hisoblangan − to'langan)", t["amount"] - t["paid"]),
                 Stat(f"Byudjetga qarz ({r.d2:%d.%m.%Y})", budget),
-                Stat(f"Ijtimoiy soliq qarzi ({r.d2:%d.%m.%Y})", social),
+                *([Stat(f"Fondlarga qarz ({r.d2:%d.%m.%Y})", social)] if social else []),
             ],
         )
     )  # fmt: skip
@@ -691,6 +701,7 @@ async def build_debts(session, r: Report) -> None:
     cfg = await store.get(session, "customers")
     overdue_days = int(cfg["overdueDays"])
     customers = [c for c in data["customers"] if c["debt"] > 0]
+    suppliers = [s for s in data["suppliers"] if s["debt"] > 0]
     overdue = [c for c in customers if (c["days"] or 0) >= overdue_days]
     r.blocks.append(
         Stats(
@@ -698,7 +709,9 @@ async def build_debts(session, r: Report) -> None:
             [
                 Stat(f"Mijozlar qarzi — debitorlik ({len(customers)} ta)", data["receivable"]),
                 Stat(f"  shundan {overdue_days} kundan eski ({len(overdue)} ta)", sum(c["debt"] for c in overdue)),
-                Stat(f"Yetkazib beruvchilarga qarz — kreditorlik ({len(data['suppliers'])} ta)", data["payable"]),
+                Stat(f"Yetkazib beruvchilarga qarz — kreditorlik ({len(suppliers)} ta)", data["payable"]),
+                Stat("Berilgan bo‘naklar", data["supplierPrepaid"]),
+                *([Stat("Olingan bo‘naklar", data["customerPrepaid"])] if data["customerPrepaid"] else []),
                 Stat("Sof (debitorlik − kreditorlik)", data["receivable"] - data["payable"]),
             ],
         )
@@ -717,7 +730,7 @@ async def build_debts(session, r: Report) -> None:
         Table(
             "Mijozlar qarzi",
             [("Mijoz", "text"), ("Telefon", "text"), ("Qarz", "money"), ("Qarz sanasi", "date"), ("Kun", "int")],
-            [[c["name"], c["phone"], c["debt"], _d(c["since"]), c["days"]] for c in data["customers"]],
+            [[c["name"], c["phone"], c["debt"], _d(c["since"]), c["days"]] for c in customers],
             totals=["Jami", "", data["receivable"], "", ""],
             text=[0, 2, 4],
             text_limit=15,
@@ -727,7 +740,7 @@ async def build_debts(session, r: Report) -> None:
         Table(
             "Yetkazib beruvchilarga qarz",
             [("Yetkazib beruvchi", "text"), ("Telefon", "text"), ("Qarz", "money")],
-            [[x["name"], x["phone"], x["debt"]] for x in data["suppliers"]],
+            [[x["name"], x["phone"], x["debt"]] for x in suppliers],
             totals=["Jami", "", data["payable"]],
             text=[0, 2],
         )
@@ -784,7 +797,8 @@ async def _shift_products(session, d1: date, d2: date) -> Table:
             row = acc.setdefault((number, name, unit), [0, 0, 0, 0])
             row[at] += int(qty or 0)
             row[at + 1] += int(total or 0)
-    keys = sorted(acc, key=lambda k: (k[0], -(acc[k][1] - acc[k][3]), k[1]))[:ROW_LIMIT]
+    check_size(acc)
+    keys = sorted(acc, key=lambda k: (k[0], -(acc[k][1] - acc[k][3]), k[1]))
     rows = [[f"№{k[0]}", k[1], k[2], acc[k][0], acc[k][2], acc[k][1] - acc[k][3]] for k in keys]
     return Table(
         "Smenalarda sotilgan tovarlar",
@@ -812,9 +826,10 @@ async def build_purchases(session, r: Report) -> None:
             .outerjoin(Supplier, Supplier.id == Purchase.supplier_id)
             .where(*posted)
             .order_by(Purchase.posted_at, Purchase.id)
-            .limit(ROW_LIMIT)
+            .limit(ROW_LIMIT + 1)
         )
     ).all()  # fmt: skip
+    check_size(docs)
     by_supplier: dict[str, list] = {}
     for _, _, name, _, vat, total in docs:
         row = by_supplier.setdefault(name or "Ko'rsatilmagan", [0, 0, 0])
@@ -830,10 +845,11 @@ async def build_purchases(session, r: Report) -> None:
             .where(*posted)
             .group_by(Product.id, Product.name, PurchaseLine.unit_name)
             .order_by(func.sum(PurchaseLine.total).desc())
-            .limit(ROW_LIMIT)
+            .limit(ROW_LIMIT + 1)
         )
     ).all()
-    payable = int(await session.scalar(select(func.coalesce(func.sum(Supplier.debt), 0))) or 0)
+    check_size(lines)
+    balances = await reports.debts(session, "json")
     total, vat = sum(d[5] for d in docs), sum(d[4] for d in docs)
     r.blocks.append(
         Stats(
@@ -843,7 +859,8 @@ async def build_purchases(session, r: Report) -> None:
                 Stat("Kirim jami", total),
                 Stat("  shundan QQS", vat),
                 Stat("Yetkazib beruvchilarga to'landi", await _paid_suppliers(session, start, end)),
-                Stat("Hozirgi qarz (kreditorlik)", payable),
+                Stat("Hozirgi qarz (kreditorlik)", balances["payable"]),
+                Stat("Berilgan bo‘naklar", balances["supplierPrepaid"]),
             ],
         )
     )
@@ -878,6 +895,7 @@ async def build_purchases(session, r: Report) -> None:
 
 async def build_expenses(session, r: Report) -> None:
     start, end = _span(r.d1, r.d2)
+    payroll = get_settings().payroll_enabled
     moves = (
         await session.execute(
             select(CashMovement.created_at, CashMovement.kind, ExpenseCategory.name, CashMovement.method,
@@ -885,54 +903,66 @@ async def build_expenses(session, r: Report) -> None:
             .outerjoin(ExpenseCategory, ExpenseCategory.id == CashMovement.category_id)
             .outerjoin(User, User.id == CashMovement.user_id)
             .where(
-                CashMovement.kind.in_(("expense", "salary", "withdrawal", "tax")),
+                CashMovement.kind.not_in(INTERNAL),
+                CashMovement.amount < 0,
                 CashMovement.created_at >= start,
                 CashMovement.created_at < end,
             )
             .order_by(CashMovement.created_at, CashMovement.id)
         )
     ).all()  # fmt: skip
+    fees = legacy_fees(start, end).subquery()
+    legacy = await session.execute(
+        select(fees, User.full_name, User.username).outerjoin(User, User.id == fees.c.user_id)
+    )
+    moves.extend((f.created_at, "expense", LEGACY_FEE, f.method, f.note, -f.fee, f.full_name, f.username) for f in legacy)
+    moves.sort(key=lambda row: row[0])
     by_kind: dict[str, int] = {}
     for m in moves:
         by_kind[m[1]] = by_kind.get(m[1], 0) - m[5]
-    salary_debt = int(await session.scalar(select(func.coalesce(func.sum(Employee.balance), 0))) or 0)
-    runs = list(
-        await session.scalars(
-            select(PayrollRun)
-            .where(
-                PayrollRun.period >= f"{r.d1:%Y-%m}",
-                PayrollRun.period <= f"{r.d2:%Y-%m}",
-                PayrollRun.status == "posted",
+    if get_settings().payroll_enabled:
+        salary_debt = int(await session.scalar(select(func.coalesce(func.sum(Employee.balance), 0))) or 0)
+        runs = list(
+            await session.scalars(
+                select(PayrollRun)
+                .where(
+                    PayrollRun.period >= f"{r.d1:%Y-%m}",
+                    PayrollRun.period <= f"{r.d2:%Y-%m}",
+                    PayrollRun.status == "posted",
+                )
+                .order_by(PayrollRun.period)
             )
-            .order_by(PayrollRun.period)
         )
-    )
     r.blocks.append(
         Stats(
             "Pul chiqimlari",
             [
                 Stat("Xarajatlar", by_kind.get("expense", 0)),
-                Stat("Ish haqi to'landi", by_kind.get("salary", 0)),
+                *([Stat("Ish haqi to'landi", by_kind.get("salary", 0))] if payroll else []),
                 Stat("Soliqlar to'landi", by_kind.get("tax", 0)),
                 Stat("Egasi oldi", by_kind.get("withdrawal", 0)),
+                *(Stat(KIND_LABELS.get(k, k), v) for k, v in sorted(by_kind.items())
+                  if k not in {"expense", "tax", "withdrawal", "salary"}),
+                *([Stat("Avvalgi boshqa to‘lovlar", by_kind["salary"])] if not payroll and by_kind.get("salary") else []),
                 Stat("Jami chiqim", sum(by_kind.values())),
-                Stat("Xodimlarga ish haqi qarzi (hozir)", salary_debt),
+                *([Stat("Xodimlarga ish haqi qarzi (hozir)", salary_debt)] if payroll else []),
             ],
         )
     )
     r.blocks.append(await _expenses_table(session, r.d1, r.d2))
-    r.blocks.append(
-        Table(
-            "Ish haqi vedomostlari",
-            [("Oy", "text"), ("Hisoblangan", "money"), ("JShDS", "money"), ("Ijtimoiy soliq", "money"),
-             ("Qo'lga", "money")],
-            [[month_label(date.fromisoformat(x.period + "-01")), x.gross_total, x.pit_total, x.social_total,
-              x.net_total] for x in runs],
-            totals=["Jami", sum(x.gross_total for x in runs), sum(x.pit_total for x in runs),
-                    sum(x.social_total for x in runs), sum(x.net_total for x in runs)],
-            text=[0, 1, 4],
-        )
-    )  # fmt: skip
+    if get_settings().payroll_enabled:
+        r.blocks.append(
+            Table(
+                "Ish haqi vedomostlari",
+                [("Oy", "text"), ("Hisoblangan", "money"), ("JShDS", "money"), ("Ijtimoiy soliq", "money"),
+                 ("Qo'lga", "money")],
+                [[month_label(date.fromisoformat(x.period + "-01")), x.gross_total, x.pit_total, x.social_total,
+                  x.net_total] for x in runs],
+                totals=["Jami", sum(x.gross_total for x in runs), sum(x.pit_total for x in runs),
+                        sum(x.social_total for x in runs), sum(x.net_total for x in runs)],
+                text=[0, 1, 4],
+            )
+        )  # fmt: skip
     r.blocks.append(
         Table(
             "Chiqimlar ro'yxati",
@@ -997,6 +1027,7 @@ async def build_overview(session, r: Report) -> None:
                 Stat("Mijozlar qarzi (debitorlik)", debts["receivable"]),
                 Stat("Muddati o'tgan qarzdorlar", len(al["overdueDebts"]), "int"),
                 Stat("Yetkazib beruvchilarga qarz", debts["payable"]),
+                Stat("Berilgan bo‘naklar", debts["supplierPrepaid"]),
             ],
         )
     )
@@ -1036,7 +1067,7 @@ SECTIONS = {
     "qarz": ("💳", "Qarzlar", build_debts),
     "smena": ("🔒", "Smenalar", build_shifts),
     "kirim": ("🚚", "Kirim (xaridlar)", build_purchases),
-    "xarajat": ("💸", "Xarajatlar va ish haqi", build_expenses),
+    "xarajat": ("💸", "Xarajatlar", build_expenses),
     "chek": ("🛒", "Cheklar va xaridorlar oqimi", _insight("receipts")),
     "mijoz": ("👥", "Mijozlar", _insight("customers")),
     "inv": ("🔎", "Inventarizatsiya", _insight("counts")),

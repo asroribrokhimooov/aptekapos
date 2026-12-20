@@ -33,10 +33,11 @@ import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
 import { roleLabel, useSession } from "@/lib/session";
 import { cn, formatDateTime, formatNumber } from "@/lib/utils";
 import { useData } from "@/lib/use-data";
+import { productSorts, productViews } from "@/lib/product-layout";
 import { PrintArea } from "@/components/receipt";
 import { PharmaVatWarning } from "@/components/tax-notes";
 import { TelegramIcon } from "@/components/telegram-icon";
-import { telegramConfig, telegramSignIn } from "@/lib/telegram";
+import { telegramConfig, telegramSignIn, type TgConfig } from "@/lib/telegram";
 import { Badge, Button, buttonStyles, Card, Confirm, ErrorNote, Field, Input, Loading, MoneyInput, Segmented, Select, Textarea, Toggle, useToast } from "@/components/ui";
 
 type Group = keyof Settings;
@@ -548,20 +549,32 @@ function TelegramLink() {
 
 function TelegramLogin({ value, onSaved }: { value: Settings["telegram"]; onSaved: () => void }) {
   const { f, set, footer } = useGroup("telegram", value, onSaved);
+  const state = useData<TgConfig>(telegramConfig, [value]);
+  const cfg = state.data;
   return (
-    <Card title="Telegram orqali kirish (OpenID)">
-      <p className="-mt-2 mb-4 text-[13px] text-muted">
-        @BotFather → botingiz → <b>Login Widget</b>: Client ID va Client Secret shu yerga. «Allowed URLs» ga panel manzili va qaytish manzili (<code className="text-[12px]">…/login/telegram/</code>) qoʻshilgan boʻlsin. Server .env dagi TELEGRAM_CLIENT_ID / TELEGRAM_CLIENT_SECRET ustun turadi.
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Client ID (bot ID)">
-          <Input value={f.clientId} onChange={(e) => set("clientId", e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="9078925086" />
-        </Field>
-        <Field label="Client Secret">
-          <Input type="password" value={f.clientSecret} onChange={(e) => set("clientSecret", e.target.value)} autoComplete="off" />
-        </Field>
+    <Card title="Telegram orqali kirish">
+      <ErrorNote message={state.error} />
+      <p className="text-[16px] font-semibold">{cfg?.enabled ? "Telegram sozlangan" : "Telegramni ulash"}</p>
+      <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-muted">Har bir xodimga Xodimlar boʻlimida oʻz Telegram ID raqamini biriktiring. Birinchi kirishda xodim shaxsiy parol yaratadi. Keyinchalik uni Profil boʻlimida oʻzgartiradi.</p>
+      <div className="my-5 rounded-2xl bg-sunken p-5 text-sm leading-relaxed">
+        <p>BotFather sozlamalarida ruxsat berilgan qaytish manzilini tekshiring.</p>
+        {cfg?.redirectUri && <code className="mt-2 block break-all select-all text-brass">{cfg.redirectUri}</code>}
       </div>
-      {footer}
+      {cfg?.managed ? (
+        <p className="text-sm text-muted">Client ID {cfg.clientId} · Kalitlar server sozlamalarida boshqariladi.</p>
+      ) : cfg && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Client ID (bot ID)">
+              <Input value={f.clientId} onChange={(e) => set("clientId", e.target.value.replace(/\D/g, ""))} inputMode="numeric" />
+            </Field>
+            <Field label="Client Secret">
+              <Input type="password" value={f.clientSecret} onFocus={(e) => e.currentTarget.select()} onChange={(e) => set("clientSecret", e.target.value)} autoComplete="new-password" />
+            </Field>
+          </div>
+          {footer}
+        </>
+      )}
     </Card>
   );
 }
@@ -669,15 +682,6 @@ function Tax({ value, onSaved }: { value: Settings["tax"]; onSaved: () => void }
             </Field>
           </>
         )}
-        <Field label="JShDS, %">
-          <SettingNumber decimal value={f.pitRate} onValue={(n) => set("pitRate", n)} />
-        </Field>
-        <Field label="Ijtimoiy soliq, %">
-          <SettingNumber decimal value={f.socialRate} onValue={(n) => set("socialRate", n)} />
-        </Field>
-        <Field label="INPS, %" hint="JShDS ichidan shaxsiy pensiya hisobiga">
-          <SettingNumber decimal value={f.inpsRate} onValue={(n) => set("inpsRate", n)} />
-        </Field>
         {f.entity === "llc" ? (
           <Field label="Dividend soligʻi, %" hint="«Egasi oldi» — dividend, soliq ushlanadi">
             <SettingNumber decimal value={f.dividendRate} onValue={(n) => set("dividendRate", n)} />
@@ -738,6 +742,27 @@ function Pos({ value, onSaved }: { value: Settings["pos"]; onSaved: () => void }
   return (
     <Card title="Kassa">
       <div className="flex flex-col gap-4">
+        <div className="space-y-4 rounded-2xl border border-line p-5">
+          <h3 className="text-lg font-semibold">Tovarlarni tez tanlash</h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Tovarlar ko‘rinishi" hint="Tor oynada ustunlar ekranga moslashadi">
+              <Select value={f.productColumns} onChange={(e) => set("productColumns", Number(e.target.value))}>
+                {productViews.map((v,i) => <option key={v} value={i}>{v}</option>)}
+              </Select>
+            </Field>
+            <Field label="Saralash">
+              <Select value={f.productSort} onChange={(e) => set("productSort", e.target.value)}>
+                {productSorts.map(([v,label]) => <option key={v} value={v}>{label}</option>)}
+              </Select>
+            </Field>
+            <Field label="Bir sahifada">
+              <Select value={f.productPageSize} onChange={(e) => set("productPageSize", Number(e.target.value))}>
+                {[12,24,48,96].map((n) => <option key={n} value={n}>{n} ta tovar</option>)}
+              </Select>
+            </Field>
+            <Toggle checked={f.productImages} onChange={(v) => set("productImages", v)} label="Rasmlarni ko‘rsatish" />
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Kassir chegirmasi limiti, %" hint="Undan oshsa — ega/menejer PIN kodi">
             <SettingNumber value={f.cashierMaxDiscountPct} onValue={(n) => set("cashierMaxDiscountPct", n)} />
@@ -1186,10 +1211,16 @@ const FORMATS = [
   ["json", "JSON"],
 ] as const;
 
-type RestoreCheck = { products: number; sales: number; customers: number; documents: number; lastSale: string | null };
+type Snapshot = { name: string; size: number; at: string };
+type BackupMeta = { restore: boolean; history: Snapshot[]; keep: number };
+const backupSize = (size: number) => (size / 1048576).toFixed(2) + " MB";
+type RestoreCheck = { bytes: number; localFiles: number; products: number; sales: number; customers: number; documents: number; lastSale: string | null };
 
 function Backup() {
   const toast = useToast();
+  const meta = useData(() => api.get<BackupMeta>("/api/backup/meta"), []);
+  const local = meta.data?.restore === true;
+  const latest = meta.data?.history[0];
   const [sections, setSections] = useState<string[]>(SECTIONS.map((s) => s.key));
   const [formats, setFormats] = useState<string[]>(["xlsx", "pdf", "csv"]);
   const [withDb, setWithDb] = useState(true);
@@ -1204,6 +1235,7 @@ function Backup() {
     setBusy(key);
     try {
       await download("/api/backup/export", params, "zaxira.zip");
+      if (params.db) meta.reload();
       toast("Tayyor — fayl yuklab olindi");
     } catch (e) {
       toast((e as Error).message, "bad");
@@ -1212,7 +1244,27 @@ function Backup() {
     }
   };
 
+  const snapshot = async (item?: Snapshot) => {
+    if (busy) return;
+    setBusy(item?.name || "snapshot");
+    try {
+      if (item) {
+        await download("/api/backup/archive", {name: item.name}, item.name.replace(/\.db$/, ".zip"));
+        toast("Nusxa yuklab olindi");
+      } else {
+        await api.post("/api/backup/snapshot", {});
+        toast("Nusxa yaratildi va tekshirildi");
+        meta.reload();
+      }
+    } catch(e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const pick = async (f: File | null) => {
+    if (busy) return;
     setFile(f);
     setCheck(null);
     setError(null);
@@ -1230,7 +1282,7 @@ function Backup() {
   };
 
   const restore = async () => {
-    if (!file) return;
+    if (!file || !check || busy) return;
     setBusy("restore");
     setError(null);
     try {
@@ -1249,10 +1301,34 @@ function Backup() {
   };
 
   return (
-    <Card title="Zaxira: yuklab olish va tiklash" className="xl:col-span-2">
-      <div className="grid gap-6 lg:grid-cols-2">
+    <Card title="Zaxira va tiklash" className="xl:col-span-2">
+      <ErrorNote message={meta.error} />
+      {meta.loading && <Loading />}
+      {meta.data && !local && <p className="mb-5 text-sm text-muted">Ushbu serverda bo‘limlar eksporti mavjud. Baza zaxirasi server orqali boshqariladi.</p>}
+      {local && <section className="mb-6 space-y-4 rounded-2xl border border-line p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-sm text-muted">Oxirgi mahalliy nusxa</p>
+            <p className="mt-2 text-xl font-semibold">{latest ? formatDateTime(latest.at) : "Nusxa hali yo‘q"}</p>
+            {latest && <p className="mt-1 text-sm text-muted">{backupSize(latest.size)} · baza hajmi</p>}
+          </div>
+          <Button disabled={!!busy} busy={busy === "snapshot"} onClick={() => snapshot()}><DatabaseBackup /> Hozir nusxa olish</Button>
+        </div>
+        <p className="text-sm leading-relaxed text-muted">Har kuni avtomatik nusxa olinadi. Oxirgi {meta.data?.keep} ta avtomatik nusxa saqlanadi. ZIP faylni boshqa qurilmada ham saqlang.</p>
+        {latest && <details>
+          <summary className="cursor-pointer font-semibold text-brass">Nusxalar tarixi ({meta.data?.history.length})</summary>
+          <ul className="mt-3 max-h-72 overflow-auto" tabIndex={0}>
+          {meta.data?.history.map(item => <li key={item.name} className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3">
+            <div><p className="font-medium">{formatDateTime(item.at)} · {backupSize(item.size)}</p>
+              <p className="mt-1 text-sm text-muted">{item.name.startsWith("auto-") ? "Avtomatik" : item.name.startsWith("oldin-tiklash") ? "Tiklashdan oldin" : "Mahalliy nusxa"}</p></div>
+            <Button variant="soft" disabled={!!busy} busy={busy === item.name} onClick={() => snapshot(item)} aria-label={"ZIP nusxani yuklash " + item.name}><Download /> ZIP</Button>
+          </li>)}
+          </ul>
+        </details>}
+      </section>}
+      <div className="grid gap-6 xl:grid-cols-2">
         <div className="flex flex-col gap-4">
-          <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
+          {local && <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
             <p className="text-[14px] font-medium">Bitta tugma — toʻliq zaxira</p>
             <p className="mt-1 text-[13px] text-muted">Hamma boʻlim (Excel, PDF, CSV) va bazaning toʻliq nusxasi — bitta ZIP faylda. Shu faylni yangi kompyuterdagi Ubox POS’ga «Zaxiradan tiklash» orqali yuklasangiz, ish qayerda toʻxtagan boʻlsa — oʻsha yerdan davom etadi.</p>
             <div className="mt-3 flex justify-end">
@@ -1260,9 +1336,9 @@ function Backup() {
                 <DatabaseBackup /> Toʻliq zaxirani yuklab olish
               </Button>
             </div>
-          </div>
+          </div>}
           <div>
-            <p className="mb-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Yoki tanlab: boʻlimlar</p>
+            <p className="mb-2 text-[12px] font-medium tracking-[0.06em] text-muted uppercase">Eksport bo‘limlari</p>
             <div className="flex flex-col gap-2.5">
               {SECTIONS.map((sec) => (
                 <div key={sec.key} className="flex items-center justify-between gap-3">
@@ -1282,13 +1358,13 @@ function Backup() {
               ))}
             </div>
           </div>
-          <Toggle checked={withDb} onChange={setWithDb} label="Bazaning toʻliq nusxasini ham qoʻshish" hint="Tiklash va boshqa kompyuterga koʻchirish uchun kerak" />
+          {local && <Toggle checked={withDb} onChange={setWithDb} label="Bazaning toʻliq nusxasini ham qoʻshish" hint="Tiklash va boshqa kompyuterga koʻchirish uchun kerak" />}
           <div className="flex justify-end">
             <Button
               variant="soft"
               busy={busy === "custom"}
-              disabled={!!busy || !sections.length || (!formats.length && !withDb)}
-              onClick={() => run("custom", { sections: sections.join(","), formats: formats.join(","), db: withDb })}
+              disabled={!!busy || !sections.length || !formats.length}
+              onClick={() => run("custom", { sections: sections.join(","), formats: formats.join(","), db: local && withDb })}
             >
               <Download /> Tanlanganlarni yuklab olish
             </Button>
@@ -1296,18 +1372,19 @@ function Backup() {
         </div>
 
         <div className="flex flex-col gap-4">
-          <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
+          {local && <div className="rounded-2xl bg-raised p-4 shadow-soft-sm">
             <p className="text-[14px] font-medium">Zaxiradan tiklash (import)</p>
             <p className="mt-1 text-[13px] text-muted">Toʻliq zaxira paketini (.zip) yoki baza faylini (.db) tanlang. Hozirgi maʼlumotlar tanlangan nusxa bilan almashtiriladi — oldin ular avtomatik «oldin-tiklash» nusxasi boʻlib saqlanadi. Tiklangach hamma qayta kiradi (login va parollar nusxadagidek).</p>
             <label className={buttonStyles("soft", "mt-3 cursor-pointer")}>
               <Upload /> Faylni tanlash
-              <input type="file" accept=".zip,.db" className="hidden" onChange={(e) => void pick(e.target.files?.[0] ?? null)} />
+              <input type="file" disabled={!!busy} accept=".zip,.db" className="sr-only" onChange={(e) => { void pick(e.target.files?.[0] ?? null); e.target.value = ""; }} />
             </label>
             {file && <p className="mt-2 truncate text-[13px]">{file.name}</p>}
             {busy === "check" && <p className="mt-2 text-[13px] text-muted">Tekshirilmoqda…</p>}
             {check && (
               <div className="mt-3 rounded-xl border border-line p-3 text-[13px]">
-                <p className="font-medium text-ok">Nusxa butun va yaroqli</p>
+                <p className="font-medium text-ok">Baza tekshirildi · {backupSize(check.bytes)}</p>
+                {check.localFiles > 0 && <p className="mt-2 text-warn">{check.localFiles} ta fayl shu qurilmadan olinadi. Boshqa qurilmaga to‘liq ZIP kerak.</p>}
                 <p className="mt-1 text-muted">
                   {check.products} ta tovar · {check.sales} ta chek · {check.customers} ta mijoz · {check.documents} ta hujjat
                   {check.lastSale ? ` · oxirgi sotuv ${formatDateTime(check.lastSale)}` : ""}
@@ -1322,8 +1399,7 @@ function Backup() {
             <div className="mt-2">
               <ErrorNote message={error} />
             </div>
-          </div>
-          <p className="text-[13px] text-muted">Server har kuni avtomatik nusxa oladi (oxirgi 30 kun). Shunga qaramay haftasiga bir marta toʻliq zaxirani flesh yoki bulutga saqlab qoʻying.</p>
+          </div>}
           <div className="flex justify-end">
             <Link href="/download" className={buttonStyles("ghost")}>
               <MonitorDown /> Windows ilovasini yuklab olish

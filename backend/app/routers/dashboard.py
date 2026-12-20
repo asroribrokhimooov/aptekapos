@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import exists, func, or_, select
 
 from app import ops, store
+from app.cashflow import legacy_fees
 from app.db import search_words, today
 from app.deps import FINANCE, Me, ServiceDep, Session, UserDep
 from app.models import Batch, CashMovement, Customer, Product, Sale, SaleLine, SaleReturn, SaleReturnLine, User
@@ -53,6 +54,8 @@ async def day_summary(session, start: datetime, end: datetime) -> dict:
         )
         or 0
     )
+    fees = legacy_fees(start, end).subquery()
+    expenses += int(await session.scalar(select(func.sum(fees.c.fee))) or 0)
     debt_paid = int(
         await session.scalar(
             select(func.coalesce(func.sum(CashMovement.amount), 0)).where(
@@ -246,20 +249,20 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
         if 0 <= i < days:
             prev[i] -= total
     # Soatlar bo'yicha: bugun va davrdagi o'rtacha kun (bugunsiz)
-    hours = [{"hour": h, "today": 0, "count": 0, "avg": 0.0} for h in range(24)]
+    hours = [{"hour": h, "today": 0, "count": 0, "avg": 0} for h in range(24)]
     for created, total, _cost, _ in rows:
         if created.date() == t:
             hours[created.hour]["today"] += total
             hours[created.hour]["count"] += 1
         else:
-            hours[created.hour]["avg"] += total / max(1, days - 1)
+            hours[created.hour]["avg"] += total
     for created, total, _cost, _vat in back:
         if created.date() == t:
             hours[created.hour]["today"] -= total
         else:
-            hours[created.hour]["avg"] -= total / max(1, days - 1)
+            hours[created.hour]["avg"] -= total
     for h in hours:
-        h["avg"] = round(h["avg"])
+        h["avg"] = share(h["avg"], 1, max(1, days - 1))
     # O'tgan oyning xuddi shu kunigacha — oy natijasini taqqoslash
     pm_last = t.replace(day=1) - timedelta(days=1)
     pm_start = datetime.combine(pm_last.replace(day=1), datetime.min.time())

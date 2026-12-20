@@ -10,6 +10,7 @@ import { useData, useDebounced } from "@/lib/use-data";
 import { formatDateTime, formatNumber, formatPrice, isoDate, saleStatusLabel } from "@/lib/utils";
 import { Badge, Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, Money, PageHeader, Pager, Segmented, Stat, Table, Td, Th, useToast, type Range } from "@/components/ui";
 import { useApproval } from "@/components/pickers";
+import { AcquiringSummary } from "@/components/acquiring";
 import { PrintArea, SaleReceipt, paymentSummary } from "@/components/receipt";
 import { ReturnModal } from "@/components/sale-tools";
 import { EraGuide, FiscalAttach, fiscalLabel } from "@/components/fiscal";
@@ -405,6 +406,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
               {sale.note && <p className="mt-2 text-[13px] text-muted">{sale.note}</p>}
             </div>
           </div>
+          <AcquiringSummary rows={sale.acquiring} receipt />
           {sale.status !== "void" && (
             <div className="mt-4 flex flex-col gap-3">
               {settings?.fiscal.mode === "manual" && (sale.fiscal.status === "pending" || sale.fiscal.status === "error") && <EraGuide sale={sale} />}

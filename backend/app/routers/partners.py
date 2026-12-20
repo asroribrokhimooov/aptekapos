@@ -17,7 +17,9 @@ from app.models import (
     JournalLine,
     Purchase,
     Sale,
+    SaleLine,
     SaleReturn,
+    SaleReturnLine,
     Supplier,
     User,
     Writeoff,
@@ -90,6 +92,16 @@ def customer_out(c: Customer, overdue_days: int = 30) -> dict:
 # ---------------------------------------------------------------- Yetkazib beruvchilar
 
 
+async def _unique_supplier(session, data: SupplierIn, exclude: int = 0):
+    # STIR bir xil bo'lsa boshqa nom bilan ikkinchi qarz daftari ochilmasin.
+    if data.inn:
+        duplicate = func.replace(func.lower(Supplier.inn), " ", "") == data.inn.replace(" ", "").lower()
+    else:
+        duplicate = (func.lower(Supplier.name) == data.name.lower()) & (Supplier.inn == "")
+    if await session.scalar(select(Supplier.id).where(duplicate, Supplier.id != exclude)):
+        raise HTTPException(409, "Bunday yetkazib beruvchi bor. Avval nomi va STIRni tekshiring")
+
+
 @router.get("/suppliers")
 async def suppliers(session: Session, q: str | None = Query(None, max_length=100), debt: bool = False):
     stmt = select(Supplier)
@@ -103,6 +115,7 @@ async def suppliers(session: Session, q: str | None = Query(None, max_length=100
 
 @router.post("/suppliers", status_code=201)
 async def supplier_create(data: SupplierIn, session: Session, me: Me, request: Request):
+    await _unique_supplier(session, data)
     s = Supplier(**data.model_dump(exclude={"opening_debt"}))
     session.add(s)
     await session.flush()
@@ -126,6 +139,10 @@ async def supplier_update(sid: int, data: SupplierIn, session: Session, request:
     s = await session.get(Supplier, sid)
     if not s:
         raise HTTPException(404, "Topilmadi")
+    if data.opening_debt:
+        raise HTTPException(422, "Boshlang‘ich qarz faqat yangi yetkazib beruvchida kiritiladi")
+    if data.inn != s.inn or data.name != s.name:
+        await _unique_supplier(session, data, s.id)
     changes = {}
     for k, v in data.model_dump(exclude={"opening_debt"}).items():
         if getattr(s, k) != v:
@@ -142,54 +159,59 @@ async def supplier_get(sid: int, session: Session):
     s = await session.get(Supplier, sid)
     if not s:
         raise HTTPException(404, "Topilmadi")
-    purchases = await session.scalars(
-        select(Purchase)
-        .where(Purchase.supplier_id == sid, Purchase.status != "draft")
-        .order_by(Purchase.id.desc())
-        .limit(200)
-    )
-    payments = await session.scalars(
-        select(CashMovement).where(CashMovement.supplier_id == sid).order_by(CashMovement.id.desc()).limit(200)
-    )
-    # Yetkazib beruvchiga qaytarilgan tovar — qarzimizni kamaytiradi yoki bo‘nakka o‘tadi (Dt 6010, 4310)
-    returned = (
-        await session.execute(
-            select(Writeoff.id, Writeoff.number, Writeoff.created_at, func.sum(JournalLine.debit - JournalLine.credit))
-            .join(JournalEntry, (JournalEntry.ref_type == "writeoff") & (JournalEntry.ref_id == Writeoff.id))
-            .join(JournalLine, (JournalLine.entry_id == JournalEntry.id) & (JournalLine.account.in_(("6010", "4310"))))
-            .where(Writeoff.supplier_id == sid)
-            .group_by(Writeoff.id, Writeoff.number, Writeoff.created_at)
-            .order_by(Writeoff.id.desc())
-            .limit(200)
-        )
-    ).all()
-    history = [
-        {
-            "date": iso(p.posted_at or p.created_at),
-            "type": "purchase",
-            "label": f"Kirim {p.number}" + (" (bekor)" if p.status == "cancelled" else ""),
-            "amount": p.total if p.status == "posted" else 0,
-            "ref": p.id,
-        }
-        for p in purchases
-    ] + [
-        {
-            "date": iso(m.created_at),
-            "type": "payment",
-            "label": m.note or "To'lov",
-            "amount": m.amount,
-            "method": m.method,
-        }
+    # Faqat kerakli ustunlar olinadi. Ro'yxatni kesish solishtirma dalolatnoma qoldig'ini buzadi.
+    purchases = (await session.execute(
+        select(Purchase.id, Purchase.posted_at, Purchase.number, Purchase.doc_number,
+               Purchase.total, Purchase.status).where(Purchase.supplier_id == sid, Purchase.status != "draft")
+        .order_by(Purchase.id)
+    )).all()
+    payments = (await session.execute(
+        select(CashMovement.id, CashMovement.created_at, CashMovement.note, CashMovement.amount,
+               CashMovement.method, CashMovement.evidence).where(CashMovement.supplier_id == sid)
+        .order_by(CashMovement.id)
+    )).all()
+    returned = (await session.execute(
+        select(Writeoff.id, Writeoff.number, Writeoff.created_at, func.sum(JournalLine.debit - JournalLine.credit))
+        .join(JournalEntry, (JournalEntry.ref_type == "writeoff") & (JournalEntry.ref_id == Writeoff.id))
+        .join(JournalLine, (JournalLine.entry_id == JournalEntry.id) & (JournalLine.account.in_(("6010", "4310"))))
+        .where(Writeoff.supplier_id == sid)
+        .group_by(Writeoff.id, Writeoff.number, Writeoff.created_at)
+        .order_by(Writeoff.id)
+    )).all()
+    history = [{**x, "amount": -x["amount"]} for x in await _opening(session, sid, "6010")]
+    cancelled = dict((await session.execute(
+        select(Purchase.id, func.max(JournalEntry.date)).join(
+            JournalEntry, (JournalEntry.ref_type == "purchase") & (JournalEntry.ref_id == Purchase.id)
+        ).where(Purchase.supplier_id == sid, Purchase.status == "cancelled").group_by(Purchase.id)
+    )).all())
+    for p in purchases:
+        history.append({"date": iso(p.posted_at), "type": "purchase",
+                        "label": f"Kirim {p.number}" + (f" · {p.doc_number}" if p.doc_number else ""),
+                        "amount": p.total, "ref": p.id})
+    history.extend(
+        {"date": iso(m.created_at), "type": "payment", "ref": m.id,
+         "label": f"№ {m.id} · " + (m.note or "To‘lov") + (f" · {m.evidence}" if m.evidence else ""),
+         "amount": m.amount, "method": m.method}
         for m in payments
-    ]
-    history += [
+    )
+    history.extend(
         {"date": iso(at), "type": "return", "label": f"Qaytarildi {number}", "amount": -int(amount), "ref": wid}
-        for wid, number, at, amount in returned
-        if amount
-    ]
-    history += [{**x, "amount": -x["amount"]} for x in await _opening(session, sid, "6010")]
-    history.sort(key=lambda x: x["date"] or "", reverse=True)
-    return {**supplier_out(s), "history": history}
+        for wid, number, at, amount in returned if amount
+    )
+    history.extend(
+        {"date": iso(cancelled.get(p.id) or p.posted_at), "type": "cancel",
+         "label": f"Kirim bekor qilindi {p.number}", "amount": -p.total, "ref": p.id}
+        for p in purchases if p.status == "cancelled"
+    )
+    history.sort(key=lambda row: row["date"] or "")
+    running = 0
+    totals = {"opening": 0, "purchase": 0, "cancel": 0, "payment": 0, "return": 0}
+    for row in history:
+        running += row["amount"]
+        totals[row["type"]] += row["amount"]
+        row["balance"] = running
+    history.reverse()
+    return {**supplier_out(s), "history": history, "totals": totals, "difference": s.debt - running}
 
 
 # ---------------------------------------------------------------- Mijozlar
@@ -244,7 +266,7 @@ async def customer_create(data: CustomerIn, session: Session, me: Me, request: R
         )
     record(session, request, "customer.create", c.name, {"openingDebt": data.opening_debt or None})
     await session.commit()
-    return customer_out(c)
+    return customer_out(c, int((await store.get(session, "customers"))["overdueDays"]))
 
 
 @router.patch("/customers/{cid}")
@@ -267,7 +289,7 @@ async def customer_update(cid: int, data: CustomerIn, session: Session, me: Me, 
     if changes:
         record(session, request, "customer.update", c.name, {"changes": changes})
     await session.commit()
-    return customer_out(c)
+    return customer_out(c, int((await store.get(session, "customers"))["overdueDays"]))
 
 
 @router.get("/customers/{cid}")
@@ -275,13 +297,29 @@ async def customer_get(cid: int, session: Session):
     c = await session.get(Customer, cid)
     if not c:
         raise HTTPException(404, "Topilmadi")
-    sales = list(await session.scalars(select(Sale).where(Sale.customer_id == cid).order_by(Sale.id.desc()).limit(200)))
+    # To‘liq tarix, lekin har bir chek uchun partiyalar va tovarlarni ORM orqali yuklamaymiz.
+    sales = (await session.execute(
+        select(Sale.id, Sale.number, Sale.created_at, Sale.total, Sale.returned_total, Sale.paid_credit, Sale.status)
+        .where(Sale.customer_id == cid)
+        .order_by(Sale.id.desc())
+    )).all()
     # Qaytarishning nasiyadan ayirilgan qismi (qolgani pul bilan qaytgan — qarzga ta'sir qilmaydi)
-    returns = await session.scalars(
-        select(SaleReturn).join(Sale).where(Sale.customer_id == cid, SaleReturn.paid_credit > 0)
+    returns = (await session.execute(
+        select(SaleReturn.sale_id, SaleReturn.created_at, SaleReturn.number, SaleReturn.paid_credit)
+        .join(Sale)
+        .where(Sale.customer_id == cid, SaleReturn.paid_credit > 0)
+    )).all()
+    credit_back: dict[int, int] = {}
+    for r in returns:
+        credit_back[r.sale_id] = credit_back.get(r.sale_id, 0) + r.paid_credit
+    payments = await session.execute(
+        select(CashMovement.created_at, CashMovement.amount, CashMovement.method)
+        .where(CashMovement.customer_id == cid, CashMovement.kind == "customer_payment")
     )
-    payments = await session.scalars(
-        select(CashMovement).where(CashMovement.customer_id == cid).order_by(CashMovement.id.desc()).limit(200)
+    writeoffs = await session.execute(
+        select(JournalEntry.date, JournalLine.credit - JournalLine.debit)
+        .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
+        .where(JournalEntry.ref_type == "baddebt", JournalEntry.ref_id == cid, JournalLine.account == "4010")
     )
     debt_history = (
         [
@@ -301,19 +339,36 @@ async def customer_get(cid: int, session: Session):
         ]
         + await _opening(session, cid, "4010")
         + [
+            {"date": iso(d), "type": "writeoff", "label": "Umidsiz qarz hisobdan chiqarildi", "amount": -amount}
+            for d, amount in writeoffs
+        ]
+        + [
             {"date": iso(m.created_at), "type": "payment", "label": "To'lov", "amount": -m.amount, "method": m.method}
             for m in payments
         ]
     )
     debt_history.sort(key=lambda x: x["date"] or "", reverse=True)
-    products: dict[str, dict] = {}
-    for s in sales:
-        for line in s.lines:
-            row = products.setdefault(
-                line.name, {"name": line.name, "qty": 0, "unit": line.unit_name, "last": iso(s.created_at), "total": 0}
-            )
-            row["qty"] += line.qty
-            row["total"] += line.total
+    # Har qatorga bir nechta qaytarish tegishli bo‘lishi mumkin. Saqlangan summalardan foydalanamiz.
+    returned = (
+        select(func.sum(SaleReturnLine.total))
+        .where(SaleReturnLine.line_id == SaleLine.id)
+        .correlate(SaleLine)
+        .scalar_subquery()
+    )
+    products: dict[tuple[int, str], dict] = {}
+    lines = await session.execute(
+        select(SaleLine.product_id, SaleLine.name, SaleLine.unit_name, Sale.created_at,
+               SaleLine.qty - SaleLine.returned_qty, SaleLine.total - func.coalesce(returned, 0))
+        .join(Sale, Sale.id == SaleLine.sale_id)
+        .where(Sale.customer_id == cid, SaleLine.qty > SaleLine.returned_qty)
+        .order_by(Sale.created_at.desc(), SaleLine.id.desc())
+    )
+    for pid, name, unit, created_at, qty, total in lines:
+        row = products.setdefault(
+            (pid, unit), {"productId": pid, "name": name, "qty": 0, "unit": unit, "last": iso(created_at), "total": 0}
+        )
+        row["qty"] += qty
+        row["total"] += total
     cfg = await store.get(session, "customers")
     return {
         **customer_out(c, int(cfg["overdueDays"])),
@@ -325,10 +380,13 @@ async def customer_get(cid: int, session: Session):
                 "number": s.number,
                 "createdAt": iso(s.created_at),
                 "total": s.total,
+                "returnedTotal": s.returned_total,
+                "netTotal": s.total - s.returned_total,
                 "credit": s.paid_credit,
+                "netCredit": s.paid_credit - credit_back.get(s.id, 0),
                 "status": s.status,
             }
-            for s in sales[:50]
+            for s in sales
         ],
         "debtHistory": debt_history,
         "favorites": sorted(products.values(), key=lambda x: -x["total"])[:15],

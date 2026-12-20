@@ -13,6 +13,8 @@ from app.db import today
 from app.deps import COSTS, Me, Session, UserDep
 from app.models import (
     Batch,
+    JournalEntry,
+    JournalLine,
     Product,
     ProductUnit,
     Sale,
@@ -55,7 +57,8 @@ def batch_out(b: Batch, suppliers: dict[int, str] | None = None, *, costs: bool 
         "expired": days is not None and days < 0,
         "qtyIn": b.qty_in,
         "qtyLeft": b.qty_left,
-        "unitCost": round(b.unit_cost, 2) if costs else None,
+        "unitCost": b.unit_cost if costs else None,
+        "supplierId": b.supplier_id if costs else None,
         "value": value_of(b.qty_left, b.unit_cost) if costs else None,
         "supplier": (suppliers or {}).get(b.supplier_id or 0),
         "receivedAt": iso(b.received_at),
@@ -298,7 +301,20 @@ class WriteoffIn(In):
     lines: list[WriteoffLineIn] = Field(min_length=1, max_length=MAX_LINES)
 
 
-def writeoff_out(w: Writeoff) -> dict:
+async def _supplier_credits(session, ids: list[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    rows = await session.execute(
+        select(JournalEntry.ref_id, func.sum(JournalLine.debit - JournalLine.credit))
+        .join(JournalLine, JournalLine.entry_id == JournalEntry.id)
+        .where(JournalEntry.ref_type == "writeoff", JournalEntry.ref_id.in_(ids),
+               JournalLine.account.in_(("6010", "4310")))
+        .group_by(JournalEntry.ref_id)
+    )
+    return {wid: int(amount) for wid, amount in rows}
+
+
+def writeoff_out(w: Writeoff, credits: dict[int, int]) -> dict:
     return {
         "id": w.id,
         "number": w.number,
@@ -306,6 +322,7 @@ def writeoff_out(w: Writeoff) -> dict:
         "reasonLabel": ops.WRITEOFF_REASONS.get(w.reason, w.reason),
         "supplier": w.supplier.name if w.supplier else None,
         "totalCost": w.total_cost,
+        "supplierCredit": credits.get(w.id, 0) if w.reason == "supplier_return" else None,
         "note": w.note,
         "createdAt": iso(w.created_at),
         "lines": [
@@ -333,7 +350,9 @@ async def writeoffs(
     stmt = select(Writeoff).where(Writeoff.created_at >= start, Writeoff.created_at < end)
     if reason:
         stmt = stmt.where(Writeoff.reason == reason)
-    return [writeoff_out(w) for w in await session.scalars(stmt.order_by(Writeoff.id.desc()).limit(1000))]
+    rows = list(await session.scalars(stmt.order_by(Writeoff.id.desc())))
+    credits = await _supplier_credits(session, [w.id for w in rows if w.reason == "supplier_return"])
+    return [writeoff_out(w, credits) for w in rows]
 
 
 @router.post("/writeoffs", status_code=201)
@@ -350,7 +369,7 @@ async def writeoff_create(data: WriteoffIn, session: Session, me: Me, request: R
     record(session, request, "writeoff.create", w.number, {"reason": w.reason, "cost": w.total_cost})
     await session.commit()
     w = await session.get(Writeoff, w.id, populate_existing=True)
-    return writeoff_out(w)
+    return writeoff_out(w, await _supplier_credits(session, [w.id]))
 
 
 # ---------------------------------------------------------------- Inventarizatsiya
@@ -363,15 +382,35 @@ class CountIn(In):
 
 class CountLineIn(In):
     id: Id
-    counted: int | None = Field(default=None, ge=0, le=1_000_000_000)
+    counted: int | None = Field(default=None, strict=True, ge=0, le=ops.MAX_STOCK)
+    current: int | None = Field(default=None, strict=True, ge=0, le=ops.MAX_STOCK)
 
 
-class CountLinesIn(In):
+class CountVersion(In):
+    revision: int | None = Field(default=None, ge=0)
+
+
+class CountLinesIn(CountVersion):
     lines: list[CountLineIn] = Field(max_length=100_000)
 
 
-class CountAddIn(In):
+class CountAddIn(CountVersion):
     product_id: Id
+
+
+def _check_revision(c: StockCount, revision: int | None):
+    if revision is not None and revision != c.revision:
+        raise HTTPException(409, "Inventarizatsiya boshqa oynada o‘zgardi. Sanoqni yangilab tekshiring")
+
+
+def _diff_cost(line: StockCountLine):
+    if line.counted is None:
+        return None
+    if line.posted_diff_cost is not None:
+        return line.posted_diff_cost
+    before = line.batch.qty_left
+    after = before + line.counted - line.expected
+    return value_of(after, line.batch.unit_cost) - value_of(before, line.batch.unit_cost)
 
 
 def count_out(c: StockCount, full: bool = True) -> dict:
@@ -379,7 +418,7 @@ def count_out(c: StockCount, full: bool = True) -> dict:
     out = {
         "id": c.id, "number": c.number, "status": c.status, "scope": c.scope, "note": c.note,
         "shortageCost": c.shortage_cost, "surplusCost": c.surplus_cost, "createdAt": iso(c.created_at), "closedAt": iso(c.closed_at),
-        "linesCount": len(c.lines), "countedCount": len(counted),
+        "linesCount": len(c.lines), "countedCount": len(counted), "revision": c.revision,
     }  # fmt: skip
     if full:
         out["lines"] = [
@@ -388,10 +427,11 @@ def count_out(c: StockCount, full: bool = True) -> dict:
                 "batchId": line.batch_id, "batchNo": line.batch.batch_no, "expiry": iso(line.batch.expiry),
                 "expected": line.expected, "counted": line.counted,
                 "diff": None if line.counted is None else line.counted - line.expected,
-                "diffCost": line.posted_diff_cost if line.posted_diff_cost is not None else (
-                    None if line.counted is None else round(line.counted * line.batch.unit_cost) - round(line.expected * line.batch.unit_cost)
-                ),
-                "unitCost": round(line.batch.unit_cost, 2),
+                "diffCost": _diff_cost(line),
+                "current": line.batch.qty_left,
+                "unitCost": line.batch.unit_cost,
+                "scanFactors": {b.code: next((u.factor for u in line.product.units if u.id == b.unit_id), 1)
+                                for b in line.product.barcodes},
                 "code": line.product.code or "",
                 "barcodes": [b.code for b in line.product.barcodes],
             }
@@ -419,7 +459,9 @@ async def count_create(data: CountIn, session: Session, me: Me, request: Request
         from app.models import Category
 
         cat = await session.get(Category, data.category_id)
-        scope = cat.name if cat else scope
+        if not cat:
+            raise HTTPException(404, "Kategoriya topilmadi")
+        scope = cat.name
     batches = list(await session.scalars(stmt.order_by(Product.name, Batch.expiry)))
     c = StockCount(
         number=await store.next_number(session, "count", "I-", 4), scope=scope, note=data.note, user_id=me.id, lines=[]
@@ -442,14 +484,15 @@ async def count_get(cid: int, session: Session):
 
 
 @router.patch("/counts/{cid}")
-async def count_save(cid: int, data: CountLinesIn, session: Session):
+async def count_save(cid: int, data: CountLinesIn, session: Session, request: Request):
     c = await session.get(StockCount, cid)
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
+    _check_revision(c, data.revision)
     by_id = {line.id: line for line in c.lines}
     if len({x.id for x in data.lines}) != len(data.lines) or any(x.id not in by_id for x in data.lines):
         raise HTTPException(422, "Inventarizatsiya qatori takrorlangan yoki topilmadi")
-    changed = [(by_id[i.id], i.counted) for i in data.lines if i.id in by_id and by_id[i.id].counted != i.counted]
+    changed = [(by_id[i.id], i.counted) for i in data.lines]
     left = dict(
         (
             await session.execute(
@@ -457,6 +500,24 @@ async def count_save(cid: int, data: CountLinesIn, session: Session):
             )
         ).all()
     )
+    for item in data.lines:
+        line = by_id[item.id]
+        # Oynadagi ma'lumotdan keyingi savdo soxta ortiqcha/kamomadga aylanmasin.
+        # Avvalgi mijozlar qator ochilgandagi qoldiqni ko‘rsatadi.
+        observed = item.current if item.current is not None else line.expected
+        if item.counted is not None and left.get(line.batch_id) != observed:
+            raise HTTPException(
+                409,
+                f"«{line.product.name}» №{line.batch_id} partiya qoldig‘i o‘zgardi. "
+                "Saqlangan holatni qayta yuklang va partiyani qayta sanang.",
+            )
+    if changed:
+        c.revision += 1
+        record(session, request, "count.save", c.number,
+               {"revision": c.revision, "rows": len(changed), "changed": [
+                    {"batch": line.batch_id, "from": line.counted, "to": value, "expected": left.get(line.batch_id)}
+                    for line, value in changed
+               ]})
     for line, counted in changed:
         line.counted = counted
         # Sanash paytidagi tizim qoldig'i: inventarizatsiya boshlangandan keyin sotilgan/kelgan tovar
@@ -474,11 +535,12 @@ async def count_add_line(cid: int, data: CountAddIn, session: Session, request: 
     c = await session.get(StockCount, cid)
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
+    _check_revision(c, data.revision)
     product = await session.get(Product, data.product_id)
     if not product:
         raise HTTPException(404, "Tovar topilmadi")
     have = {line.batch_id for line in c.lines if line.product_id == product.id}
-    stmt = select(Batch).where(Batch.product_id == product.id)
+    stmt = select(Batch).where(Batch.product_id == product.id, ops.valid_batch_source())
     if have:
         stmt = stmt.where(Batch.id.not_in(have))
     batch = await session.scalar(stmt.order_by(Batch.received_at.desc(), Batch.id.desc()).limit(1))
@@ -488,6 +550,7 @@ async def count_add_line(cid: int, data: CountAddIn, session: Session, request: 
         raise HTTPException(
             409, f"«{product.name}» hali omborga kirim qilinmagan — tannarxi nomaʼlum. Avval «Kirimlar» orqali qoʻshing"
         )
+    c.revision += 1
     c.lines.append(StockCountLine(batch_id=batch.id, product_id=product.id, expected=batch.qty_left))
     await session.flush()
     record(session, request, "count.add", c.number, {"productId": product.id, "batchId": batch.id})
@@ -496,10 +559,11 @@ async def count_add_line(cid: int, data: CountAddIn, session: Session, request: 
 
 
 @router.post("/counts/{cid}/close")
-async def count_close(cid: int, session: Session, me: Me, request: Request):
+async def count_close(cid: int, session: Session, me: Me, request: Request, revision: int | None = None):
     c = await session.get(StockCount, cid)
     if not c:
         raise HTTPException(404, "Topilmadi")
+    _check_revision(c, revision)
     await ops.close_count(session, c, me)
     record(session, request, "count.close", c.number, {"shortage": c.shortage_cost, "surplus": c.surplus_cost})
     await session.commit()
@@ -507,10 +571,11 @@ async def count_close(cid: int, session: Session, me: Me, request: Request):
 
 
 @router.post("/counts/{cid}/cancel")
-async def count_cancel(cid: int, session: Session, request: Request):
+async def count_cancel(cid: int, session: Session, request: Request, revision: int | None = None):
     c = await session.get(StockCount, cid)
     if not c or c.status != "open":
         raise HTTPException(409, "Inventarizatsiya ochiq emas")
+    _check_revision(c, revision)
     c.status = "cancelled"
     record(session, request, "count.cancel", c.number)
     await session.commit()

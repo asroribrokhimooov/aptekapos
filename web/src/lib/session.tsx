@@ -19,7 +19,6 @@ export type Area =
   | "customers"
   | "shifts"
   | "cash"
-  | "payroll"
   | "reports"
   | "accounting"
   | "taxes"
@@ -48,7 +47,6 @@ const rules: Record<Area, Role[]> = {
   customers: ["owner", "manager", "cashier", "accountant"],
   shifts: ["owner", "manager", "accountant", "cashier"],
   cash: [...FINANCE, "cashier"],
-  payroll: ["owner", "accountant"],
   reports: FINANCE,
   accounting: ["owner", "accountant"],
   taxes: ["owner", "accountant"],
@@ -63,7 +61,7 @@ export const roleLabel: Record<Role, string> = { owner: "Egasi", manager: "Menej
 export const roleHint: Record<Role, string> = {
   owner: "Hamma narsa: xodimlar, sozlamalar, buxgalteriya, soliqlar",
   manager: "Kassa, ombor, kirim, hisobotlar, jurnal; chegirma va qaytarishga ruxsat beradi",
-  accountant: "Pul, kirimlar, hisobotlar, buxgalteriya, soliqlar, ish haqi",
+  accountant: "Pul, kirimlar, hisobotlar, buxgalteriya, soliqlar",
   storekeeper: "Tovarlar, kirim, ombor, hisobdan chiqarish, inventarizatsiya",
   cashier: "Kassa: sotuv, smena, mijoz qarzini qabul qilish, xarajat",
 };

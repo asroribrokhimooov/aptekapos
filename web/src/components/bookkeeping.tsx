@@ -19,15 +19,12 @@ type Overview = {
   assets: { count: number; residual: number };
   doubtful: { count: number; amount: number };
   supplierPrepaid: number;
-  advances: number;
-  employeeDebts: number;
   lastClose: { period: string; closedAt: string; auto: boolean; summary: Record<string, number> } | null;
   previousPeriod: string;
   previousClosed: boolean;
 };
 type Shortage = { id: number; createdAt: string; source: string; sourceLabel: string; description: string; amount: number; resolved: number; left: number; status: "open" | "closed"; resolutions: { date: string; kind: string; amount: number; party: string; note: string; user: string }[] };
 type Asset = { id: number; name: string; inventoryNo: string; account: string; accountName: string; expenseAccount: string; cost: number; salvage: number; lifeMonths: number; acquiredAt: string; accumulated: number; residual: number; monthly: number; status: "active" | "disposed"; disposedAt: string | null; note: string };
-type Employee = { id: number; fullName: string };
 
 const MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
 export const periodLabel = (p: string) => {
@@ -101,7 +98,7 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
     <div className="flex flex-col gap-5">
       <ErrorNote message={ov.error || groups.error} />
       {o ? (
-        <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-4">
+        <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-3">
           <Metric
             label="Oy yopilishi"
             value={o.previousClosed ? "Yopilgan" : "Kutilmoqda"}
@@ -112,8 +109,6 @@ export function BookkeepingOverview({ range, onTab, onAccount }: { range: Range;
           <Metric label="Kamomad" value={formatPrice(o.shortages.amount)} hint={o.shortages.count ? `${o.shortages.count} ta hal qilinmagan` : "yoʻq"} dot={o.shortages.count ? "bad" : undefined} onClick={() => onTab("shortages")} />
           <Metric label="Shubhali qarzlar" value={formatPrice(o.doubtful.amount)} hint={`${o.doubtful.count} ta mijoz · ${o.settings.doubtfulDays}+ kun`} dot={o.doubtful.count ? "warn" : undefined} onClick={() => onTab("debts")} />
           <Metric label="Asosiy vositalar" value={formatPrice(o.assets.residual)} hint={`${o.assets.count} ta · qoldiq qiymat`} onClick={() => onTab("assets")} />
-          <Metric label="Xodimlarga avans" value={formatPrice(o.advances)} hint="4210 · oylikdan ushlanadi" />
-          <Metric label="Xodimlar qarzi" value={formatPrice(o.employeeDebts)} hint="4710 · qarz va kamomad" />
           <Metric label="Yetkazib beruvchiga boʻnak" value={formatPrice(o.supplierPrepaid)} hint="4310 · keyingi kirimda yopiladi" />
           <Metric label="Tovar hisobi" value={o.goodsAccount} hint={o.goodsAccount === "2920" ? "Chakana savdodagi tovarlar" : "Ombordagi tovarlar"} />
         </section>
@@ -205,9 +200,6 @@ function Metric({ label, value, hint, dot, onClick }: { label: string; value: st
 // ---------------------------------------------------------------- tezkor operatsiyalar (pul bilan)
 
 const OPS = [
-  { kind: "advance", label: "Xodimga avans", hint: "Dt 4210 — Kt kassa. Oylik hisoblanganda oʻzi ushlanadi", employee: true },
-  { kind: "employee_loan", label: "Xodimga qarz", hint: "Dt 4710 — Kt kassa", employee: true },
-  { kind: "employee_repay", label: "Xodim qarzini qaytardi", hint: "Dt kassa — Kt 4710", employee: true },
   { kind: "material", label: "Material / inventar xaridi", hint: "Dt 1010 / 1080 — Kt kassa", material: true },
   { kind: "debtor_out", label: "Turli debitorga pul berish", hint: "Dt 4810 — Kt kassa (garov, boshqa)" },
   { kind: "debtor_in", label: "Debitordan pul qaytdi", hint: "Dt kassa — Kt 4810" },
@@ -219,25 +211,22 @@ function QuickOps({ onDone }: { onDone: () => void }) {
   const [op, setOp] = useState<(typeof OPS)[number] | null>(null);
   const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState<"cash" | "card" | "transfer" | "bank">("cash");
-  const [employeeId, setEmployeeId] = useState<number | null>(null);
   const [account, setAccount] = useState<"1010" | "1080">("1010");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const employees = useData(() => (op && "employee" in op ? api.get<Employee[]>("/api/payroll/employees") : Promise.resolve([] as Employee[])), [op?.kind]);
   const open = (o: (typeof OPS)[number]) => {
     setOp(o);
     setAmount(0);
     setNote("");
     setError(null);
-    setEmployeeId(null);
   };
   const save = async () => {
     if (!op) return;
     setBusy(true);
     setError(null);
     try {
-      await api.post("/api/cash/operations", { kind: op.kind, amount, method, employeeId: "employee" in op ? employeeId : null, account: "material" in op ? account : null, note });
+      await api.post("/api/cash/operations", { kind: op.kind, amount, method, account: "material" in op ? account : null, note });
       toast("Yozildi — provodka avtomatik tuzildi");
       setOp(null);
       onDone();
@@ -272,7 +261,7 @@ function QuickOps({ onDone }: { onDone: () => void }) {
             <Button variant="soft" onClick={() => setOp(null)}>
               Bekor
             </Button>
-            <Button busy={busy} disabled={amount <= 0 || (!!op && "employee" in op && !employeeId)} onClick={save}>
+            <Button busy={busy} disabled={amount <= 0} onClick={save}>
               Saqlash
             </Button>
           </>
@@ -280,18 +269,6 @@ function QuickOps({ onDone }: { onDone: () => void }) {
       >
         <p className="mb-4 text-[13px] text-muted">{op?.hint}</p>
         <div className="flex flex-col gap-3">
-          {op && "employee" in op && (
-            <Field label="Xodim">
-              <Select value={employeeId ?? ""} onChange={(e) => setEmployeeId(Number(e.target.value) || null)}>
-                <option value="">Tanlang</option>
-                {employees.data?.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.fullName}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
           {op && "material" in op && (
             <Segmented
               label="Hisob"
@@ -349,7 +326,7 @@ export function Shortages() {
         />
       }
     >
-      <p className="-mt-2 mb-4 text-[13px] text-muted">Inventarizatsiya kamomadi, kassa kamomadi, singan va yoʻqolgan tovar shu yerga tushadi. Aybdor aniqlansa — xodimga (4710) yoki boshqa shaxsga (4860) undiriladi, aks holda xarajatga (9430) oʻtkaziladi.</p>
+      <p className="-mt-2 mb-4 text-[13px] text-muted">Inventarizatsiya kamomadi, kassa kamomadi, singan va yoʻqolgan tovar shu yerga tushadi. Aybdor aniqlansa — javobgar shaxsdan (4860) undiriladi, aks holda xarajatga (9430) oʻtkaziladi.</p>
       <ErrorNote message={error} />
       {loading && !data ? (
         <Loading />
@@ -407,19 +384,17 @@ export function Shortages() {
 
 function ResolveModal({ s, onClose, onDone }: { s: Shortage; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [kind, setKind] = useState<"employee" | "third" | "expense">("employee");
+  const [kind, setKind] = useState<"third" | "expense">("third");
   const [amount, setAmount] = useState(s.left);
-  const [employeeId, setEmployeeId] = useState<number | null>(null);
   const [party, setParty] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const employees = useData(() => api.get<Employee[]>("/api/payroll/employees"), []);
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api.post(`/api/accounting/shortages/${s.id}/resolve`, { kind, amount, employeeId, party, note });
+      await api.post(`/api/accounting/shortages/${s.id}/resolve`, { kind, amount, party, note });
       toast("Kamomad boʻyicha qaror yozildi");
       onDone();
     } catch (e) {
@@ -438,7 +413,7 @@ function ResolveModal({ s, onClose, onDone }: { s: Shortage; onClose: () => void
           <Button variant="soft" onClick={onClose}>
             Bekor
           </Button>
-          <Button busy={busy} onClick={save} disabled={amount <= 0 || amount > s.left || (kind === "employee" && !employeeId) || (kind === "third" && party.trim().length < 2)}>
+          <Button busy={busy} onClick={save} disabled={amount <= 0 || amount > s.left || (kind === "third" && party.trim().length < 2)}>
             Tasdiqlash
           </Button>
         </>
@@ -451,23 +426,10 @@ function ResolveModal({ s, onClose, onDone }: { s: Shortage; onClose: () => void
           value={kind}
           onChange={setKind}
           options={[
-            { value: "employee", label: "Xodimdan undirish" },
             { value: "third", label: "Boshqa shaxsdan" },
             { value: "expense", label: "Xarajatga" },
           ]}
         />
-        {kind === "employee" && (
-          <Field label="Aybdor xodim" hint="Summa xodim qarziga (4710) yoziladi — kassaga qaytarganda «Xodim qarzini qaytardi»">
-            <Select value={employeeId ?? ""} onChange={(e) => setEmployeeId(Number(e.target.value) || null)}>
-              <option value="">Tanlang</option>
-              {employees.data?.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.fullName}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
         {kind === "third" && (
           <Field label="Kimdan undiriladi" hint="Yetkazib beruvchi, transport tashkiloti yoki boshqa shaxs (4860)">
             <Input value={party} onChange={(e) => setParty(e.target.value)} maxLength={160} />
@@ -727,7 +689,7 @@ export function Debts() {
   return (
     <div className="flex flex-col gap-5">
       <ErrorNote message={aging.error || doubtful.error || mats.error} />
-      <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-4">
+      <section className="neu animate-rise grid grid-cols-2 gap-px overflow-hidden rounded-[24px] bg-line/50 lg:grid-cols-3">
         <Metric label="Mijozlar qarzi" value={a ? formatPrice(a.total) : "…"} hint={a ? `${a.items.length} ta mijoz` : undefined} />
         <Metric label={`Shubhali (${d?.days ?? 90}+ kun)`} value={d ? formatPrice(d.total) : "…"} hint={d?.items.length ? `${d.items.length} ta mijoz` : "yoʻq"} dot={d?.total ? "warn" : undefined} />
         <Metric label="Rezerv (4910)" value={d ? formatPrice(d.reserve) : "…"} hint="oy yopilishida tenglashadi" />
@@ -973,7 +935,7 @@ export function MonthClose() {
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <Card title="Oyni yopish">
-        <p className="-mt-2 mb-4 text-[13px] text-muted">Oy oxiri provodkalari: asosiy vositalar eskirishi (Dt 94xx — Kt 0200), shubhali qarzlar rezervi (4910), muddati oʻtgan kamomadlar. {o?.settings.autoClose ? "Har oy 1-kuni oʻtgan oy avtomatik yopiladi — qoʻlda yopish shart emas." : "Avtomatik yopish oʻchiq."} Yopilgan oyga yozuv kiritib boʻlmaydi (avtomatik yopilganiga — keyingi oyning 25-sanasigacha ish haqi va soliq yozish mumkin).</p>
+        <p className="-mt-2 mb-4 text-[13px] text-muted">Oy oxiri provodkalari: asosiy vositalar eskirishi (Dt 94xx — Kt 0200), shubhali qarzlar rezervi (4910), muddati oʻtgan kamomadlar. {o?.settings.autoClose ? "Har oy 1-kuni oʻtgan oy avtomatik yopiladi — qoʻlda yopish shart emas." : "Avtomatik yopish oʻchiq."} Yopilgan oyga yozuv kiritib boʻlmaydi (avtomatik yopilganiga — keyingi oyning 25-sanasigacha soliq yozish mumkin).</p>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Davr">
             <MonthInput value={period} max={prevMonthRange().from.slice(0, 7)} onChange={setPeriod} />

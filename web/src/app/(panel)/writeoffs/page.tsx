@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { batchDifference } from "@/lib/inventory-value";
 import { useSession } from "@/lib/session";
 import { api, type Batch, type Product, type Supplier } from "@/lib/api";
 import { useData } from "@/lib/use-data";
@@ -16,6 +17,7 @@ type Writeoff = {
   reasonLabel: string;
   supplier: string | null;
   totalCost: number;
+  supplierCredit: number | null;
   note: string;
   createdAt: string;
   lines: { product: string; baseUnit: string; batchNo: string; expiry: string | null; qty: number; cost: number }[];
@@ -38,7 +40,7 @@ export default function WriteoffsPage() {
   const [open, setOpen] = useState<Writeoff | null>(null);
   const list = useData(() => api.get<Writeoff[]>("/api/writeoffs", { from: range.from, to: range.to, reason }), [range.from, range.to, reason]);
   const sum = list.data?.reduce((a, w) => a + (w.reason === "supplier_return" ? 0 : w.totalCost), 0) ?? 0;
-  const returned = list.data?.reduce((a, w) => a + (w.reason === "supplier_return" ? w.totalCost : 0), 0) ?? 0;
+  const returned = list.data?.reduce((a, w) => a + (w.reason === "supplier_return" ? (w.supplierCredit ?? 0) : 0), 0) ?? 0;
 
   return (
     <>
@@ -54,8 +56,8 @@ export default function WriteoffsPage() {
         }
       />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="Zarar (tannarx)" value={formatPrice(sum)} tone={sum ? "bad" : undefined} />
-        <Stat label="Yetkazib beruvchiga qaytarildi" value={formatPrice(returned)} />
+        <Stat label="Hisobdan chiqarilgan tannarx" value={formatPrice(sum)} tone={sum ? "bad" : undefined} />
+        <Stat label="Ta’minotchi hisobidan ayrildi" value={formatPrice(returned)} />
         <Stat label="Aktlar soni" value={formatNumber(list.data?.length)} />
       </div>
       <Card>
@@ -134,6 +136,7 @@ export default function WriteoffsPage() {
               ))}
             </tbody>
           </Table>
+          {open.supplierCredit !== null && <p className="mt-4 font-semibold">Qarzdan kamaydi yoki bo‘nakka o‘tdi · {formatPrice(open.supplierCredit)}</p>}
           {open.note && <p className="mt-3 text-[13px] text-muted">{open.note}</p>}
         </Modal>
       )}
@@ -167,7 +170,8 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
   const expired = useData(() => (reason === "expired" ? api.get<{ items: Batch[] }>("/api/stock/expiring", { expired: true }) : Promise.resolve(null)), [reason]);
 
   const add = (b: Batch) => !lines.some((l) => l.batch.id === b.id) && setLines([...lines, { batch: b, qty: b.qtyLeft }]);
-  const cost = lines.reduce((a, l) => a + l.qty * (l.batch.unitCost ?? 0), 0);
+  const lineCost = (l: Line) => -batchDifference(l.batch.qtyLeft, -l.qty, l.batch.unitCost ?? 0);
+  const cost = lines.reduce((a, l) => a + lineCost(l), 0);
 
   const submit = async () => {
     setBusy(true);
@@ -227,7 +231,7 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
                 ))}
               </select>
             </Field>
-            <Field label="Qarzdan kamayadigan summa" hint={`Boʻsh qolsa — tannarx: ${formatPrice(Math.round(cost))}`}>
+            <Field label="Qarzdan kamayadigan summa" hint={`Bo‘sh qolsa, hisobga olingan QQS ham qo‘shiladi. Tannarx ${formatPrice(Math.round(cost))}`}>
               <MoneyInput value={amount} onValue={setAmount} />
             </Field>
           </>
@@ -269,7 +273,7 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
                   <div className="min-w-0 flex-1 text-[13px]">
                     <p className="truncate font-medium">{l.batch.product}</p>
                     <p className="text-muted">
-                      {l.batch.batchNo || "—"} · {formatDate(l.batch.expiry)} · {formatNumber(Math.round(l.qty * (l.batch.unitCost ?? 0)))} soʻm
+                      {l.batch.batchNo || "—"} · {formatDate(l.batch.expiry)} · {formatNumber(lineCost(l))} soʻm
                     </p>
                   </div>
                   <Input

@@ -148,26 +148,26 @@ function KpiGrid({ kpis, series }: { kpis: Kpi[]; series: Series[] }) {
   return (
     <div className="stagger grid grid-cols-2 gap-3 md:grid-cols-4">
       {kpis.map((k) => (
-        <div key={k.key} className="neu lift min-w-0 rounded-[20px] p-4">
-          <p className="truncate text-[12.5px] text-muted" title={k.label}>
+        <div key={k.key} className="neu metric">
+          <p className="text-muted" title={k.label}>
             {k.label}
           </p>
-          <p className="text-price text-title mt-1 text-[clamp(16px,1.55vw,21px)] break-words" title={fmt(k.value, k.kind)}>
+          <p className="metric-value text-price text-title" title={fmt(k.value, k.kind)}>
             {fmt(k.value, k.kind)}
           </p>
-          <div className="mt-1 flex min-h-[18px] items-center gap-2 text-[12px] text-muted">
+          <div className="metric-hint flex flex-wrap items-center gap-2 text-muted">
             {k.prev !== null && k.prev !== undefined && k.value !== null && k.kind !== "pct" && k.prev > 0 ? (
               <>
                 <Delta value={pct(k.value, k.prev)} invert={k.invert} />
-                <span className="truncate">oldingi: {fmt(k.prev, k.kind)}</span>
+                <span>oldingi: {fmt(k.prev, k.kind)}</span>
               </>
             ) : k.kind === "pct" && k.prev !== null && k.value !== null ? (
-              <span className="truncate">
+              <span className="wrap-anywhere">
                 oldingi: {fmt(k.prev, "pct")} ({k.value - k.prev >= 0 ? "+" : ""}
                 {(k.value - k.prev).toFixed(1)} p.p.)
               </span>
             ) : (
-              <span className="truncate">{k.hint}</span>
+              <span>{k.hint}</span>
             )}
           </div>
           {k.spark && <Sparkline points={series.find((s) => s.key === k.spark)?.points ?? []} invert={k.invert} />}

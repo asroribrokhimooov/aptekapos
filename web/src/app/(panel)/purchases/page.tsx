@@ -80,7 +80,7 @@ export default function PurchasesPage() {
                       title: "Kirimlar",
                       columns: [{ name: "Raqam" }, { name: "Sana", kind: "date" }, { name: "Yetkazib beruvchi" }, { name: "Hujjat" }, { name: "Holat" }, { name: "Qator", kind: "int" }, { name: "Summa", kind: "money" }],
                       rows: all.map((x) => [x.number, x.postedAt ?? x.createdAt, x.kind === "opening" ? "Boshlangʻich qoldiq" : (x.supplier ?? ""), [x.docNumber, x.docDate && formatDate(x.docDate)].filter(Boolean).join(" · "), statusLabel[x.status], x.linesCount, x.total]),
-                      totals: ["Jami", null, null, null, null, all.reduce((a, x) => a + x.linesCount, 0), posted.reduce((a, x) => a + x.total, 0)],
+                      totals: ["O‘tkazilgan", null, null, null, null, posted.reduce((a, x) => a + x.linesCount, 0), posted.reduce((a, x) => a + x.total, 0)],
                     },
                     {
                       title: "Kirim qilingan tovarlar",
@@ -547,6 +547,7 @@ function PurchaseEditor({ id, suppliers, canWrite, onClose, onChanged, onSupplie
           id={pid}
           total={total}
           opening={draft.kind === "opening"}
+          supplierId={draft.supplierId}
           onClose={() => setPosting(false)}
           onPosted={() => {
             setPosting(false);
@@ -664,8 +665,10 @@ function EsfBlock({ p, canWrite, onSaved }: { p: Purchase; canWrite: boolean; on
   );
 }
 
-function PostModal({ id, total, opening, onClose, onPosted }: { id: number; total: number; opening: boolean; onClose: () => void; onPosted: () => void }) {
+function PostModal({ id, total, opening, supplierId, onClose, onPosted }: { id: number; supplierId: number | null; total: number; opening: boolean; onClose: () => void; onPosted: () => void }) {
   const [paid, setPaid] = useState(0);
+  const vendor = useData(() => supplierId ? api.get<Supplier>(`/api/suppliers/${supplierId}`) : Promise.resolve(null), [supplierId]);
+  const remaining = (vendor.data?.debt ?? 0) + total - paid;
   const [method, setMethod] = useState("cash");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -705,12 +708,14 @@ function PostModal({ id, total, opening, onClose, onPosted }: { id: number; tota
       </p>
       {!opening && (
         <div className="mt-4 flex flex-col gap-3">
-          <Field label="Hozir toʻlanadigan summa" error={paid > total ? "Toʻlov kirim summasidan oshdi" : null} hint={paid < total ? `Qolgan ${formatPrice(total - paid)} yetkazib beruvchi oldidagi qarzga yoziladi` : undefined}>
+          <Field label="Hozir toʻlanadigan summa" error={paid > total ? "Toʻlov kirim summasidan oshdi" : null} hint={vendor.data && paid <= total ? `Hozir ${vendor.data.debt < 0 ? "bo‘nak" : "qarz"} ${formatPrice(Math.abs(vendor.data.debt))}. O‘tkazilgach ${remaining < 0 ? "bo‘nak" : "qarz"} ${formatPrice(Math.abs(remaining))}.` : undefined}>
             <MoneyInput autoFocus value={paid} onValue={setPaid} />
           </Field>
+          <ErrorNote message={vendor.error} />
           <div className="flex flex-wrap gap-2">
+            {vendor.data && vendor.data.debt < 0 && <Button variant="soft" className="h-9" onClick={() => setPaid(Math.max(0, total + (vendor.data?.debt ?? 0)))}>Bo‘nakdan qolganini to‘lash</Button>}
             <Button variant="soft" className="h-9" onClick={() => setPaid(0)}>
-              Nasiyaga (0)
+              Hozir to‘lamaslik (0)
             </Button>
             <Button variant="soft" className="h-9" onClick={() => setPaid(total)}>
               Toʻliq toʻlash

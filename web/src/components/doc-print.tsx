@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileDown, Printer } from "lucide-react";
 import { downloadPost } from "@/lib/api";
-import { printPage } from "@/lib/print";
+import { printError, printPage } from "@/lib/print";
 import { useSession } from "@/lib/session";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 import { Button, useToast } from "@/components/ui";
@@ -44,7 +44,9 @@ export function DocActions({ build, disabled, compact }: { build: () => PrintDoc
     if (!doc) return;
     const t = window.setTimeout(async () => {
       const r = await printPage();
-      if (!r.ok && r.reason) toast(r.reason, "bad");
+      const error = printError(r);
+      if (error) toast(error, "bad");
+      else if (r.printer) toast("Printerga yuborildi · " + r.printer);
       setDoc(null);
     }, 150);
     return () => window.clearTimeout(t);

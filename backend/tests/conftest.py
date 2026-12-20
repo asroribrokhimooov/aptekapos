@@ -33,6 +33,14 @@ security.ITERATIONS = 1_000  # sinovlarni tezlatish (ish rejimida 600 000)
 
 
 @pytest.fixture
+def payroll_enabled(monkeypatch):
+    """Avvalgi ish haqi yozuvlari uchun alohida rejim. Boshqa sinovlar ta’sischi rejimida."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "payroll_enabled", True)
+
+
+@pytest.fixture
 async def client():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
