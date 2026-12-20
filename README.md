@@ -1,5 +1,7 @@
 # Ubox POS
 
+[Ubox POS 2.4.1 · Karta va Click/Payme komissiyasini kim to‘laydi?](docs/UBOX-2.4.1.md)
+
 [Ubox POS 2.4.0 · Yangilanishlar, sinovlar va foydalanish bo‘yicha hisobot](docs/UBOX-2.4.0.md)
 
 Bu aptekada ish haqi moduli o‘chirilgan. Eski operatsiyalar saqlanadi. Yangi maosh hisoblanmaydi. Tovarlarning kassada chiqish tartibini **Sozlamalar → Kassa** orqali tanlang.

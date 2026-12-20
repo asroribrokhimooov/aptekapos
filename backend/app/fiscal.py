@@ -81,6 +81,11 @@ def parse_ofd_qr(text: str) -> OfdReceipt | None:
 
 def _line(name: str, ikpu: str, package: str, unit: str, qty: int, price: int, discount: int, total: int,
           vat_rate: int, vat: int, marking: list | None) -> dict:  # fmt: skip
+    # Mijoz komissiyasi qator jami ichida. Fiskal birlik narxi butun so‘mda,
+    # bo‘linmaydigan qoldiq chegirmada hisobga olinadi.
+    if qty and price * qty < total + discount:
+        price = (total + discount + qty - 1) // qty
+        discount = price * qty - total
     return {
         "name": name,
         "ikpu": ikpu,  # MXIK kodi (17 raqam)

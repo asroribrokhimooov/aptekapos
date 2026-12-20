@@ -148,7 +148,10 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[14px]">{l.name}</p>
                     <p className="text-[12px] text-muted">
-                      {l.qty} {l.unitName} × {formatNumber(l.price)} = {formatNumber(l.total)}
+                      {l.qty} {l.unitName} × {formatNumber(l.price)}
+                      {l.discount > 0 && ` − ${formatNumber(l.discount)}`}
+                      {l.feeShare > 0 && ` + ${formatNumber(l.feeShare)} komissiya`}
+                      {" = "}{formatNumber(l.total)}
                       {l.returnedQty > 0 && ` · ${l.returnedQty} qaytarilgan`}
                     </p>
                   </div>

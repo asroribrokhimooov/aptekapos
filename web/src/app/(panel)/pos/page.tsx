@@ -12,7 +12,7 @@ import { CustomerPicker, useApproval } from "@/components/pickers";
 import { paymentRequestId } from "@/components/party";
 import { productSorts, productViews } from "@/lib/product-layout";
 import { ProductThumb } from "@/components/product-image";
-import { AcquiringSummary, quoteAcquiring, type AcquiringRates } from "@/components/acquiring";
+import { AcquiringSummary, customerFee, quoteAcquiring, type AcquiringRates } from "@/components/acquiring";
 import { PrintArea, SaleReceipt, ShiftReceipt, receiptStatus } from "@/components/receipt";
 import { ReturnModal, ShiftSummary } from "@/components/sale-tools";
 import { EraGuide, FiscalAttach, FiscalScanPicker, fixLayout, isFiscalQr } from "@/components/fiscal";
@@ -1027,13 +1027,18 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
   const showRates = mode === "card" || mode === "transfer" || mode === "mixed";
   const rates = useData<AcquiringRates>(() => showRates
     ? api.get<AcquiringRates>("/api/pos/acquiring")
-    : Promise.resolve({ cardFee: 0, transferFee: 0 }), [showRates]);
+    : Promise.resolve({ cardFee: 0, transferFee: 0, feePayer: "pharmacy" as const }), [showRates]);
   const needsRates = Boolean(p.card || p.transfer);
+  const rows = rates.data ? quoteAcquiring(p.card, p.transfer, rates.data) : [];
+  const surcharge = customerFee(rows);
+  const due = total + surcharge;
+  const tooLarge = due > 1_000_000_000_000;
+  const customerPays = rates.data?.feePayer === "customer" && rows.some((row) => row.rate > 0);
   const paid = p.cash + p.card + p.transfer + p.credit;
   const change = Math.max(0, paid - total);
   const left = Math.max(0, total - paid);
   const nonCash = p.card + p.transfer + p.credit;
-  const valid = paid >= total && nonCash <= total && (!p.credit || customer) && change <= p.cash && rxOk && (!needsRates || !!rates.data);
+  const valid = !tooLarge && paid >= total && nonCash <= total && (!p.credit || customer) && change <= p.cash && rxOk && (!needsRates || !!rates.data);
 
   const quick = useMemo(() => {
     const steps = [1000, 5000, 10000, 50000, 100000];
@@ -1087,9 +1092,15 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
           submit();
         }}
       >
-        <div className="neu-inset flex items-end justify-between rounded-2xl p-4">
-          <span className="text-[14px] text-muted">Toʻlanadi</span>
-          <span className="text-price text-display text-[36px]">{formatPrice(total)}</span>
+        <div className="neu-inset rounded-2xl p-4" aria-live="polite">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span className="text-[14px] text-muted">Toʻlanadi</span>
+            <span className="text-price text-display wrap-anywhere text-[clamp(24px,4vw,36px)]">
+              {tooLarge || (needsRates && !rates.data) ? "—" : formatPrice(due)}
+            </span>
+          </div>
+          {!tooLarge && surcharge > 0 && <p className="mt-2 text-[14px] text-muted">Tovarlar {formatPrice(total)} + komissiya {formatPrice(surcharge)}</p>}
+          {tooLarge && <ErrorNote message="Komissiya bilan summa juda katta. Stavkani tekshiring" />}
         </div>
         {rx.length > 0 && (
           <fieldset className="mt-4 rounded-2xl border border-warn/50 bg-warn/5 p-4">
@@ -1131,14 +1142,14 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
           )}
           {(mode === "card" || mode === "mixed") && (
             <Field
-              label="Karta (Uzcard / Humo)"
-              hint={dev?.terminalEnabled ? `Terminal: ${[dev.terminalBank, dev.terminalModel, dev.terminalId && `TID ${dev.terminalId}`].filter(Boolean).join(" · ") || "bank terminali"} — shu summani terminalga kiriting` : undefined}
+              label={customerPays ? "Karta · komissiyasiz qism" : "Karta (Uzcard / Humo)"}
+              hint={customerPays ? "Terminalga quyidagi yakuniy summani kiriting" : dev?.terminalEnabled ? `Terminal: ${[dev.terminalBank, dev.terminalModel, dev.terminalId && `TID ${dev.terminalId}`].filter(Boolean).join(" · ") || "bank terminali"} — shu summani terminalga kiriting` : undefined}
             >
               <MoneyInput value={p.card} onValue={(v) => setP({ ...p, card: v })} className="h-14 text-[20px]" />
             </Field>
           )}
           {(mode === "transfer" || mode === "mixed") && (
-            <Field label="Click / Payme / oʻtkazma">
+            <Field label={customerPays ? "Click / Payme · komissiyasiz qism" : "Click / Payme / oʻtkazma"}>
               <MoneyInput value={p.transfer} onValue={(v) => setP({ ...p, transfer: v })} className="h-14 text-[20px]" />
             </Field>
           )}
@@ -1149,7 +1160,7 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
           )}
         </div>
         {needsRates && (rates.data ? (
-          <AcquiringSummary rows={quoteAcquiring(p.card, p.transfer, rates.data)} />
+          !tooLarge && <AcquiringSummary rows={rows} />
         ) : rates.error ? (
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <ErrorNote message="Komissiya stavkasini olib bo‘lmadi" />

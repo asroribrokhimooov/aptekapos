@@ -32,6 +32,7 @@ import { api, auth, download, REGIME_LABELS, weakFlag, type Settings, type TaxRe
 import { desktop, printError, printPage, type PrinterInfo } from "@/lib/print";
 import { roleLabel, useSession } from "@/lib/session";
 import { cn, formatDateTime, formatNumber } from "@/lib/utils";
+import { quoteAcquiring } from "@/components/acquiring";
 import { useData } from "@/lib/use-data";
 import { productSorts, productViews } from "@/lib/product-layout";
 import { PrintArea } from "@/components/receipt";
@@ -717,10 +718,28 @@ const TURNOVER_PRESETS = [
 
 function Acquiring({ value, onSaved }: { value: Settings["acquiring"]; onSaved: () => void }) {
   const { f, set, footer } = useGroup("acquiring", value, onSaved);
+  const highest = Math.max(f.cardFee, f.transferFee);
+  const valid = f.feePayer === "customer" ? highest < 100 : highest <= 100;
+  const examples = valid ? quoteAcquiring(100000, 100000, f).filter((r) => r.rate > 0) : [];
   return (
     <Card title="Karta va Click/Payme (ekvayring)">
       <p className="mb-3 text-[13px] text-muted">Karta yoki oʻtkazma bilan tushgan pul avval «yoʻlda» (5710) turadi, bankka tushganda hisob-kitob schyotiga (5110) oʻtadi — bank koʻchirmasi bilan solishtirish oson. Komissiya sotish xarajatiga (9410) yoziladi.</p>
-      <div className="grid grid-cols-2 gap-3">
+      <fieldset className="my-5 space-y-3">
+        <legend className="text-[17px] font-semibold">Sotuvda komissiyani kim to‘laydi?</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([
+            ["pharmacy", "Apteka", "Mijoz tovar narxini to‘laydi. Bank komissiyani tushumdan ushlab qoladi."],
+            ["customer", "Mijoz", "Kassa komissiyani qo‘shadi. Bank ushlanmasidan keyin tovar puli to‘liq qoladi."],
+          ] as const).map(([key, title, hint]) => (
+            <label key={key} className={cn("flex cursor-pointer items-start gap-3 rounded-2xl border p-4", f.feePayer === key ? "border-brass bg-brass/5" : "border-line")}>
+              <input type="radio" name="feePayer" checked={f.feePayer === key} onChange={() => set("feePayer", key)} className="mt-1 size-4 shrink-0 accent-brass" />
+              <span><strong>{title}</strong><span className="mt-1 block text-[13px] leading-relaxed text-muted">{hint}</span></span>
+            </label>
+          ))}
+        </div>
+        <p className="text-[13px] text-muted">Faqat yangi savdolarning karta va o‘tkazma qismiga tegishli. Naqd, nasiya va eski qarz to‘lovlari o‘zgarmaydi.</p>
+      </fieldset>
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Karta komissiyasi, %">
           <SettingNumber decimal value={f.cardFee} onValue={(n) => set("cardFee", n)} />
         </Field>
@@ -728,11 +747,20 @@ function Acquiring({ value, onSaved }: { value: Settings["acquiring"]; onSaved: 
           <SettingNumber decimal value={f.transferFee} onValue={(n) => set("transferFee", n)} />
         </Field>
       </div>
-      <div className="mt-3">
+      {!valid && <ErrorNote message={f.feePayer === "customer" ? "Stavka 100% dan kichik bo‘lishi kerak" : "Stavka 100% dan oshmasin"} />}
+      {examples.length > 0 && (
+        <div className="mt-4 space-y-2 rounded-2xl bg-sunken p-4 text-sm tabular-nums" aria-live="polite">
+          <p className="font-semibold">100 000 so‘mlik savdo misolida</p>
+          {examples.map((r) => <p key={r.method} className="wrap-anywhere">
+            {r.method === "card" ? "Karta" : "Click / Payme"} · Mijoz {formatNumber(r.amount)} so‘m to‘laydi, bankka {formatNumber(r.amount - r.fee)} so‘m tushadi.
+          </p>)}
+        </div>
+      )}
+      <div className="mt-4">
         <Toggle checked={f.autoSettle} onChange={(v) => set("autoSettle", v)} label="Smena yopilganda yoʻldagi pul avtomatik bankka oʻtsin (komissiya bilan)" />
       </div>
       <p className="mt-2 text-[12px] text-muted">Oʻchirilsa — «Pul» boʻlimida «Bankka tushdi» tugmasi bilan bank koʻchirmasidagi summani kiritasiz.</p>
-      {footer}
+      {valid && footer}
     </Card>
   );
 }

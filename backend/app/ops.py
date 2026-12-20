@@ -414,6 +414,7 @@ async def create_sale(
     payments: Payments,
     *,
     customer_id: int | None = None,
+    expected_acquiring: dict | None = None,
     discount: int = 0,
     discount_pct: float | None = None,
     note: str = "",
@@ -561,9 +562,36 @@ async def create_sale(
         if limit and customer.debt + payments.credit > limit and not privileged:
             raise HTTPException(403, f"Mijozning qarz limiti ({_sum(limit)} so'm) oshadi — ruxsat kerak")
 
+    card, transfer = payments.card, payments.transfer
+    if card or transfer:
+        cfg = await store.get(session, "acquiring")
+        expected = expected_acquiring or {}
+        if (
+            cfg["feePayer"] != expected.get("feePayer", "pharmacy")
+            or (expected and card and cfg["cardFee"] != expected["cardFee"])
+            or (expected and transfer and cfg["transferFee"] != expected["transferFee"])
+        ):
+            raise HTTPException(409, "Komissiya sozlamasi o‘zgardi. Summani tekshirib, qayta tasdiqlang")
+        sale.acquiring = acquiring.quote(cfg, card, transfer)
+        gross = {part["method"]: part["amount"] for part in sale.acquiring}
+        card, transfer = gross.get("card", 0), gross.get("transfer", 0)
+        surcharge = card + transfer - payments.card - payments.transfer
+        if subtotal + surcharge > MAX_MONEY:
+            raise HTTPException(422, "Komissiya bilan chek summasi juda katta. Stavkani tekshiring")
+        if surcharge:
+            # Chegirmadan keyingi qatorlarga taqsimlash QQS va qisman qaytarishda jami summani saqlaydi.
+            done = given = 0
+            for line, _, _ in built:
+                done += line.total
+                portion = _share(surcharge, done, total) - given
+                given += portion
+                line.total += portion
+            subtotal += surcharge
+            total += surcharge
+
     sale.subtotal, sale.discount, sale.total = subtotal, total_discount, total
     sale.paid_cash, sale.received_cash, sale.change = cash_net, payments.cash, change
-    sale.paid_card, sale.paid_transfer, sale.paid_credit = payments.card, payments.transfer, payments.credit
+    sale.paid_card, sale.paid_transfer, sale.paid_credit = card, transfer, payments.credit
     sale.approved_by = approved_by.id if approved_by else None
     session.add(sale)
     await session.flush()
@@ -605,13 +633,11 @@ async def create_sale(
     }
     cash_move(session, method="cash", amount=cash_net, kind="sale", **common)
     # Karta/o'tkazma puli avval «yo'lda» (5710): bank ko'chirmasi kelganda (yoki smena yopilganda) 5110 ga o'tadi
-    if payments.card or payments.transfer:
-        sale.acquiring = acquiring.quote(await store.get(session, "acquiring"), payments.card, payments.transfer)
-        for part in sale.acquiring:
-            cash_move(
-                session, method=part["method"], amount=part["amount"], kind="sale", account="transit",
-                acquiring_rate=part["rate"], **common,
-            )
+    for part in sale.acquiring or []:
+        cash_move(
+            session, method=part["method"], amount=part["amount"], kind="sale", account="transit",
+            acquiring_rate=part["rate"], **common,
+        )
     if payments.credit:
         if customer.debt <= 0:
             customer.debt_since = today()
@@ -625,7 +651,7 @@ async def create_sale(
         f"Sotuv, chek {sale.number}",
         [
             (CASH, cash_net, 0),
-            (TRANSIT, payments.card + payments.transfer, 0),
+            (TRANSIT, card + transfer, 0),
             ("4010", payments.credit, 0),
             ("9020", 0, total - vat_total),
             ("6412", 0, vat_total),

@@ -148,6 +148,7 @@ class PrescriptionIn(In):
 
 
 class AcquiringRates(In):
+    fee_payer: Literal["pharmacy", "customer"] = "pharmacy"
     card_fee: float = Field(ge=0, le=100)
     transfer_fee: float = Field(ge=0, le=100)
 
@@ -155,7 +156,7 @@ class AcquiringRates(In):
 @router.get("/acquiring")
 async def acquiring_rates(session: Session):
     cfg = await store.get(session, "acquiring")
-    return {key: cfg[key] for key in ("cardFee", "transferFee")}
+    return {key: cfg[key] for key in ("cardFee", "transferFee", "feePayer")}
 
 
 class SaleIn(In):
@@ -220,6 +221,7 @@ def sale_out(s: Sale, users: dict[int, str] | None = None, *, role: str = "owner
                 "factor": line.factor,
                 "qty": line.qty,
                 "price": line.price,
+                "feeShare": line.total + line.discount - line.price * line.qty,
                 "discount": line.discount,
                 "total": line.total,
                 "vatRate": line.vat_rate,
@@ -274,12 +276,6 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
                 raise HTTPException(409, "Bu so‘rov raqami boshqa chek uchun ishlatilgan. Cheklar jurnalini tekshiring")
             await _visible(session, me, done.created_at)
             return sale_out(done, await _user_names(session), role=me.role)
-    if expected := data.expected_acquiring:
-        rates = await acquiring_rates(session)
-        if (data.payments.card and rates["cardFee"] != expected.card_fee) or (
-            data.payments.transfer and rates["transferFee"] != expected.transfer_fee
-        ):
-            raise HTTPException(409, "Komissiya foizi o‘zgardi. Yangi hisobni tekshirib, qayta tasdiqlang")
     if data.held_id and not await session.get(HeldCart, data.held_id):
         raise HTTPException(409, "Kechiktirilgan chek allaqachon ishlangan. Cheklar jurnalini tekshiring")
     rx = list(
@@ -310,6 +306,7 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
             for x in data.lines
         ],
         ops.Payments(**data.payments.model_dump()),
+        expected_acquiring=data.expected_acquiring.model_dump(by_alias=True) if data.expected_acquiring else None,
         customer_id=data.customer_id,
         discount=data.discount,
         discount_pct=data.discount_pct,
@@ -325,6 +322,8 @@ async def sell(data: SaleIn, session: Session, me: Me, request: Request):
         if held:
             await session.delete(held)
     info = {"total": sale.total}
+    if sale.acquiring and sale.acquiring[0].get("payer") == "customer":
+        info["customerFee"] = sum(row["fee"] for row in sale.acquiring)
     if sale.paid_credit:
         info["credit"] = sale.paid_credit
     if sale.discount:

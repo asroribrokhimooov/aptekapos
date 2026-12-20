@@ -1,5 +1,6 @@
 "use client";
 
+import { customerFee } from "@/components/acquiring";
 import { createPortal } from "react-dom";
 import { useSyncExternalStore } from "react";
 import type { Sale, Settings, Shift } from "@/lib/api";
@@ -33,6 +34,7 @@ const Dots = () => <div style={{ borderTop: "1px dotted #000", margin: "7px 0" }
 export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Settings | null; copy?: boolean }) {
   const ph = settings?.pharmacy;
   const status = receiptStatus(sale);
+  const fee = customerFee(sale.acquiring);
   const paid = [
     sale.receivedCash > 0 && (["Naqd", sale.receivedCash] as const),
     sale.paidCard > 0 && (["Karta", sale.paidCard] as const),
@@ -53,7 +55,7 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
       <div style={{ height: 10 }} />
       {sale.lines.map((l) => (
         <div key={l.id} style={{ marginBottom: 4 }}>
-          <Row left={l.name} right={formatNumber(l.total)} />
+          <Row left={l.name} right={formatNumber(l.total - (l.feeShare || 0))} />
           {(l.qty !== 1 || l.discount > 0) && (
             <div style={{ fontSize: "0.85em", paddingLeft: 8 }}>
               {l.qty} {l.unitName} × {formatNumber(l.price)}
@@ -71,6 +73,7 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
       {sale.prescription && <div style={{ fontSize: "0.9em" }}>{`Retsept: ${[sale.prescription.number && `№ ${sale.prescription.number}`, sale.prescription.vet].filter(Boolean).join(", ")}`}</div>}
       <Dots />
       {sale.discount > 0 && <Row left="Chegirma" right={`−${formatNumber(sale.discount)}`} />}
+      {fee > 0 && <Row left="Mijoz komissiyasi" right={`+${formatNumber(fee)}`} />}
       {sale.vatTotal > 0 && <Row left="shu jumladan QQS" right={formatNumber(sale.vatTotal)} />}
       {paid.map(([k, v]) => (
         <Row key={k} left={k} right={formatNumber(v)} />
@@ -91,7 +94,7 @@ export function SaleReceipt({ sale, settings, copy }: { sale: Sale; settings: Se
       {sale.acquiring?.some((row) => row.rate > 0) && (
         <div style={{ fontSize: "0.9em", overflowWrap: "anywhere" }}>
           <Dots />
-          <div>Bank komissiyasi · apteka hisobidan</div>
+          <div>Bank komissiyasi · {sale.acquiring.some((r) => r.payer === "customer") ? "mijoz hisobidan (jamiga kiritilgan)" : "apteka hisobidan"}</div>
           {sale.acquiring.map((row) => (
             <Row key={row.method} left={(row.method === "card" ? "Karta " : "Click/Payme ") + row.rate + "%"} right={formatNumber(row.fee)} />
           ))}

@@ -318,6 +318,7 @@ export type SaleLine = {
   factor: number;
   qty: number;
   price: number;
+  feeShare: number;
   discount: number;
   total: number;
   vatRate: number;
@@ -351,7 +352,7 @@ export type SaleReturn = {
 
 export type FiscalInfo = { status: "none" | "pending" | "done" | "error"; number: string; sign: string; qr: string; error: string };
 
-export type AcquiringPart = { method: "card" | "transfer"; amount: number; rate: number; fee: number };
+export type AcquiringPart = { payer?: "customer" | "pharmacy"; base?: number; method: "card" | "transfer"; amount: number; rate: number; fee: number };
 
 export type Sale = {
   id: number;
@@ -468,7 +469,7 @@ export type Settings = {
     soleSocialMonthly: number;
     inpsRate: number;
   };
-  acquiring: { cardFee: number; transferFee: number; autoSettle: boolean };
+  acquiring: { feePayer: "customer" | "pharmacy"; cardFee: number; transferFee: number; autoSettle: boolean };
   pos: { allowPriceEdit: boolean; cashierMaxDiscountPct: number; markingRequired: boolean; receiptWidth: 58 | 80; autoPrint: boolean; autoClose: boolean; returnDays: number; productColumns: number; productPageSize: number; productSort: string; productImages: boolean };
   stock: { expiryWarnDays: number; defaultMarkupPct: number; priceRound: number };
   customers: { defaultCreditLimit: number; overdueDays: number };

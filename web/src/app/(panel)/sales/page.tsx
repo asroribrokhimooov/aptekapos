@@ -10,7 +10,7 @@ import { useData, useDebounced } from "@/lib/use-data";
 import { formatDateTime, formatNumber, formatPrice, isoDate, saleStatusLabel } from "@/lib/utils";
 import { Badge, Button, Card, DateRange, Empty, ErrorNote, ExportButton, Field, Input, Loading, Modal, Money, PageHeader, Pager, Segmented, Stat, Table, Td, Th, useToast, type Range } from "@/components/ui";
 import { useApproval } from "@/components/pickers";
-import { AcquiringSummary } from "@/components/acquiring";
+import { AcquiringSummary, customerFee } from "@/components/acquiring";
 import { PrintArea, SaleReceipt, paymentSummary } from "@/components/receipt";
 import { ReturnModal } from "@/components/sale-tools";
 import { EraGuide, FiscalAttach, fiscalLabel } from "@/components/fiscal";
@@ -380,7 +380,10 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
                   </Td>
                   <Td right>{formatNumber(l.price)}</Td>
                   <Td right>{l.discount ? formatNumber(l.discount) : "—"}</Td>
-                  <Td right>{formatNumber(l.total)}</Td>
+                  <Td right>
+                    {formatNumber(l.total)}
+                    {l.feeShare > 0 && <span className="block text-xs text-muted">shundan komissiya {formatNumber(l.feeShare)}</span>}
+                  </Td>
                   {can("reports") && <Td right className="text-muted">{formatNumber(l.cost)}</Td>}
                 </tr>
               ))}
@@ -388,7 +391,8 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
           </Table>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div className="neu-inset rounded-2xl p-4 text-[14px]">
-              <Row k="Tovarlar" v={formatPrice(sale.subtotal)} />
+              <Row k="Tovarlar" v={formatPrice(sale.subtotal - customerFee(sale.acquiring))} />
+              {customerFee(sale.acquiring) > 0 && <Row k="Mijoz komissiyasi" v={formatPrice(customerFee(sale.acquiring))} />}
               {sale.discount > 0 && <Row k="Chegirma" v={`−${formatPrice(sale.discount)}`} />}
               <Row k="Jami" v={formatPrice(sale.total)} bold />
               {sale.vatTotal > 0 && <Row k="shu jumladan QQS" v={formatPrice(sale.vatTotal)} />}

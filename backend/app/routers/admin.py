@@ -202,7 +202,7 @@ async def settings_get(session: Session, me: Me):
 async def settings_patch(group: str, data: dict, session: Session, request: Request, me: Me):
     if group not in store.DEFAULTS:
         raise HTTPException(404, "Bunday bo'lim yo'q")
-    if group in ("fiscal", "telegram", "notify", "accounting") and me.role != "owner":
+    if group in ("fiscal", "telegram", "notify", "accounting", "acquiring") and me.role != "owner":
         raise HTTPException(403, "Bu sozlamani faqat ega o'zgartiradi")
     for key in store.SECRETS:
         if data.get(key) == store.MASK:

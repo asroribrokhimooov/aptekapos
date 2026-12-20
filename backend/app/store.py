@@ -42,6 +42,7 @@ DEFAULTS: dict[str, dict] = {
     "acquiring": {
         # Karta va Click/Payme puli avval «yo'lda» (5710), bankka tushganda 5110 ga o'tadi.
         # Komissiya (%) — bank/ekvayring shartnomasidagi; 0 bo'lsa bankka to'liq summa tushadi deb olinadi.
+        "feePayer": "pharmacy",
         "cardFee": 0.0,
         "transferFee": 0.0,
         # Smena yopilganda yo'ldagi pul avtomatik bankka o'tkaziladi (komissiya bilan). O'chiq — «Pul» bo'limida qo'lda
@@ -154,6 +155,7 @@ CHOICES: dict[tuple[str, str], tuple] = {
     ("tax", "regime"): ("turnover", "vat", "vat_simple"),
     ("tax", "entity"): ("llc", "sole"),
     ("fiscal", "mode"): ("off", "manual", "api"),
+    ("acquiring", "feePayer"): ("pharmacy", "customer"),
     ("pos", "receiptWidth"): (58, 80),
     ("pos", "productColumns"): (0, 1, 2, 3, 4, 5, 6),
     ("pos", "productPageSize"): (12, 24, 48, 96),
@@ -250,6 +252,9 @@ async def patch(session: AsyncSession, group: str, data: dict) -> dict:
     for k, v in data.items():
         if k in allowed:
             current[k] = _coerce(group, k, v)
+    if group == "acquiring" and current.get("feePayer") == "customer":
+        if any(current.get(k, 0) >= 100 for k in ("cardFee", "transferFee")):
+            raise ValueError("Mijoz to‘laganda komissiya 100% dan kichik bo‘lishi kerak")
     if row:
         row.value = current
     else:

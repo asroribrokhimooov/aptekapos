@@ -1,12 +1,13 @@
 """Karta va Click/Payme. Chekda kutilgan, bank ko‘chirmasida haqiqiy komissiya."""
 
 from collections import defaultdict
+from fractions import Fraction
 
 from sqlalchemy import and_, func, or_, select
 
 from app import store
 from app.models import CashMovement, ExpenseCategory, SaleReturn
-from app.money import percent
+from app.money import percent, share
 
 
 def rate_for(cfg: dict, method: str) -> float:
@@ -18,7 +19,14 @@ def quote(cfg: dict, card: int, transfer: int) -> list[dict]:
     for method, amount in (("card", card), ("transfer", transfer)):
         if amount:
             rate = rate_for(cfg, method)
-            rows.append({"method": method, "amount": amount, "rate": rate, "fee": percent(amount, rate)})
+            row = {"method": method, "rate": rate}
+            if cfg.get("feePayer") == "customer":
+                # Bank foizni terminalga kiritilgan jami summadan oladi.
+                # Butun so‘mda gross − round(gross × rate / 100) = amount.
+                pct = Fraction(str(rate)) / 100
+                row.update(payer="customer", base=amount)
+                amount = share(amount, pct.denominator, pct.denominator - pct.numerator)
+            rows.append({**row, "amount": amount, "fee": percent(amount, rate)})
     return rows
 
 
