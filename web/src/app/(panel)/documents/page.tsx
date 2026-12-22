@@ -271,15 +271,15 @@ function matches(d: Doc, q: string) {
 function FolderIcon({ count }: { count: number }) {
   const papers = Math.min(count, 3);
   return (
-    <span className="relative block h-[104px] w-[132px] transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:-translate-y-0.5" aria-hidden>
+    <span className="ub-folder relative block h-[104px] w-[132px] transition-transform duration-300 ease-[var(--ease-out-soft)] group-hover:-translate-y-0.5" aria-hidden>
       {/* orqa qism + quloqcha */}
-      <span className="absolute top-1 left-3 h-5 w-14 rounded-t-[10px] bg-[#3a3a3c] dark:bg-[#48484a]" />
-      <span className="absolute inset-x-2 top-4 bottom-2 rounded-[16px] bg-gradient-to-b from-[#3a3a3c] to-[#1c1c1e] shadow-[0_8px_18px_-8px_rgba(0,0,0,0.45)] dark:from-[#48484a] dark:to-[#2c2c2e]" />
+      <span className="absolute top-1 left-3 h-5 w-14 rounded-t-[10px] bg-blue-600" />
+      <span className="absolute inset-x-2 top-4 bottom-2 rounded-[16px] bg-gradient-to-b from-blue-500 to-blue-700 shadow-[0_8px_18px_-8px_rgba(0,0,0,0.45)] dark:from-[#48484a] dark:to-[#2c2c2e]" />
       {/* varaqlar */}
       {Array.from({ length: papers }, (_, i) => (
         <span
           key={i}
-          className="absolute top-[18px] h-[62px] w-[58px] rounded-[6px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.18)] transition-transform duration-300 group-hover:-translate-y-1.5"
+          className="ub-paper absolute top-[18px] h-[62px] w-[58px] rounded-[6px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.18)] transition-transform duration-300 group-hover:-translate-y-1.5"
           style={{ left: 30 + i * 18, transform: `rotate(${(i - (papers - 1) / 2) * 7}deg)`, transitionDelay: `${i * 40}ms` }}
         >
           <span className="mx-2 mt-2.5 block h-[3px] rounded bg-neutral-300" />
@@ -290,7 +290,7 @@ function FolderIcon({ count }: { count: number }) {
       ))}
       {/* oldingi shisha qopqoq */}
       <span
-        className="absolute inset-x-0 bottom-0 h-[64px] rounded-[16px] border border-white/45 bg-gradient-to-b from-white/55 to-white/30 dark:border-white/20 dark:from-white/30 dark:to-white/15"
+        className="ub-cover absolute inset-x-0 bottom-0 h-[64px] rounded-[16px] border border-white/45 bg-gradient-to-b from-white/55 to-white/30 dark:border-white/20 dark:from-white/30 dark:to-white/15"
         style={{ clipPath: "polygon(0 14%, 58% 14%, 66% 0, 100% 0, 100% 100%, 0 100%)" }}
       />
       {count > 0 && (

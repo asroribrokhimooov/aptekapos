@@ -34,10 +34,10 @@ function Customers() {
   const { can } = useSession();
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 300);
-  const [filter, setFilter] = useState(params.get("debt") ? "debt" : "all");
+  const [filter, setFilter] = useState(params.get("overdue") ? "overdue" : params.get("debt") ? "debt" : "all");
   const [page, setPage] = useState(1);
   const [edit, setEdit] = useState<Customer | "new" | null>(null);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(Number(params.get("customer")) || null);
   const list = useData(
     () => api.get<Paged<Customer> & { debtTotal: number }>("/api/customers", { q: dq, debt: filter === "debt", overdue: filter === "overdue", page }),
     [dq, filter, page],

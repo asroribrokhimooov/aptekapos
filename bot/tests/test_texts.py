@@ -23,6 +23,8 @@ def test_resolve_periods():
     assert r("y2026", T) == (date(2026, 1, 1), T)
     assert r("y2025", T) == (date(2025, 1, 1), date(2025, 12, 31))
     assert r("20261101-20261115", T) == (date(2026, 11, 1), date(2026, 11, 15))
+    for invalid in ["q20271", "o199912", "y2027", "20000101-20261124", "20261101-20261130"]:
+        assert r(invalid, T) is None
     for bad in ("", "x", "o202613", "q20265", "20261115-20261101", "20261301-20261301", "y0000"):
         assert r(bad, T) is None, bad
     assert periods.last_months(date(2026, 5, 31), 3) == (date(2026, 3, 1), date(2026, 5, 31))

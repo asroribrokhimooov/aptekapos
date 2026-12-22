@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from app import ops, store
 from app.audit import record
 from app.deps import Me, Session, UserDep
-from app.models import Product, Purchase, PurchaseLine, Supplier
+from app.models import Product, Purchase, PurchaseLine, Supplier, SupplyOrder
 from app.schemas import MAX_LINES, Day, Id, In, Money, Note, PayMethod, Price, Qty, iso, period
 
 router = APIRouter(prefix="/api/purchases", tags=["purchases"], dependencies=[UserDep])
@@ -175,6 +175,10 @@ async def purchase_update(pid: int, data: PurchaseIn, session: Session, request:
     if p.status != "draft":
         raise HTTPException(409, "O'tkazilgan kirimni o'zgartirib bo'lmaydi")
     data.kind = p.kind  # turini o'zgartirib bo'lmaydi
+    if p.supplier_id != data.supplier_id and await session.scalar(
+        select(SupplyOrder.id).where(SupplyOrder.purchase_id == pid)
+    ):
+        raise HTTPException(409, "Buyurtmaga bog‘langan kirimda yetkazib beruvchini almashtirib bo‘lmaydi")
     p.supplier_id = data.supplier_id if p.kind == "purchase" else None
     p.doc_number, p.doc_date, p.note = data.doc_number, data.doc_date, data.note
     p.lines = await _lines(session, data)

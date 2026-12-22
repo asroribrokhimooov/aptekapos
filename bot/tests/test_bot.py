@@ -97,6 +97,51 @@ class FakeApi:
         self.calls.append(("integrity",))
         return {"ok": True}
 
+    async def brief(self, view, days, page):
+        if self.error:
+            raise ApiError(self.error)
+        self.calls.append(("brief", view, days, page))
+        row = dict(
+            name="Test <x>",
+            batch="ABC",
+            unit="kg",
+            qty=3,
+            need=5,
+            have=1,
+            incoming=1,
+            available=5,
+            count=3,
+            amount=-20000,
+            value=10,
+            expiry="2026-11-26",
+            day="2026-11-27",
+            id=1,
+            late=False,
+            draft="K-01",
+        )
+        day = dict(count=3, net=3000, grossProfit=1500, expenses=500, returns=0)
+        return dict(
+            items=[row],
+            page=page,
+            pages=2,
+            count=7,
+            current=day,
+            previous=day,
+            missed=2,
+            potential=600,
+            overdue=0,
+            opening=0,
+            closing=-20000,
+            transit=0,
+            budget=3000,
+            spent=1200,
+            firstShort="2026-11-28",
+            late=0,
+            requests=3,
+            total=4000,
+            unassessed=2,
+        )
+
 
 class Chatting:
     def __init__(self, dp, bot, session, api):
@@ -191,6 +236,25 @@ async def test_every_button_path(chat):
     assert {s.split(":")[0] for s in seen} >= {"menu", "s", "g", "r", "f", "b", "c", "d", "x", "now", "al", "q", "tk"}
     assert {c[0] for c in chat.api.calls if c[0] in keyboards.SECTIONS} == set(keyboards.SECTIONS)
     assert {c[0] for c in chat.api.calls} >= {"summary", "alerts", "debts", "integrity"}
+    assert {c[1] for c in chat.api.calls if c[0] == "brief"} == set(keyboards.BRIEFS)
+
+
+async def test_brief_menu(chat):
+    await chat.tap("c:soliq:0:0")
+    assert "/id" in last(await chat.say("/help"), SendMessage).text
+    assert "Ivermek" in last(await chat.say("ivermek"), SendMessage).text
+    msg = last(await chat.tap("u:cash:7:1"), EditMessageText)
+    assert "&lt;x&gt;" in msg.text and "yetishmasligi" in msg.text
+    assert "u:cash:7:2" in datas(msg) and "u:cash:90:1" in datas(msg)
+    assert all(len(d.encode()) <= 64 for d in datas(msg))
+    await chat.tap("u:cash:7:2")
+    assert chat.api.calls[-1] == ("brief", "cash", 7, 2)
+    for bad in ("u:cash:-1:1", "u:need:7:0", "u:invalid:7:1", "u:x", "c:all:999912:0", "d:all:0:19000101"):
+        assert "eskirgan" in last(await chat.tap(bad), AnswerCallbackQuery).text
+    for kwargs in ({"uid": 2}, {"chat": "group"}):
+        assert last(await chat.tap("u:cash:7:1", **kwargs), AnswerCallbackQuery).show_alert
+    chat.api.error = "xato <500>"
+    assert "&lt;500&gt;" in last(await chat.tap("u:cash:7:1"), EditMessageText).text
 
 
 async def test_report_then_files(chat):

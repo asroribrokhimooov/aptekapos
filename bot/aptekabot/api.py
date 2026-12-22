@@ -43,10 +43,15 @@ class Api:
 
     async def _json(self, path: str, **params):
         res = await self._get(path, **params)
-        if res.status_code == 404:
+        if res.status_code == 404 and path.startswith("/service/whois/"):
             return None
+        if res.status_code != 200:
+            raise ApiError("Bu bo‘lim serverda mavjud emas. Ubox POS versiyasini tekshiring.")
         try:
-            return res.json()
+            data = res.json()
+            if not isinstance(data, list if path == "/service/stock" else dict):
+                raise ApiError("Serverdan to‘liq ma’lumot olinmadi. Qayta urinib ko‘ring.")
+            return data
         except ValueError as e:  # server o'rnida boshqa dastur javob bergan bo'lsa
             raise ApiError("Server noto'g'ri javob berdi (API_URL ni tekshiring)") from e
 
@@ -63,7 +68,13 @@ class Api:
         return await self._json("/service/alerts")
 
     async def integrity(self) -> dict:
-        return await self._json("/service/integrity")
+        data = await self._json("/service/integrity")
+        if not isinstance(data.get("ok"), bool):
+            raise ApiError("Hisobni tekshirish natijasi olinmadi")
+        return data
+
+    async def brief(self, view: str, days: int, page: int) -> dict:
+        return await self._json(f"/service/brief/{view}", days=days, page=page)
 
     async def stock(self, q: str) -> list[dict]:
         """Tovar qidirish: nom, modda, kod yoki shtrix-kod."""

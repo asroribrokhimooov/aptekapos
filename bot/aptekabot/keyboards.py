@@ -66,9 +66,38 @@ def _sections(make) -> list[list[InlineKeyboardButton]]:
 
 
 QUICK = [
+    [("📈 Ubox tahlili", "u:trend:30:1"), ("📦 Aqlli ombor", "u:need:30:1")],
+    [("💵 Moliya rejasi", "u:cash:30:1"), ("🛍 Xaridlar", "u:orders:30:1")],
     [("⚡ Hozirgi holat", "now"), ("🔔 Ogohlantirishlar", "al")],
     [("🔍 Tovar qidirish", "q"), ("✅ Hisob tekshiruvi", "tk")],
 ]
+
+BRIEFS = {
+    "trend": "Tahlil",
+    "need": "Aqlli ombor",
+    "risk": "Muddat xavfi",
+    "demand": "Talab",
+    "cash": "Moliya rejasi",
+    "orders": "Xaridlar",
+}
+PERIODS = (7, 30, 90)
+
+
+def brief(view: str, days: int, page: int, pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    if pages > 1:
+        rows.append(
+            [
+                _b("‹ Oldingi", f"u:{view}:{days}:{page - 1}" if page > 1 else "x"),
+                _b(f"{page} / {pages}", "x"),
+                _b("Keyingi ›", f"u:{view}:{days}:{page + 1}" if page < pages else "x"),
+            ]
+        )
+    if view != "orders":
+        rows.append([_b(("✓ " if days == n else "") + f"{n} kun", f"u:{view}:{n}:1") for n in PERIODS])
+    rows += _pairs([_b(label, f"u:{key}:{days}:1") for key, label in BRIEFS.items() if key != view])
+    rows.append([_b("🔄 Yangilash", f"u:{view}:{days}:{page}"), _b("⬅️ Bosh menyu", "menu")])
+    return _kb(rows)
 
 
 def menu() -> InlineKeyboardMarkup:

@@ -50,16 +50,16 @@ def resolve(key: str, t: date) -> Span | None:
     try:
         if m := re.fullmatch(r"(\d{8})-(\d{8})", key):
             d1, d2 = (parse_compact(x) for x in m.groups())
-            return (d1, d2) if d1 <= d2 else None
+            return (d1, d2) if MIN_DATE <= d1 <= d2 <= t and (d2 - d1).days <= MAX_DAYS else None
         if m := re.fullmatch(r"o(\d{6})", key):  # oy: o202611
             d1 = date(int(m[1][:4]), int(m[1][4:]), 1)
-            return d1, min(month_end(d1), max(t, d1))
+            return check(d1, month_end(d1), t)
         if m := re.fullmatch(r"q(\d{4})([1-4])", key):  # chorak: q20264
             d1 = date(int(m[1]), int(m[2]) * 3 - 2, 1)
-            return d1, min(month_end(shift_month(d1, 2)), max(t, d1))
+            return check(d1, month_end(shift_month(d1, 2)), t)
         if m := re.fullmatch(r"y(\d{4})", key):  # yil: y2026
             d1 = date(int(m[1]), 1, 1)
-            return d1, min(date(d1.year, 12, 31), max(t, d1))
+            return check(d1, date(d1.year, 12, 31), t)
     except ValueError:
         pass
     return None

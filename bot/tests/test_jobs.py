@@ -148,6 +148,17 @@ def test_state_file(tmp_path, monkeypatch):
     assert main._state() == {}
 
 
+async def test_daily_survives_missing_stock_alert(env, monkeypatch):
+    fake, bot = env
+
+    async def broken():
+        raise ApiError("offline")
+
+    monkeypatch.setattr(fake, "alerts", broken)
+    assert await main.run_jobs(bot, datetime(2026, 11, 24, 21, 0), {}) == ["daily"]
+    assert bot.messages and bot.docs
+
+
 def test_due_window():
     assert main.due(datetime(2026, 11, 22, 21, 5), "21:00", None)
     assert not main.due(datetime(2026, 11, 22, 21, 5), "21:00", "2026-11-22")

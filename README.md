@@ -1,5 +1,9 @@
 # Ubox POS
 
+**3.0.1** · [Amaliy qo‘llanma](obucheniya.md) · [Word nusxasi](obucheniya.docx) · [3.0 modullari va ekranlar](docs/UBOX-3.0.0.md)
+
+Telegram botda savdo tahlili, ombor ehtiyoji, muddat xavfi, qondirilmagan talab, pul rejasi va ochiq buyurtmalarni ko‘rish mumkin. Botni ulash, hisobot olish va nosozliklarni aniqlash qo‘llanmaning 26–28-bo‘limlarida berilgan.
+
 [Ubox POS 2.4.1 · Karta va Click/Payme komissiyasini kim to‘laydi?](docs/UBOX-2.4.1.md)
 
 [Ubox POS 2.4.0 · Yangilanishlar, sinovlar va foydalanish bo‘yicha hisobot](docs/UBOX-2.4.0.md)
@@ -100,7 +104,7 @@ Talab: Windows 10/11 (64-bit). O'rnatuvchi raqamli imzolanmagan, shuning uchun W
 O'rnatuvchini yig'ish (dasturchi uchun; uv, pnpm va Node.js kerak):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
+powershell -ExecutionPolicy Bypass -File desktop\build.ps1   # natija: desktop\dist\<versiya>\UboxPOS-Setup-<versiya>.exe
 ```
 
 ## Railway (backend + bot) va Cloudflare (panel)

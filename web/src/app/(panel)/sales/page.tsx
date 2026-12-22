@@ -1,4 +1,5 @@
 "use client";
+import { SlideConfirm } from "@/components/business-controls";
 
 import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -29,7 +30,7 @@ export default function SalesPage() {
 
 function SalesContent() {
   const search = useSearchParams();
-  const [tab, setTab] = useState<"sales" | "returns">("sales");
+  const [tab, setTab] = useState<"sales" | "returns">(search.get("tab")==="returns"?"returns":"sales");
   // Bosh sahifadagi "fiskal urilmagan" havolasi: /sales?fiscal=pending — barcha davr bo'yicha
   const [fiscal, setFiscal] = useState(search.get("fiscal") === "pending" ? "pending" : "");
   const [range, setRange] = useState<Range>({ from: isoDate(), to: isoDate() });
@@ -39,7 +40,7 @@ function SalesContent() {
   const [status, setStatus] = useState("");
   const [rx, setRx] = useState(false);
   const [page, setPage] = useState(1);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(tab==="sales"?Number(search.get("item"))||null:null);
 
   const dates = fiscal ? {} : { from: range.from, to: range.to };
   const params = { ...dates, q: dq, payment, status, fiscal, rx: rx || undefined };
@@ -236,8 +237,8 @@ function SalesContent() {
                 </tr>
               </thead>
               <tbody>
-                {returns.data.map((r) => (
-                  <tr key={r.id} onClick={() => setOpenId(r.saleId)} className="cursor-pointer hover:bg-sunken/60">
+                {[...returns.data].sort((a,b)=>Number(b.id===Number(search.get("item")))-Number(a.id===Number(search.get("item")))).map((r) => (
+                  <tr key={r.id} onClick={() => setOpenId(r.saleId)} className={r.id===Number(search.get("item"))?"cursor-pointer bg-brass/10":"cursor-pointer hover:bg-sunken/60"}>
                     <Td className="text-price">
                       <button type="button" className="row-action">{r.number}</button> {r.isVoid && <Badge tone="bad">bekor</Badge>}
                     </Td>
@@ -461,9 +462,7 @@ function SaleDetail({ id, onClose, onChanged }: { id: number; onClose: () => voi
             <Button variant="soft" onClick={() => setVoiding(false)}>
               Orqaga
             </Button>
-            <Button variant="danger" busy={busy} onClick={voidSale}>
-              Bekor qilish
-            </Button>
+            <SlideConfirm danger label="Bekor qilish" busy={busy} onConfirm={voidSale} />
           </>
         }
       >

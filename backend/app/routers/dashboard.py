@@ -314,6 +314,12 @@ async def dashboard(session: Session, me: Me, days: int = Query(14, ge=7, le=90)
             ),
         },
     }
+    if me.role == "storekeeper":
+        data["alerts"]["overdueDebts"] = []
+        data["alerts"]["fiscalPending"] = data["alerts"]["fiscalReturnsPending"] = 0
+        data["debts"] = {}
+        for sale in data["recent"]:
+            sale.pop("customer", None)
     if not finance:
         # Foyda va pul qoldiqlari — faqat ega, menejer va buxgalterga
         for key in ("today", "yesterday", "month", "prevMonth"):
@@ -366,7 +372,7 @@ async def service_summary(session: Session, day: date | None = None):
 
 @service.get("/alerts")
 async def service_alerts(session: Session):
-    return await alerts(session)
+    return await alerts(session, full=True)
 
 
 @service.get("/stock")

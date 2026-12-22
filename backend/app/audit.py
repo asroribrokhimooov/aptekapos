@@ -11,6 +11,10 @@ from app.models import AuditLog, User
 SECRET_KEYS = {"password", "newPassword", "currentPassword", "pin", "approvePin", "apiKey"}
 
 ACTION_LABELS = {
+    "plan.demand": "Qondirilmagan talab qayd etildi",
+    "plan.cash": "Pul rejasi yangilandi",
+    "plan.quote": "Yetkazib beruvchi taklifi yangilandi",
+    "plan.order": "Xarid buyurtmasi yangilandi",
     "auth.login": "Tizimga kirdi",
     "auth.pin": "PIN bilan kirdi",
     "auth.telegram": "Telegram orqali kirdi",

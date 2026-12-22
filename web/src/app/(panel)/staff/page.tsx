@@ -66,7 +66,7 @@ export default function StaffPage() {
                   <Td className="text-[13px] text-muted">parol{u.hasPin && " + PIN"}</Td>
                   <Td className="text-[13px]">{u.telegramId ? (
                       <span className="inline-flex items-center gap-1 font-medium text-ok" title={u.notify ? "Bildirishnomalar yoqilgan" : "Bildirishnomalar oʻchiq"}>
-                        <CircleCheck className="size-3.5" aria-hidden /> Ulangan{u.notify ? " · xabar oladi" : ""}
+                      <CircleCheck className="size-3.5" aria-hidden /> Ulangan{u.notify && ["owner", "manager"].includes(u.role) ? " · xabar oladi" : ""}
                       </span>
                     ) : (
                       <span className="text-muted">Ulanmagan</span>
@@ -191,7 +191,7 @@ function StaffForm({ user, self, onClose, onSaved }: { user: User | null; self: 
         </div>
         {user && (
           <div className="flex flex-col gap-3 pt-1">
-            <Toggle checked={f.notify} onChange={(v) => setF({ ...f, notify: v })} label="Telegram bildirishnomalar" hint="Kunlik hisobot, kamomad, qaytarish, muddat" />
+            {["owner", "manager"].includes(f.role) && <Toggle checked={f.notify} onChange={(v) => setF({ ...f, notify: v })} label="Telegram bildirishnomalar" hint="Kunlik hisobot, kamomad, qaytarish, muddat" />}
             {!self && <Toggle checked={f.isActive} onChange={(v) => setF({ ...f, isActive: v })} label="Faol" hint="Oʻchirilsa panelga kira olmaydi" />}
           </div>
         )}

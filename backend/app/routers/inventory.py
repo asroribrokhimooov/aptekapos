@@ -135,7 +135,7 @@ async def expiring(
     cfg = await store.get(session, "stock")
     limit = today() + timedelta(days=days if days is not None else int(cfg["expiryWarnDays"]))
     stmt = select(Batch).where(Batch.qty_left > 0, Batch.expiry.is_not(None))
-    stmt = stmt.where(Batch.expiry < today()) if expired else stmt.where(Batch.expiry <= limit)
+    stmt = stmt.where(Batch.expiry < today()) if expired else stmt.where(Batch.expiry.between(today(), limit))
     rows = list(await session.scalars(stmt.order_by(Batch.expiry).limit(20_000)))
     sup = await _suppliers(session)
     costs = me.role in COSTS

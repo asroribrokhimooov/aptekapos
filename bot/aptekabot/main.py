@@ -65,6 +65,8 @@ async def recipients() -> list[int]:
     try:
         ids.update(await get_api().recipients())
     except ApiError as e:
+        if not ids:
+            raise Undelivered from e
         log.warning("Qabul qiluvchilar ro'yxati olinmadi: %s", e)
     return sorted(ids)
 
@@ -142,7 +144,7 @@ async def send_bux_pack(bot: Bot, d1: date, d2: date) -> None:
     month = f"{texts.MONTHS[d1.month - 1].capitalize()} {d1.year}"
     text = (
         f"<b>📒 Buxgalteriya to'plami — {month}</b>\n\n"
-        "Oy yopildi: eskirish va rezervlar hisoblandi. Balans, 2-shakl, aylanma-saldo va hisob guruhlari ilova qilingan."
+        "Balans, 2-shakl, aylanma-saldo va hisob guruhlari ilova qilingan. Oy holatini Buxgalteriya bo‘limida tekshiring."
     )
     await broadcast(bot, text, attach)
 
@@ -221,9 +223,12 @@ async def run_jobs(bot: Bot, now: datetime, state: dict, save=lambda s: None) ->
         head = "📊 Kunlik hisobot" + ("" if d == today else f" ({d:%d.%m.%Y} — kechikib yetkazildi)")
         tail = ""
         if d == today and cfg.get("onLowStock", True):
-            alerts = await api.alerts()
-            if alerts.get("lowStock"):
-                tail = texts.low_text(alerts)
+            try:
+                alerts = await api.alerts()
+                if alerts.get("lowStock"):
+                    tail = texts.low_text(alerts)
+            except ApiError as e:
+                log.warning("Qoldiq olinmadi, kunlik hisobot alohida tayyorlanadi. %s", e)
         await send_report(bot, d, d, head, files=cfg.get("attachExcel", True), tail=tail)
 
     async def morning() -> None:

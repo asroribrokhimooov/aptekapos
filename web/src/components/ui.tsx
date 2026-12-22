@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { Banner, SlideConfirm } from "./business-controls";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronLeft, ChevronRight, Download, Loader2, X } from "lucide-react";
 import { download } from "@/lib/api";
@@ -379,7 +380,7 @@ export function Pager({ page, size, total, onPage }: { page: number; size: numbe
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
   return (
-    <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted" aria-label="Sahifalar">
+    <nav className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted" aria-label="Sahifalar" data-pager="">
       <span>
         {(page - 1) * size + 1}–{Math.min(total, page * size)} / {formatNumber(total)}
       </span>
@@ -398,7 +399,7 @@ export function Pager({ page, size, total, onPage }: { page: number; size: numbe
               type="button"
               onClick={() => go(n)}
               aria-current={n === page ? "page" : undefined}
-              className={cn("grid h-9 min-w-9 cursor-pointer place-items-center rounded-full px-2 tabular-nums", n === page ? "bg-ink font-medium text-inverse" : "hover:bg-sunken")}
+              className={cn("grid h-9 min-w-9 cursor-pointer place-items-center rounded-full px-2 tabular-nums", n === page ? "bg-brass/10 font-semibold text-brass" : "hover:bg-sunken")}
             >
               {n}
             </button>
@@ -628,13 +629,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[80] flex flex-col items-center gap-2 px-4 lg:bottom-6" aria-live="polite">
-        {items.map((t) => (
-          <div key={t.id} role="status" className={cn("neu-lg toast-in pointer-events-auto flex max-w-md items-center gap-2.5 rounded-2xl px-4 py-3 text-[14px]", t.tone === "bad" && "text-sale", t.tone === "ok" && "text-ink")}>
-            <span className={cn("size-2 shrink-0 rounded-full", t.tone === "bad" ? "bg-sale" : t.tone === "ok" ? "bg-ok" : "bg-brass")} />
-            {t.text}
-          </div>
-        ))}
+      <div className="ub-banners" aria-live="polite">
+        {items.map(t=><Banner key={t.id} tone={t.tone} text={t.text} close={()=>setItems(a=>a.filter(v=>v.id!==t.id))}/> )}
       </div>
     </ToastContext.Provider>
   );
@@ -655,9 +651,7 @@ export function Confirm({ open, title, text, onCancel, onConfirm, danger, busy, 
           <Button variant="soft" disabled={busy} onClick={onCancel}>
             Bekor
           </Button>
-          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} busy={busy}>
-            {confirmLabel}
-          </Button>
+            <SlideConfirm label={confirmLabel} danger={danger} busy={busy} onConfirm={onConfirm} />
         </>
       }
     >

@@ -1,4 +1,5 @@
 "use client";
+import { SlideConfirm } from "@/components/business-controls";
 
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -203,9 +204,8 @@ function CreateWriteoff({ onClose, onDone }: { onClose: () => void; onDone: () =
           <Button variant="soft" onClick={onClose}>
             Bekor
           </Button>
-          <Button variant="danger" busy={busy} disabled={!lines.length || (reason === "supplier_return" && !supplierId)} onClick={submit}>
-            Chiqarish · {formatPrice(Math.round(cost))}
-          </Button>
+          <SlideConfirm danger label={"Chiqarish · " + formatPrice(Math.round(cost))} busy={busy}
+            disabled={!lines.length || (reason === "supplier_return" && !supplierId)} onConfirm={submit} />
         </>
       }
     >

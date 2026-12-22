@@ -143,7 +143,7 @@ export default function DashboardPage() {
           )}
           <Stat label="Qaytarishlar" value={formatPrice(t.returns)} hint={`${t.returnsCount} ta`} tone={t.returns ? "warn" : undefined} />
           <Stat label="Xarajatlar" value={formatPrice(t.expenses)} hint="bugun" />
-          <Stat label="Qarz toʻlandi" value={formatPrice(t.debtPaid)} hint={`mijozlar qarzi ${formatShort(data.debts.receivable)}`} />
+          {can("customers") && <Stat label="Qarz toʻlandi" value={formatPrice(t.debtPaid)} hint={`mijozlar qarzi ${formatShort(data.debts.receivable)}`} />}
         </div>
       </div>
 
@@ -330,13 +330,13 @@ export default function DashboardPage() {
             <Empty>Hamma tovar yetarli</Empty>
           )}
         </Card>
-        <Card
+        {can("customers") && <Card
           title={
             <span className="flex items-center gap-2">
               <UserRound className="size-4 text-warn" /> Muddati oʻtgan qarzlar
             </span>
           }
-          actions={<Link href="/customers?debt=1" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Hammasi</Link>}
+          actions={<Link href="/customers?overdue=1" className="-my-2 inline-flex h-10 items-center rounded-full px-3 text-[13px] text-muted hover:bg-sunken hover:text-ink">Hammasi</Link>}
         >
           {data.alerts.overdueDebts.length ? (
             <ul className="flex flex-col gap-2">
@@ -352,14 +352,14 @@ export default function DashboardPage() {
           ) : (
             <Empty>Muddati oʻtgan qarz yoʻq</Empty>
           )}
-        </Card>
+        </Card>}
       </div>
       {(data.alerts.fiscalPending > 0 || data.alerts.fiscalReturnsPending > 0) && (
         <p className="neu-inset mt-6 flex flex-wrap items-center gap-2 rounded-2xl px-4 py-3 text-[14px] text-warn">
           <AlertTriangle className="size-4" />
           {data.alerts.fiscalPending > 0 && <>{data.alerts.fiscalPending} ta chek ERA (fiskal) apparatida urilmagan yoki biriktirilmagan.</>}
           {data.alerts.fiscalReturnsPending > 0 && <>{data.alerts.fiscalReturnsPending} ta qaytarish ERA&apos;da urilmagan.</>}{" "}
-          <Link href="/sales?fiscal=pending" className="underline">
+          <Link href={data.alerts.fiscalPending?"/sales?fiscal=pending":"/sales?fiscal=pending&tab=returns"} className="underline">
             Koʻrish
           </Link>
         </p>

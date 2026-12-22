@@ -34,9 +34,20 @@ PACK = (
 
 MENU = (
     "<b>📊 Hisobotlar</b>\n\n"
+    "📈 Tahlil, zaxira, pul rejasi va xaridlar yuqoridagi to‘rtta tugmada. Yo‘riqnoma uchun /help.\n"
     "⚡ Tezkor: hozirgi holat, ogohlantirishlar, hisob tekshiruvi.\n"
     "📋 Bo'limni tanlang — keyin davrni. Har bir hisobot matn, PDF va Excel ko'rinishida chiqadi.\n"
     "🔍 Tovar qoldig'i va narxini bilish uchun shunchaki nomini yozing."
+)
+
+HELP = (
+    "<b>Ubox POS yordamchisi</b>\n\n"
+    "📈 Tahlilda 7, 30 yoki 90 kunni oldingi shu uzunlikdagi davr bilan solishtiring.\n"
+    "📦 Aqlli ombordan talab va muddat xavfiga o‘ting. Xaridlarda kelishi kutilayotgan buyurtmalarni tekshiring.\n"
+    "💵 Moliya rejasida sanasi belgilangan to‘lov va tushumlar ko‘rsatiladi.\n"
+    "🔎 Tovar nomini yoki kodini yozing. Fayl olish uchun hisobot bo‘limini, davrni va PDF yoki Excel tugmasini tanlang.\n"
+    "📅 Sana kiritishni bekor qilish uchun /menu. Telegram ID uchun /id.\n\n"
+    "Bot ma’lumotni ko‘rsatadi. Xaridni qabul qilish va to‘lovni kiritish panelda bajariladi."
 )
 
 NO_ACCESS = (
@@ -52,8 +63,8 @@ NO_SERVER = (
 def welcome(name: str) -> str:
     return (
         f"Assalomu alaykum, {escape(name)}!\n\n"
-        "Men aptekangizning hisobot yordamchisiman. Har kuni kunlik hisobotni (matn, PDF, Excel) o'zim yuboraman, "
-        "qolgan istalgan hisobotni tugmalar orqali olasiz. Tovar nomini yozsangiz — qoldig'i, narxi va muddatini aytaman."
+        "Men aptekangizning hisobot yordamchisiman. Hisobotlar jadvalini paneldagi sozlamalarda boshqarasiz. "
+        "Tovar nomini yozsangiz, qoldig‘i, narxi va muddatini ko‘rsataman."
     )
 
 
@@ -94,7 +105,88 @@ def stamped(text: str, now: datetime) -> str:
     return out if len(out) <= 4090 else text
 
 
-def integrity_text(check: dict) -> str:
+def brief(view: str, days: int, data: dict) -> str:
+    """Oltita satrgacha. Nomlar HTML sifatida talqin qilinmaydi."""
+
+    def label(text):
+        s = " ".join(str(text).split())
+        return escape(s if len(s) <= 58 else s[:57] + "…")
+
+    if view == "trend":
+        a, b = data["current"], data["previous"]
+        result = a["grossProfit"] - a["expenses"]
+        delta = result - b["grossProfit"] + b["expenses"]
+        return "\n".join(
+            [
+                f"<b>📈 Ubox tahlili · {days} kun</b>",
+                f"Sof savdo <b>{money(a['net'])}</b> · avval {money(b['net'])}",
+                f"Cheklar {a['count']} ta · qaytarish {money(a['returns'])}",
+                f"Yalpi foyda {money(a['grossProfit'])}",
+                f"Xarajatlar {money(a['expenses'])}",
+                f"Yalpi foydadan xarajatlar ayrilgach <b>{money(result)}</b>",
+                f"Oldingi {days} kunga nisbatan {'+' if delta > 0 else ''}{money(delta)}",
+                f"\nKechikkan nasiya {money(data['overdue'])}",
+                f"Qondirilmagan talab {data['missed']} ta · taxminan {money(data['potential'])}",
+            ]
+        )
+    if view == "need":
+        lines = [
+            f"<b>📦 Xarid kerak · {data['count']} ta tovar</b>",
+            f"{days} kunlik tarix · 14 kun zaxira + 3 kun yetkazish. * Tarix 7 kundan qisqa.",
+        ]
+    elif view == "cash":
+        lines = [
+            f"<b>💵 Pul rejasi · {days} kun</b>",
+            f"Naqd va bank {money(data['opening'])} · yo‘lda {money(data['transit'])}",
+            f"Davr oxirida <b>{money(data['closing'])}</b>",
+            f"Oylik budjet {money(data['budget'])} · sarf {money(data['spent'])}",
+            "Faqat sanasi belgilangan rejalar. Kechikkan rejalar va yo‘ldagi pul prognozga kirmaydi.",
+        ]
+        if data["firstShort"]:
+            lines.append("⚠️ Mablag‘ yetishmasligi mumkin · " + human_date(data["firstShort"]))
+    elif view == "orders":
+        lines = [
+            f"<b>🛍 Ochiq buyurtmalar · {data['count']} ta</b>",
+            f"Buyurtma summasi {money(data['total'])} · muddatdan o‘tgan {data['late']} ta",
+            "Qoralama hali omborga o‘tkazilmagan. Haqiqiy summani kirimda tekshiring.",
+        ]
+    elif view == "demand":
+        lines = [
+            f"<b>📝 Qondirilmagan talab · {days} kun</b>",
+            f"{data['requests']} so‘rov · taxminiy imkoniyat {money(data['potential'])}",
+        ]
+    else:
+        lines = [
+            f"<b>⏳ Muddat xavfi · {data['count']} partiya</b>",
+            f"{days} kunlik tarix bo‘yicha sotilmay qolishi mumkin. Tannarx {money(data['total'])}.",
+            f"Tarixi yetmagan tovarlar {data['unassessed']} ta. Ular baholanmadi.",
+        ]
+    for r in data["items"]:
+        name = label(r["name"])
+        if view == "need":
+            text = f"{name} · <b>{r['need']} {label(r['unit'])}</b>{' *' if r['available'] < 7 else ''}\n   Qoldiq {r['have']} · kutilmoqda {r['incoming']}"
+        elif view == "cash":
+            text = f"{human_date(r['day'])} · {name} · {'+' if r['amount'] > 0 else ''}{money(r['amount'])}"
+            if r["late"]:
+                text += " · kechikkan"
+        elif view == "orders":
+            state = "qoralama " + label(r["draft"]) if r["draft"] else "kutilmoqda"
+            text = f"№{r['id']} · {name} · {money(r['amount'])}\n   {human_date(r['day'])} · {state}"
+            if r["late"]:
+                text += " · kechikkan"
+        elif view == "demand":
+            text = f"{name} · {r['count']} so‘rov · miqdor {r['qty']} · {money(r['amount'])}"
+        else:
+            text = f"{name} · {label(r['batch'])} · {human_date(r['expiry'])}\n   {r['qty']} {label(r['unit'])} · {money(r['value'])}"
+        lines.append("• " + text)
+    if not data["items"]:
+        lines.append("Hozircha ro‘yxat bo‘sh.")
+    return cut("\n".join(lines))
+
+
+def integrity_text(check: dict | None) -> str:
+    if not check or not isinstance(check.get("ok"), bool):
+        return "⚠️ Hisobni tekshirish natijasi olinmadi. Qayta urinib ko‘ring."
     if check.get("ok"):
         return "✅ Hisob-kitob to'g'ri: kassa, bank, ombor va qarzlar buxgalteriya bilan tiyinigacha mos."
     bad = [i for i in check.get("items", []) if not i["ok"]]
@@ -130,7 +222,7 @@ def morning_text(yesterday: dict, alerts: dict, check: dict | None) -> str:
     fiscal = (alerts.get("fiscalPending") or 0) + (alerts.get("fiscalReturnsPending") or 0)
     if fiscal:
         lines += ["", f"🧾 ERA'da urilmagan cheklar: {fiscal} ta"]
-    if check and not check.get("ok"):
+    if not check or check.get("ok") is not True:
         lines += ["", integrity_text(check)]
     if len(lines) == 3:
         lines += ["", "Hammasi joyida: muddati yaqin, kam qolgan dori va eski qarz yo'q."]
@@ -141,7 +233,7 @@ def low_text(alerts: dict) -> str:
     items = alerts.get("lowStock") or []
     if not items:
         return "📉 Hamma dori yetarli."
-    lines = ["<b>📉 Tugayotgan dorilar</b>", ""]
+    lines = ["<b>📉 Tugayotgan dorilar</b>", f"Jami {len(items)} ta. Dastlabki 30 tagacha ko‘rsatiladi."]
     lines += [f"• {escape(i['product'])} — {i['have']} {escape(i['baseUnit'])} (min {i['min']})" for i in items[:30]]
     return cut("\n".join(lines))
 
@@ -231,7 +323,7 @@ def expiring_text(alerts: dict) -> str:
     exp = alerts.get("expiring") or []
     if not exp:
         return "⏳ Muddati yaqin yoki o'tgan partiya yo'q."
-    lines = [f"<b>⏳ Muddati yaqin va o'tgan: {len(exp)} partiya</b>", ""]
+    lines = [f"<b>⏳ Muddati yaqin va o'tgan: {len(exp)} partiya</b>", "Dastlabki 40 tagacha ko‘rsatiladi."]
     for b in exp[:40]:
         when = (
             f"❗ {-b['daysLeft']} kun oldin o'tgan"
@@ -248,7 +340,7 @@ def debts_text(debts: dict) -> str:
     items = debts.get("items") or []
     if not items:
         return "💳 Mijozlarda nasiya qarzi yo'q."
-    lines = [f"<b>💳 Mijozlar qarzi: {money(debts.get('total'))}</b>", ""]
+    lines = [f"<b>💳 Mijozlar qarzi: {money(debts.get('total'))}</b>", "Eng katta 20 ta qarzgacha ko‘rsatiladi."]
     for c in items:
         days = f", {c['days']} kun" if c.get("days") is not None else ""
         phone = f" · {escape(c['phone'])}" if c.get("phone") else ""

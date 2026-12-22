@@ -187,7 +187,7 @@ export function LineChart({
               <span aria-hidden className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface" style={{ left: pctX(peak), top: pctY(points[peak].value), background: color }} />
               <span
                 aria-hidden
-                className="text-price absolute -translate-y-[calc(100%+8px)] rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shadow-soft-sm"
+                className="text-price absolute rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shadow-soft-sm"
                 style={{ left: pctX(peak), top: pctY(points[peak].value), transform: `translate(${peak > points.length * 0.8 ? "-100%" : peak < points.length * 0.2 ? "0" : "-50%"}, calc(-100% - 8px))` }}
               >
                 ▲ {formatShort(points[peak].value)}

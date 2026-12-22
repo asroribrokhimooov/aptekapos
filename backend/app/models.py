@@ -844,6 +844,55 @@ class BalanceSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class MissedDemand(Base):
+    __tablename__ = "missed_demand"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(200))
+    qty: Mapped[int] = mapped_column(Integer)
+    price: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class CashPlan(Base):
+    """Reja haqiqiy pul harakati yoki provodka yaratmaydi."""
+
+    __tablename__ = "cash_plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    label: Mapped[str] = mapped_column(String(120))
+    amount: Mapped[int] = mapped_column(Integer)
+    closed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class VendorOffer(Base):
+    __tablename__ = "vendor_offers"
+    __table_args__ = (UniqueConstraint("supplier_id", "unit_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id", ondelete="CASCADE"))
+    unit_id: Mapped[int] = mapped_column(ForeignKey("product_units.id", ondelete="CASCADE"))
+    cost: Mapped[int] = mapped_column(Integer)
+    lead: Mapped[int] = mapped_column(Integer)
+    term: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class SupplyOrder(Base):
+    """Narx va qadoqni buyurtma berilgan holatida saqlaymiz."""
+
+    __tablename__ = "supply_orders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ref: Mapped[str] = mapped_column(String(64), unique=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"))
+    lines: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    due: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(16), default="ordered")
+    purchase_id: Mapped[int | None] = mapped_column(ForeignKey("purchases.id", ondelete="SET NULL"))
+
+
 class OAuthState(Base):
     """Telegram orqali kirishning bir martalik holati (state + PKCE). Bazada — server qayta ishga tushsa ham
     (Railway deploy, ilova qayta ochilishi) boshlangan kirish yo'qolmaydi."""

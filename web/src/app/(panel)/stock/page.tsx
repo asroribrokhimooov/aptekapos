@@ -39,7 +39,7 @@ function Stock() {
         <Stat label="Muddati oʻtgan qiymat" value={formatPrice(s?.expiredValue)} tone={s?.expiredValue ? "bad" : undefined} />
       </div>
       <Segmented
-        className="mb-4"
+        className="mb-4 ub-tabs"
         label="Boʻlim"
         value={tab}
         onChange={setTab}
@@ -90,7 +90,7 @@ function Batches() {
   );
 }
 
-function BatchTable({ rows }: { rows: Batch[] }) {
+function BatchTable({ rows,active }: { rows: Batch[];active?:number }) {
   return (
     <Table>
       <thead>
@@ -107,7 +107,7 @@ function BatchTable({ rows }: { rows: Batch[] }) {
       </thead>
       <tbody>
         {rows.map((b) => (
-          <tr key={b.id}>
+          <tr key={b.id} className={b.id===active?"bg-brass/10":undefined}>
             <Td className="min-w-40 font-medium">{b.product}</Td>
             <Td className="text-muted">{b.batchNo || "—"}</Td>
             <Td className="whitespace-nowrap">
@@ -134,8 +134,9 @@ function ExpiryBadge({ days }: { days: number }) {
 }
 
 function Expiring({ expired, warnDays }: { expired: boolean; warnDays: number }) {
-  const [days, setDays] = useState(String(warnDays));
-  const { data, error, loading } = useData(() => api.get<{ items: Batch[]; value: number }>("/api/stock/expiring", { days, expired }), [days, expired]);
+  const [days, setDays] = useState("");
+  const batchId=Number(useSearchParams().get("batch"));
+  const { data, error, loading } = useData(() => api.get<{ items: Batch[]; value: number }>("/api/stock/expiring", { days: days || warnDays, expired }), [days, warnDays, expired]);
   return (
     <Card
       title={expired ? "Muddati oʻtgan partiyalar" : "Muddati yaqinlashayotganlar"}
@@ -144,12 +145,12 @@ function Expiring({ expired, warnDays }: { expired: boolean; warnDays: number })
           {!expired && (
             <Segmented
               label="Kun"
-              value={days}
+              value={days || String(warnDays)}
               onChange={setDays}
-              options={["30", "60", "90", "180"].map((d) => ({ value: d, label: `${d} kun` }))}
+              options={Array.from(new Set(["30", "60", "90", "180",String(warnDays)])).sort((a,b)=>+a-+b).map((d) => ({ value: d, label: `${d} kun` }))}
             />
           )}
-          <ExportButton path="/api/stock/expiring" params={{ days, expired }} />
+          <ExportButton path="/api/stock/expiring" params={{ days: days || warnDays, expired }} />
         </>
       }
     >
@@ -158,12 +159,13 @@ function Expiring({ expired, warnDays }: { expired: boolean; warnDays: number })
         {expired && " · Bularni «Hisobdan chiqarish» boʻlimida chiqaring yoki yetkazib beruvchiga qaytaring."}
       </p>
       <ErrorNote message={error} />
-      {loading && !data ? <Loading /> : !data?.items.length ? <Empty>Hech narsa yoʻq</Empty> : <BatchTable rows={data.items} />}
+      {loading && !data ? <Loading /> : !data?.items.length ? <Empty>Hech narsa yoʻq</Empty> : <BatchTable rows={[...data.items].sort((a,b)=>Number(b.id===batchId)-Number(a.id===batchId))} active={batchId}/>}
     </Card>
   );
 }
 
 function ReorderList() {
+ const selected=Number(useSearchParams().get("product"));
   const [days, setDays] = useState("30");
   const { data, error, loading } = useData(() => api.get<Reorder[]>("/api/stock/reorder", { days }), [days]);
   return (
@@ -196,8 +198,8 @@ function ReorderList() {
             </tr>
           </thead>
           <tbody>
-            {data.map((r) => (
-              <tr key={r.productId}>
+            {[...data].sort((a,b)=>Number(b.productId===selected)-Number(a.productId===selected)).map((r) => (
+              <tr key={r.productId} className={r.productId===selected?"bg-brass/10":undefined}>
                 <Td className="font-medium">{r.product}</Td>
                 <Td right className={cn(r.have === 0 && "text-sale")}>
                   {formatNumber(r.have)} <span className="text-[12px] text-muted">{r.baseUnit}</span>

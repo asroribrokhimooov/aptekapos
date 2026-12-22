@@ -1,4 +1,5 @@
 "use client";
+import { DemandDialog } from "@/components/missed-demand";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Barcode, Clock3, CreditCard, FileDown, Lock, Minus, PauseCircle, Percent, Plus, Printer, QrCode, RotateCcw, ScanLine, Trash2, UserRound, Wallet, X } from "lucide-react";
@@ -574,6 +575,7 @@ export default function PosPage() {
 // ---------------------------------------------------------------- Qidiruv / skaner
 
 function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTMLInputElement | null>; onAdd: (p: Product, unitId?: number | null, code?: string | null) => void; onFiscal: (scan: string) => void }) {
+  const [demand, showDemand] = useState(false);
   const scanPrefix = useSession().settings?.devices?.scannerPrefix;
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -665,10 +667,18 @@ function ScanBox({ inputRef, onAdd, onFiscal }: { inputRef: React.RefObject<HTML
             setHi((h) => Math.max(0, h - 1));
           } else if (e.key === "Escape") setQ("");
         }}
-        placeholder="Skanerlang yoki nom / modda / kod yozing (F2)"
-        className="input-control h-14 w-full rounded-xl pr-4 pl-12 text-[16px] outline-none focus-visible:outline-2 focus-visible:outline-ink"
+        placeholder="Nom, modda yoki kod (F2)"
+        className={cn("input-control h-14 w-full rounded-xl pl-12 text-[16px] outline-none focus-visible:outline-2 focus-visible:outline-ink", q.trim().length > 1 ? "pr-24" : "pr-4")}
         aria-label="Tovar qidirish"
       />
+      {q.trim().length > 1 && (
+        <button type="button" className="absolute right-2 top-2 h-10 rounded-xl px-3 text-sm text-brass bg-sunken cursor-pointer" onClick={() => showDemand(true)}>
+          Talab +
+        </button>
+      )}
+      {demand && <DemandDialog query={q} initial={q.trim() === dq.trim() ? results[hi] : undefined}
+        onClose={() => showDemand(false)}
+        onDone={() => { showDemand(false); setQ(""); setResults([]); inputRef.current?.focus(); }} />}
       {q.trim() === dq.trim() && results.length > 0 && (
         <ul className="neu-lg absolute inset-x-0 top-full z-30 mt-2 max-h-[60vh] overflow-y-auto rounded-2xl p-1.5">
           {results.map((p, i) => (
@@ -1167,6 +1177,17 @@ function PayModal({ open, total, customer, rx, onClose, onPay }: { open: boolean
             <Button type="button" variant="soft" onClick={rates.reload}>Qayta tekshirish</Button>
           </div>
         ) : <p role="status" className="mt-3 text-sm text-muted">Komissiya tekshirilmoqda…</p>)}
+        {mode === "mixed" && left > 0 && (
+          <div className="ub-row my-3">
+            <span className="ub-hint">Qolgan {formatPrice(left)}</span>
+            {([["cash", "Naqd"], ["card", "Karta"], ["transfer", "Click / Payme"], ["credit", "Nasiya"]] as const).map(([key, label]) => (
+              <button type="button" key={key} className="ub-chip" disabled={key === "credit" && !customer}
+                onClick={() => setP({ ...p, [key]: p[key] + left })}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {mode === "cash" && (
           <div className="mt-3 flex flex-wrap gap-2">
             {quick.map((v) => (

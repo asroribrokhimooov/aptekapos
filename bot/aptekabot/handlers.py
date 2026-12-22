@@ -85,7 +85,7 @@ class Access(BaseMiddleware):
             return None
         call = isinstance(event, CallbackQuery)
         chat = event.message.chat if call and event.message else getattr(event, "chat", None)
-        if chat is not None and chat.type != "private":  # guruhga hisobot chiqmasin
+        if chat is None or chat.type != "private" or chat.id != user.id:
             if call:
                 await event.answer("Faqat shaxsiy chatda ishlaydi", show_alert=True)
             return None
@@ -97,7 +97,7 @@ class Access(BaseMiddleware):
         except ApiError:
             await event.answer(texts.NO_SERVER, **({"show_alert": True} if call else {}))
             return None
-        if not who:
+        if not who or who.get("role") not in ("owner", "manager", "accountant"):
             if call:
                 await event.answer("Ruxsat yo'q", show_alert=True)
             elif not repeat or (event.text or "").startswith("/start"):  # boshqa xabarlarga daqiqada bir marta
@@ -149,6 +149,12 @@ async def start(message: Message, state: FSMContext, who: dict):
     name = message.from_user.first_name or who.get("name", "")
     await message.answer(texts.welcome(name), reply_markup=ReplyKeyboardRemove())
     await send_menu(message)
+
+
+@router.message(Command("help", "menu"))
+async def help_menu(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(texts.HELP, reply_markup=kb.menu())
 
 
 @router.message(Custom.dates, F.text, ~F.text.startswith("/"))
@@ -255,6 +261,8 @@ async def calendar_cb(call: CallbackQuery, state: FSMContext):
         _, _, ym, s = call.data.split(":")
         month = today().replace(day=1) if ym == "0" else date(int(ym[:4]), int(ym[4:]), 1)
         begin = None if s == "0" else periods.parse_compact(s)
+        if not periods.MIN_DATE <= month <= today() or (begin and not periods.MIN_DATE <= begin <= today()):
+            section = None
     except ValueError:
         section = None
     if not section:
@@ -274,11 +282,15 @@ async def day_cb(call: CallbackQuery, state: FSMContext):
         _, _, s, d = call.data.split(":")
         day = periods.parse_compact(d)
         begin = None if s == "0" else periods.parse_compact(s)
+        if not periods.MIN_DATE <= day <= today() or (begin and not periods.MIN_DATE <= begin <= today()):
+            section = None
     except ValueError:
         section = None
     if not section:
         return await _stale(call)
     if begin is None:
+        await state.set_state(Custom.dates)
+        await state.update_data(section=section)
         await call.answer("Endi tugash sanasini tanlang")
         text = texts.choose_dates(kb.SECTIONS[section], day)
         await show(call, text, kb.calendar_kb(section, day.replace(day=1), day, today()))
@@ -426,7 +438,30 @@ async def check_cb(call: CallbackQuery, state: FSMContext):
         except ApiError as e:
             await show(call, f"⚠️ {texts.escape(e)}", kb.menu())
             return
-        await show(call, texts.stamped(texts.integrity_text(data or {"ok": True}), now()), kb.back_kb())
+        await show(call, texts.stamped(texts.integrity_text(data), now()), kb.back_kb())
+
+
+@router.callback_query(F.data.startswith("u:"))
+async def brief_cb(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    try:
+        _, view, period, number = call.data.split(":")
+        days, page = int(period), int(number)
+    except ValueError:
+        return await _stale(call)
+    if view not in kb.BRIEFS or days not in kb.PERIODS or not 1 <= page <= 1_000_000:
+        return await _stale(call)
+    async with once(call) as first:
+        if not first:
+            return
+        await call.answer()
+        try:
+            data = await get_api().brief(view, days, page)
+        except ApiError as e:
+            await show(call, f"⚠️ {texts.escape(e)}", kb.menu())
+            return
+        text = texts.brief(view, days, data)
+        await show(call, texts.stamped(text, now()), kb.brief(view, days, data["page"], data["pages"]))
 
 
 @router.callback_query(F.data == "pk")

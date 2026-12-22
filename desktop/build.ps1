@@ -1,8 +1,10 @@
 # Ubox POS Windows o'rnatuvchisini (Setup.exe) yig'adi.
 # Ishga tushirish (repo ildizidan yoki istalgan joydan):  powershell -ExecutionPolicy Bypass -File desktop\build.ps1
-# Kerak: uv, pnpm, Node.js. Natija: desktop\dist\UboxPOS-Setup-<versiya>.exe
+# Kerak: uv, pnpm, Node.js. Natija: desktop\dist\<versiya>\UboxPOS-Setup-<versiya>.exe
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content -LiteralPath "$PSScriptRoot\package.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$') { throw "Versiya noto'g'ri" }
 
 # Yig'ish vositalari aniq versiyada (har safar bir xil natija; yangi versiya kutilmaganda buzmasin)
 $PyInstaller = "pyinstaller==6.22.3"
@@ -27,7 +29,11 @@ function Invoke-Step([string]$title, [string]$dir, [scriptblock]$cmd) {
 }
 
 function Remove-Dir([string]$path) {
-  if (Test-Path $path) { Remove-Item -Recurse -Force $path }
+  if (!(Test-Path -LiteralPath $path)) { return }
+  $item = Get-Item -LiteralPath $path -Force
+  if ($item.FullName -notin @("$root\web\out", "$root\web\.next-desktop", "$root\desktop\node_modules\electron\dist") -or
+      ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Kutilmagan joy: $path" }
+  Remove-Item -LiteralPath $item.FullName -Recurse -Force
 }
 
 # 1. Panel -> statik fayllar (web\out)
@@ -41,8 +47,6 @@ Invoke-Step "Panel (web\out)" "$root\web" {
 if (-not (Test-Path "$root\web\out\pos\index.html")) { throw "Panel yig'ilmadi: web\out\pos\index.html yo'q" }
 
 # 2. Server -> backend\dist\aptekapos-server\aptekapos-server.exe
-Remove-Dir "$root\backend\dist"
-Remove-Dir "$root\backend\build"
 Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
   uv sync --frozen
   if ($LASTEXITCODE -eq 0) {
@@ -56,8 +60,6 @@ Invoke-Step "Server (aptekapos-server.exe)" "$root\backend" {
 }
 
 # 3. Telegram bot -> bot\dist\aptekapos-bot\aptekapos-bot.exe
-Remove-Dir "$root\bot\dist"
-Remove-Dir "$root\bot\build"
 Invoke-Step "Telegram bot (aptekapos-bot.exe)" "$root\bot" {
   uv sync --frozen
   if ($LASTEXITCODE -eq 0) {
@@ -71,8 +73,7 @@ Invoke-Step "Telegram bot (aptekapos-bot.exe)" "$root\bot" {
 # Standart ega (login va parol xeshi): kerakli.md -> desktop\default-owner.json (git'ga kirmaydi)
 Invoke-Step "Standart ega" "$root\backend" { uv run --frozen python ..\desktop\make-default-owner.py }
 
-# 4. Ilova va o'rnatuvchi -> desktop\dist\UboxPOS-Setup-<versiya>.exe
-Remove-Dir "$root\desktop\dist"
+# 4. Har versiya alohida. Eski o'rnatuvchi va foydalanuvchi fayllarini saqlaymiz.
 Invoke-Step "Ilova kutubxonalari (npm ci)" "$root\desktop" { npm ci }
 
 # Electron'ning o'z o'rnatish skripti ba'zi kompyuterlarda arxivni ochishda qotib qoladi.
@@ -110,16 +111,15 @@ if (-not (Test-Path "$electronDir\dist\electron.exe")) {
   Set-Content -Path "$electronDir\path.txt" -Value "electron.exe" -NoNewline -Encoding ascii
 }
 
-Invoke-Step "O'rnatuvchi (Setup.exe)" "$root\desktop" { npm run dist }
+Invoke-Step "O'rnatuvchi (Setup.exe)" "$root\desktop" { npm run dist -- "--config.directories.output=dist/$version" }
 
-$setup = Get-ChildItem "$root\desktop\dist\UboxPOS-Setup-*.exe" | Select-Object -First 1
+$setup = Get-Item -LiteralPath "$root\desktop\dist\$version\UboxPOS-Setup-$version.exe"
 if (-not $setup) { throw "Setup.exe yaratilmadi" }
 
-# Panelning /download sahifasi uchun: server o'rnatuvchini backend\downloads dan beradi (eskilari olib tashlanadi)
+# Panelning /download sahifasi eng yangi faylni tanlaydi.
 $downloads = "$root\backend\downloads"
 New-Item -ItemType Directory -Force $downloads | Out-Null
-Get-ChildItem "$downloads\*POS-Setup-*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force
-Copy-Item $setup.FullName $downloads
+Copy-Item -LiteralPath $setup.FullName -Destination $downloads
 Write-Host "Panelda yuklab olish uchun qo'yildi: $downloads\$($setup.Name)  (sahifa: /download)"
 Write-Host ""
 Write-Host ("Tayyor: {0}  ({1:N0} MB)" -f $setup.FullName, ($setup.Length / 1MB)) -ForegroundColor Green

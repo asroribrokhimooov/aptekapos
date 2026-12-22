@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense,useEffect, useState } from "react";
 import { Ban, CheckCircle2, Plus, Trash2 } from "lucide-react";
 import { api, type Category, type Product, type Supplier } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -40,12 +41,16 @@ const statusLabel = { draft: "Qoralama", posted: "Omborga oʻtkazilgan", cancell
 const statusTone = { draft: "warn", posted: "ok", cancelled: "bad" } as const;
 
 export default function PurchasesPage() {
+  return <Suspense><PurchasesPanel /></Suspense>;
+}
+function PurchasesPanel() {
+  const params = useSearchParams();
   const { can } = useSession();
   const [range, setRange] = useState<Range>({ from: daysAgo(29), to: isoDate() });
   const [status, setStatus] = useState("");
   const [supplierId, setSupplierId] = useState("");
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<number | "new" | null>(null);
+  const [open, setOpen] = useState<number | "new" | null>(Number(params.get("draft")) || null);
   const suppliers = useData(() => api.get<Supplier[]>("/api/suppliers"), []);
   const list = useData(() => api.get<{ total: number; items: Purchase[] }>("/api/purchases", { from: range.from, to: range.to, status, supplierId, page }), [range.from, range.to, status, supplierId, page]);
 

@@ -52,6 +52,12 @@ ROLE_RULES: list[tuple[str, set[str] | None, set[str]]] = [
     ("/api/payroll", None, {"owner", "accountant"}),
     ("/api/reports", None, FINANCE),
     ("/api/dashboard", None, ALL),
+    ("/api/business/notices", None, ALL),
+    ("/api/business/demand", WRITE, SELL | STOCK),
+    ("/api/business/inventory", None, COSTS),
+    ("/api/business/procurement", WRITE, STOCK),
+    ("/api/business/procurement", None, COSTS),
+    ("/api/business", None, FINANCE),
     ("/api/pos/scan", {"GET"}, ALL),  # kirim oynasida shtrix-kod skanerlash
     ("/api/pos", None, SELL),
     ("/api/sales", None, SELL | {"accountant"}),

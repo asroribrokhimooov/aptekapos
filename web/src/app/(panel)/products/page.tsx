@@ -28,6 +28,7 @@ export default function ProductsPage() {
   const write = can("products-write");
   const [q, setQ] = useState("");
   const dq = useDebounced(q, 300);
+  const [animal,setAnimal]=useState("");
   const [categoryId, setCategoryId] = useState("");
   const [filter, setFilter] = useState("");
   const [status, setStatus] = useState("active");
@@ -42,7 +43,7 @@ export default function ProductsPage() {
   const images = view.mode === "grid" && view.size >= 2 ? "full" : "thumb";
 
   const categories = useData(() => api.get<Category[]>("/api/categories"), []);
-  const list = useData(() => api.get<Paged<Product>>("/api/products", { q: dq, categoryId, filter, status, page, size: 50, images }), [dq, categoryId, filter, status, page, images]);
+  const list = useData(() => api.get<Paged<Product>>("/api/products", { q: dq, categoryId, animal, filter, status, page, size: 50, images }), [dq, categoryId, animal, filter, status, page, images]);
 
   const open = async (p: Product) => {
     try {
@@ -59,7 +60,7 @@ export default function ProductsPage() {
         description="Dori va veterinariya mahsulotlari katalogi: birliklar, narxlar, shtrix-kodlar"
         actions={
           <>
-            {can("stock-docs") && <Button variant="soft" onClick={() => download("/api/products-export.xlsx", { q: dq, categoryId, filter, status }, "tovarlar.xlsx").catch((e) => toast(e.message, "bad"))}>
+            {can("stock-docs") && <Button variant="soft" onClick={() => download("/api/products-export.xlsx", { q: dq, categoryId, animal, filter, status }, "tovarlar.xlsx").catch((e) => toast(e.message, "bad"))}>
               <Download /> Excel
             </Button>}
             {write && (
@@ -100,6 +101,11 @@ export default function ProductsPage() {
               </option>
             ))}
           </select>
+          <select aria-label="Hayvon turi" className="neu-inset h-12 rounded-2xl px-4 text-sm" value={animal}
+            onChange={(e) => { setAnimal(e.target.value); setPage(1); }}>
+            <option value="">Barcha hayvonlar</option>
+            {ANIMALS.map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
           <select value={status} onChange={(e) => (setStatus(e.target.value), setPage(1))} className="neu-inset h-12 rounded-2xl px-4 text-[14px]" aria-label="Holat">
             <option value="active">Faol</option>
             <option value="inactive">Arxiv</option>
@@ -109,6 +115,7 @@ export default function ProductsPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Segmented
           label="Filtr"
+          className="ub-tabs"
           value={filter}
           onChange={(v) => (setFilter(v), setPage(1))}
           options={[
@@ -121,6 +128,22 @@ export default function ProductsPage() {
         />
           <ProductViewControl view={view} onChange={setView} />
         </div>
+        {(q || animal || categoryId || filter || status !== "active") && (
+          <div className="ub-row mb-4" role="group" aria-label="Tanlangan filtrlar">
+            {([
+              [q, setQ, ""],
+              [animal, setAnimal, ""],
+              [categories.data?.find(c => String(c.id) === categoryId)?.name, setCategoryId, ""],
+              [({ low: "Kam qolgan", instock: "Omborda bor", out: "Tugagan", expired: "Muddati o‘tgan bor" } as Record<string, string>)[filter], setFilter, ""],
+              [status === "active" ? "" : status === "inactive" ? "Arxiv" : "Barcha holatlar", setStatus, "active"],
+            ] as const).map(([label, clear, reset], i) => label ? (
+              <button className="ub-chip" key={i} type="button" aria-label={label + " filtrini olib tashlash"}
+                onClick={() => { clear(reset); setPage(1); }}>
+                <span className="truncate">{label}</span><span aria-hidden>×</span>
+              </button>
+            ) : null)}
+          </div>
+        )}
         <ErrorNote message={list.error} />
         {list.loading && !list.data ? (
           <Loading />
@@ -182,6 +205,7 @@ export default function ProductsPage() {
         setPage(1);
         setQ("");
         setCategoryId("");
+        setAnimal("");
         setFilter("");
         setStatus("all");
         categories.reload();

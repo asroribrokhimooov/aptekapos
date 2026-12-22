@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Minus, Plus, RotateCcw, Search } from "lucide-react";
+import { Minus, Plus, Search } from "lucide-react";
+import { SlideConfirm } from "./business-controls";
 import { api, type Sale, type SaleReturn, type Shift } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { EraGuide, FiscalAttach } from "@/components/fiscal";
@@ -102,9 +103,8 @@ export function ReturnModal({ open, onClose, run, onDone, initial }: { open: boo
               <Button variant="soft" onClick={onClose}>
                 Bekor
               </Button>
-              <Button variant="danger" busy={busy} disabled={!Object.values(qty).some((q) => q > 0)} onClick={submit}>
-                <RotateCcw /> {formatPrice(total)} qaytarish
-              </Button>
+              <SlideConfirm danger label={formatPrice(total) + " qaytarish"} busy={busy}
+                disabled={!Object.values(qty).some((q) => q > 0)} onConfirm={submit} />
             </>
           )
         )
